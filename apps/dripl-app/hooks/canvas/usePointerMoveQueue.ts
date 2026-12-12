@@ -95,7 +95,8 @@ function snapshotPointerMove(event: React.PointerEvent<HTMLCanvasElement>): Queu
  * Moves are deferred to the next animation frame (React releases
  * synthetic-event fields after the handler returns, so values are snapshotted
  * before queueing). Freehand/eraser gestures preserve coalesced native samples,
- * capped per frame; other gestures keep only the latest. `flushPointerMove`
+ * capped per frame. Other gestures keep the latest position per pointer.
+ * `flushPointerMove`
  * drains synchronously for pointer-down/up paths that must not wait a frame.
  */
 export function usePointerMoveQueue(
@@ -170,7 +171,19 @@ export function usePointerMoveQueue(
         );
       }
     } else {
-      pendingPointerMovesRef.current = [latest];
+      const pending = pendingPointerMovesRef.current;
+      if (
+        pending.length === 0 ||
+        (pending.length === 1 && pending[0]?.pointerId === latest.pointerId)
+      ) {
+        pending[0] = latest;
+      } else {
+        // A second contact must not discard a pending move for the first.
+        pendingPointerMovesRef.current = [
+          ...pending.filter(sample => sample.pointerId !== latest.pointerId),
+          latest,
+        ];
+      }
     }
     if (pointerMoveFrameRef.current !== null) return;
 

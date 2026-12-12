@@ -1,218 +1,276 @@
 'use client';
 
-import { useState } from 'react';
-import { Search, Download, Grid, List, ArrowLeft, Shapes, Heart } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import Link from 'next/link';
+import { ArrowUpRight, Copy, Download, Trash2, Upload } from 'lucide-react';
+import { useAuth } from '@/app/context/AuthContext';
+import { CatalogueHeader } from '@/components/catalogue/CatalogueHeader';
+import { ScenePreview } from '@/components/catalogue/ScenePreview';
+import { useCreateCatalogueCanvas } from '@/hooks/useCreateCatalogueCanvas';
+import { BUILT_IN_SHAPES, type CanvasStarter } from '@/lib/canvas-catalogue';
+import { downloadBlob, exportToDripl } from '@/utils/export';
+import {
+  importShapeSet,
+  readShapeLibrary,
+  saveShapeSet,
+  shapeLibraryPrefix,
+  type SavedShapeSet,
+} from './shape-library';
 
-interface LibraryItem {
-  id: string;
-  name: string;
-  category: string;
-  author: string;
-  downloads: number;
-  preview: string;
-  isFavorite: boolean;
-}
-
-const MOCK_LIBRARY: LibraryItem[] = [
-  {
-    id: '1',
-    name: 'Flowchart Shapes',
-    category: 'Diagrams',
-    author: 'Dripl Team',
-    downloads: 12500,
-    preview: '/placeholder.svg',
-    isFavorite: false,
-  },
-  {
-    id: '2',
-    name: 'UI Icons Pack',
-    category: 'Icons',
-    author: 'Community',
-    downloads: 8200,
-    preview: '/placeholder.svg',
-    isFavorite: true,
-  },
-  {
-    id: '3',
-    name: 'Architecture Symbols',
-    category: 'Diagrams',
-    author: 'Dripl Team',
-    downloads: 5600,
-    preview: '/placeholder.svg',
-    isFavorite: false,
-  },
-  {
-    id: '4',
-    name: 'Hand-drawn Arrows',
-    category: 'Shapes',
-    author: 'Community',
-    downloads: 15000,
-    preview: '/placeholder.svg',
-    isFavorite: true,
-  },
-];
-
-const CATEGORIES = ['All', 'Diagrams', 'Icons', 'Shapes', 'UI Components'];
-
-export default function LibraryPage(): React.ReactNode {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('All');
-  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(
-    () => new Set(MOCK_LIBRARY.filter(item => item.isFavorite).map(item => item.id))
-  );
-  const toggleFavorite = (id: string) => {
-    setFavoriteIds(previous => {
-      const next = new Set(previous);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-
-  const filteredItems = MOCK_LIBRARY.filter(item => {
-    const matchesSearch = item.name.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = selectedCategory === 'All' || item.category === selectedCategory;
-    return matchesSearch && matchesCategory;
-  });
+export default function LibraryPage() {
+  const { user, loading } = useAuth();
+  const prefix = shapeLibraryPrefix(user?.id);
 
   return (
-    <div className="min-h-dvh">
-      {/* Header */}
-      <header className="border-b border-gray-800 p-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Link href="/dashboard" className="flex items-center gap-2">
-              <ArrowLeft size={16} />
-            </Link>
-            <div className="flex items-center gap-2">
-              <Shapes className="text-purple-500" size={24} />
-              <h1 className="text-xl font-bold">Shape Library</h1>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="relative">
-              <Search
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500"
-                size={18}
-              />
-              <input
-                type="text"
-                placeholder="Search library..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="bg-gray-900 border border-gray-700 rounded-lg pl-10 pr-4 py-2 text-sm focus:outline-none focus:border-purple-500 w-64"
-              />
-            </div>
-
-            <div className="flex items-center gap-1 bg-gray-900 rounded-lg p-1">
-              <button
-                onClick={() => setViewMode('grid')}
-                className={`p-2 rounded ${
-                  viewMode === 'grid' ? 'bg-gray-700' : 'hover:bg-gray-800'
-                }`}
-              >
-                <Grid size={18} />
-              </button>
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-2 rounded ${
-                  viewMode === 'list' ? 'bg-gray-700' : 'hover:bg-gray-800'
-                }`}
-              >
-                <List size={18} />
-              </button>
-            </div>
-          </div>
-        </div>
-      </header>
-
-      <div className="max-w-7xl mx-auto p-6">
-        {/* Categories */}
-        <div className="flex gap-2 mb-6">
-          {CATEGORIES.map(category => (
-            <button
-              key={category}
-              onClick={() => setSelectedCategory(category)}
-              className={`px-4 py-2 rounded-full text-sm transition-colors ${
-                selectedCategory === category ? 'bg-purple-600' : 'bg-gray-800 hover:bg-gray-700'
-              }`}
-            >
-              {category}
-            </button>
-          ))}
-        </div>
-
-        {/* Grid/List */}
-        {viewMode === 'grid' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredItems.map(item => (
-              <div
-                key={item.id}
-                className="bg-gray-900 rounded-lg border border-gray-800 overflow-hidden hover:border-purple-500 transition-colors group"
-              >
-                <div className="aspect-video bg-gray-800 flex items-center justify-center">
-                  <Shapes className="text-gray-600" size={48} />
-                </div>
-                <div className="p-4">
-                  <div className="flex items-start justify-between mb-2">
-                    <h3 className="font-medium">{item.name}</h3>
-                    <button
-                      type="button"
-                      className="text-gray-500 hover:text-red-500"
-                      onClick={() => toggleFavorite(item.id)}
-                      aria-label={`${favoriteIds.has(item.id) ? 'Remove' : 'Add'} ${item.name} ${favoriteIds.has(item.id) ? 'from' : 'to'} favorites`}
-                      aria-pressed={favoriteIds.has(item.id)}
-                    >
-                      <Heart
-                        size={18}
-                        className={favoriteIds.has(item.id) ? 'fill-red-500 text-red-500' : ''}
-                      />
-                    </button>
-                  </div>
-                  <p className="text-sm text-gray-400 mb-3">by {item.author}</p>
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-gray-500 flex items-center gap-1">
-                      <Download size={14} />
-                      {item.downloads.toLocaleString()}
-                    </span>
-                    <span className="text-xs text-gray-500">Preview only</span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {filteredItems.map(item => (
-              <div
-                key={item.id}
-                className="bg-gray-900 rounded-lg border border-gray-800 p-4 flex items-center justify-between hover:border-purple-500 transition-colors"
-              >
-                <div className="flex items-center gap-4">
-                  <div className="size-12 bg-gray-800 rounded flex items-center justify-center">
-                    <Shapes className="text-gray-600" size={24} />
-                  </div>
-                  <div>
-                    <h3 className="font-medium">{item.name}</h3>
-                    <p className="text-sm text-gray-400">
-                      {item.category} • by {item.author}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-4">
-                  <span className="text-sm text-gray-500">
-                    {item.downloads.toLocaleString()} downloads
-                  </span>
-                  <span className="text-xs text-gray-500">Preview only</span>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+    <div className="min-h-dvh bg-background text-foreground">
+      <CatalogueHeader
+        title="Shape library"
+        description="Copy ready-made shapes into a canvas or import your own .dripl drawings to reuse on this browser."
+        navigation={{ href: '/templates', label: 'Templates' }}
+      />
+      {loading ? (
+        <p role="status" className="mx-auto max-w-6xl px-4 py-6 text-sm sm:px-8">
+          Loading library…
+        </p>
+      ) : (
+        <LibraryCollection key={prefix} prefix={prefix} />
+      )}
     </div>
+  );
+}
+
+function LibraryCollection({ prefix }: { prefix: string }) {
+  const { createCanvas, pendingId, error: createError } = useCreateCatalogueCanvas('/library');
+  const [saved, setSaved] = useState<SavedShapeSet[]>([]);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const [importing, setImporting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    function refresh() {
+      try {
+        setSaved(readShapeLibrary(window.localStorage, prefix));
+      } catch {
+        setError(
+          'Your browser storage is unavailable. You can still copy and download built-in shapes.'
+        );
+      }
+    }
+
+    function sync(event: StorageEvent) {
+      if (event.key === null || event.key.startsWith(prefix)) refresh();
+    }
+
+    refresh();
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, [prefix]);
+
+  const query = search.trim().toLowerCase();
+  const matches = (item: { name: string; description?: string }) =>
+    `${item.name} ${item.description ?? ''}`.toLowerCase().includes(query);
+  const builtIn = BUILT_IN_SHAPES.filter(matches);
+  const imported = saved.filter(matches);
+
+  async function handleImport(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+
+    setError('');
+    setStatus('');
+    setImporting(true);
+    try {
+      const entry = await importShapeSet(file);
+      try {
+        saveShapeSet(window.localStorage, prefix, entry);
+        setSaved(readShapeLibrary(window.localStorage, prefix));
+      } catch {
+        throw new Error('Could not save this drawing. Browser storage may be full or unavailable.');
+      }
+      setSearch('');
+      setStatus(`Added ${entry.name} to your library.`);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not import this drawing.');
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  async function copyShapes(item: CanvasStarter | SavedShapeSet) {
+    setError('');
+    setStatus('');
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(item.elements));
+      setStatus(`Copied ${item.name}. Paste it into any editable Dripl canvas.`);
+    } catch {
+      setError(
+        'Could not access the clipboard. Download the .dripl file and import it in the editor.'
+      );
+    }
+  }
+
+  function removeShapes(item: SavedShapeSet) {
+    if (!window.confirm(`Remove “${item.name}” from your library?`)) return;
+    setError('');
+    setStatus('');
+    try {
+      window.localStorage.removeItem(prefix + item.id);
+      setSaved(readShapeLibrary(window.localStorage, prefix));
+      setStatus(`Removed ${item.name} from your library.`);
+    } catch {
+      setError('Could not remove this drawing from browser storage.');
+    }
+  }
+
+  function renderCard(item: CanvasStarter | SavedShapeSet, isBuiltIn: boolean) {
+    const { id, name, elements } = item;
+    return (
+      <article
+        key={id}
+        aria-label={name}
+        className="overflow-hidden rounded-xl border border-border bg-card"
+      >
+        <ScenePreview elements={elements} />
+        <div className="space-y-3 p-4">
+          <div>
+            <h3 className="break-words font-semibold">{name}</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              {'description' in item
+                ? item.description
+                : `${elements.length.toLocaleString()} elements`}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              aria-label={`Copy ${name}`}
+              onClick={() => void copyShapes(item)}
+              className="inline-flex min-h-11 items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground"
+            >
+              <Copy size={16} aria-hidden="true" /> Copy shapes
+            </button>
+            <button
+              type="button"
+              aria-label={`Create canvas from ${name}`}
+              disabled={pendingId !== null}
+              onClick={() => {
+                setError('');
+                setStatus('');
+                void createCanvas(id, name, elements);
+              }}
+              className="inline-flex min-h-11 items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-secondary disabled:opacity-60"
+            >
+              <ArrowUpRight size={16} aria-hidden="true" />
+              {pendingId === id ? 'Creating…' : 'New canvas'}
+            </button>
+            <button
+              type="button"
+              aria-label={`Download ${name}`}
+              title="Download .dripl"
+              onClick={() =>
+                downloadBlob(
+                  exportToDripl(elements),
+                  `${name.replace(/[^\p{L}\p{N} ._-]/gu, '_')}.dripl`
+                )
+              }
+              className="grid size-11 place-items-center rounded-md hover:bg-secondary"
+            >
+              <Download size={16} aria-hidden="true" />
+            </button>
+            {!isBuiltIn && (
+              <button
+                type="button"
+                aria-label={`Remove ${name}`}
+                title="Remove from library"
+                onClick={() => removeShapes(item)}
+                className="grid size-11 place-items-center rounded-md hover:bg-secondary"
+              >
+                <Trash2 size={16} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  return (
+    <main className="mx-auto max-w-6xl space-y-7 px-4 py-6 sm:px-8">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <input
+          type="search"
+          aria-label="Search library"
+          placeholder="Search library..."
+          value={search}
+          onChange={event => setSearch(event.target.value)}
+          className="w-full rounded-md border border-border bg-card px-3 py-2 text-sm sm:w-56"
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".dripl,.json,application/json"
+          aria-label="Dripl drawing file"
+          className="hidden"
+          onChange={event => void handleImport(event)}
+        />
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={importing}
+          className="inline-flex min-h-11 items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+        >
+          <Upload aria-hidden="true" size={16} />
+          {importing ? 'Importing…' : 'Import drawing'}
+        </button>
+      </div>
+      {(error || createError) && (
+        <p role="alert" className="rounded-md border border-destructive p-3 text-sm">
+          {error || createError}
+        </p>
+      )}
+      {status && (
+        <p role="status" className="rounded-md border border-border bg-card p-3 text-sm">
+          {status}
+        </p>
+      )}
+      {builtIn.length > 0 && (
+        <section aria-labelledby="built-in-shapes">
+          <h2 id="built-in-shapes" className="mb-3 text-lg font-semibold">
+            Built-in shapes
+          </h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {builtIn.map(item => renderCard(item, true))}
+          </div>
+        </section>
+      )}
+      {(!query || imported.length > 0) && (
+        <section aria-labelledby="saved-shapes">
+          <h2 id="saved-shapes" className="mb-3 text-lg font-semibold">
+            Your library
+          </h2>
+          {imported.length > 0 ? (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {imported.map(item => renderCard(item, false))}
+            </div>
+          ) : (
+            <p className="rounded-xl border border-dashed border-border p-4 text-sm text-muted-foreground">
+              Import a drawing from the editor or{' '}
+              <Link href="/templates" className="underline">
+                download a starter
+              </Link>{' '}
+              to add your first item.
+            </p>
+          )}
+        </section>
+      )}
+      {query && builtIn.length === 0 && imported.length === 0 && (
+        <p role="status" className="py-10 text-sm text-muted-foreground">
+          No shapes match your search.
+        </p>
+      )}
+    </main>
   );
 }

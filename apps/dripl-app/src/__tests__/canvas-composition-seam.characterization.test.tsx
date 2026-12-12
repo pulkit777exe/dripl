@@ -28,14 +28,10 @@ const stubs = vi.hoisted(() => ({
   duplicateSelection: vi.fn<() => void>(),
   copyElementStyle: vi.fn<() => void>(),
   pasteElementStyle: vi.fn<() => void>(),
-  persist: vi.fn(),
 }));
 
 vi.mock('@/app/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/utils/username', () => ({ getOrCreateCollaboratorName: () => 'Test Person' }));
-vi.mock('@/hooks/canvas/useCanvasPersistence', () => ({
-  useCanvasPersistence: () => stubs.persist(),
-}));
 vi.mock('@/hooks/canvas/useCanvasSync', () => ({
   useCanvasSync: () => ({
     lockElementsForGesture: stubs.lockElementsForGesture,
@@ -226,7 +222,7 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
     renderCanvas({ roomSlug: 'r' });
     await screen.findByTestId('canvas-layer-ui');
 
-    const cases: Array<[string, string]> = [
+    const cases: Array<[ReturnType<typeof useCanvasStore.getState>['activeTool'], string]> = [
       ['select', 'default'],
       ['hand', 'grab'],
       ['text', 'text'],
@@ -376,6 +372,7 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
 describe('RoughCanvas -> CanvasLayerUI interaction/flag wiring', () => {
   it('passes interaction flags, text input, cursor, marquee, eraser path', async () => {
     seed([], {
+      activeTool: 'eraser',
       isDrawing: true,
       isDragging: true,
       isResizing: true,

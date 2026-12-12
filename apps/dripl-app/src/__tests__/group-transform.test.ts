@@ -91,6 +91,52 @@ describe('groupResizeMapping', () => {
     expect(next.get('a')).toMatchObject({ width: 20, height: 20 });
   });
 
+  it('keeps a portrait selection at its original size when Shift is pressed without motion', () => {
+    const tallMembers = [rect('a', 0, 0, 10, 20), rect('b', 0, 60, 10, 20)];
+    const next = groupResizeMapping(
+      new Map(tallMembers.map(element => [element.id, element])),
+      frameOf(tallMembers),
+      'se',
+      0,
+      0,
+      { shiftKey: true, altKey: false }
+    );
+    expect([...next.values()]).toEqual(tallMembers);
+  });
+
+  it.each([false, true])(
+    'scales rotated selections about their original anchor (Alt: %s)',
+    altKey => {
+      const rotated = [
+        { ...rect('a', 40, 50, 30, 12), angle: Math.PI / 4 },
+        { ...rect('b', 110, 90, 20, 45), angle: -Math.PI / 6 },
+      ];
+      const initial = frameOf(rotated);
+      const next = groupResizeMapping(
+        new Map(rotated.map(element => [element.id, element])),
+        initial,
+        'nw',
+        -initial.width / (altKey ? 2 : 1),
+        0,
+        { shiftKey: false, altKey }
+      );
+
+      for (const original of rotated) {
+        expect(next.get(original.id)).toMatchObject({
+          width: original.width * 2,
+          height: original.height * 2,
+          angle: original.angle,
+        });
+      }
+      const scaled = frameOf([...next.values()]);
+      expect(scaled.width).toBeCloseTo(initial.width * 2);
+      expect(scaled.height).toBeCloseTo(initial.height * 2);
+      const anchor = altKey ? 0.5 : 1;
+      expect(scaled.x + scaled.width * anchor).toBeCloseTo(initial.x + initial.width * anchor);
+      expect(scaled.y + scaled.height * anchor).toBeCloseTo(initial.y + initial.height * anchor);
+    }
+  );
+
   it('scales linear points about each member origin', () => {
     const arrow = {
       ...rect('c', 0, 0, 10, 0),
@@ -105,6 +151,8 @@ describe('groupResizeMapping', () => {
       altKey: false,
     });
     expect(next.get('c')).toMatchObject({
+      width: 20,
+      height: 0,
       points: [
         { x: 0, y: 0 },
         { x: 20, y: 0 },
@@ -128,6 +176,7 @@ describe('groupResizeMapping', () => {
       expect(el.width).toBeGreaterThan(0);
       expect(el.height).toBeGreaterThan(0);
     }
+    expect(frameOf([...next.values()])).toMatchObject({ width: 4, height: 4 });
   });
 });
 

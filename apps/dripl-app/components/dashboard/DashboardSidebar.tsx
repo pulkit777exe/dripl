@@ -11,16 +11,21 @@ import {
   LogOut,
   Plus,
   ChevronsUpDown,
-  Wallet,
+  LayoutTemplate,
+  Shapes,
   User2,
+  Users,
 } from 'lucide-react';
 import { useAuth } from '@/app/context/AuthContext';
 import Image from 'next/image';
 import { apiClient } from '@/lib/api';
 
 const navItems = [
-  { label: 'All Files', icon: Bookmark, href: '/dashboard', count: 0 },
-  { label: 'Collections', icon: FolderOpen, href: '/dashboard/folders', count: 0 },
+  { label: 'All Files', icon: Bookmark, href: '/dashboard' },
+  { label: 'Collections', icon: FolderOpen, href: '/dashboard/folders' },
+  { label: 'Rooms', icon: Users, href: '/teams' },
+  { label: 'Templates', icon: LayoutTemplate, href: '/templates' },
+  { label: 'Shape library', icon: Shapes, href: '/library' },
 ];
 
 export function DashboardSidebar() {
@@ -94,9 +99,9 @@ export function DashboardSidebar() {
   const usagePercent = Math.min(100, Math.round((usedCanvases / FREE_PLAN_LIMIT) * 100));
 
   return (
-    <aside className="w-60 flex flex-col h-full bg-[#F0EDE6] border-r border-[#E4E0D9]">
+    <aside className="relative z-10 flex shrink-0 items-center border-b border-[#E4E0D9] bg-[#F0EDE6] md:h-full md:w-60 md:flex-col md:items-stretch md:border-r md:border-b-0">
       {/* Workspace header */}
-      <div className="px-4 pt-4 pb-3">
+      <div className="hidden px-4 pt-4 pb-3 md:block">
         <div className="flex items-center gap-3 p-2 mb-3 bg-[#FAFAF7] border border-[#E4E0D9] rounded-xl shadow-sm">
           <div className="relative h-8 w-8 rounded-lg overflow-hidden bg-white border border-[#E4E0D9] flex items-center justify-center">
             {user?.image ? (
@@ -122,7 +127,7 @@ export function DashboardSidebar() {
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-[13px] font-semibold text-[#1A1917] truncate">
-              {user?.name ? `${user.name}'s Workspace` : "Pulkit's Workspace"}
+              {user?.name ? `${user.name}'s Workspace` : 'Your workspace'}
             </p>
             <p className="text-[12px] text-[#6B6860]">Workspace</p>
           </div>
@@ -136,7 +141,7 @@ export function DashboardSidebar() {
           <div className="flex items-center justify-center h-4 w-4 bg-[#9B9890]/20 rounded-sm">
             <Plus className="h-3 w-3 text-[#6B6860]" />
           </div>
-          New canvas
+          Open local canvas
         </button>
 
         <div className="mt-3 rounded-lg border border-[#E4E0D9] bg-[#FAFAF7] px-3 py-2 shadow-sm">
@@ -159,9 +164,8 @@ export function DashboardSidebar() {
       </div>
 
       {/* Navigation */}
-      <div className="px-3 flex-1 mt-2">
-        <p className="text-[11px] font-medium text-[#6B6860] px-3 mb-2">Main Menu</p>
-        <nav className="space-y-1">
+      <div className="min-w-0 flex-1 p-2 md:mt-2 md:px-3">
+        <nav aria-label="Dashboard" className="flex flex-wrap gap-1 md:flex-col">
           {navItems.map(item => {
             const Icon = item.icon;
             const isActive = pathname === item.href;
@@ -169,23 +173,18 @@ export function DashboardSidebar() {
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-colors ${
+                aria-current={isActive ? 'page' : undefined}
+                className={`flex min-h-10 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[13px] font-medium transition-colors md:gap-2.5 md:px-3 ${
                   isActive
                     ? 'bg-[#E4E0D9] text-[#1A1917]'
                     : 'text-[#6B6860] hover:bg-[#E8E5DE] hover:text-[#1A1917]'
                 }`}
               >
-                <Icon className={`h-4.5 w-4.5 ${isActive ? 'text-[#1A1917]' : 'text-[#6B6860]'}`} />
+                <Icon
+                  className={`h-4.5 w-4.5 ${isActive ? 'text-[#1A1917]' : 'text-[#6B6860]'}`}
+                  aria-hidden="true"
+                />
                 <span className="flex-1">{item.label}</span>
-                {item.count !== undefined && (
-                  <span
-                    className={`text-[10px] rounded border border-[#C2BEB6] px-1.5 py-px ${
-                      isActive ? 'bg-[#D4D0C9] text-[#1A1917]' : 'bg-[#D4D0C9] text-[#6B6860]'
-                    }`}
-                  >
-                    {item.count}
-                  </span>
-                )}
               </Link>
             );
           })}
@@ -194,14 +193,14 @@ export function DashboardSidebar() {
 
       {/* User Card */}
       {user && (
-        <div className="px-3 pb-4 mt-auto">
+        <div className="shrink-0 p-2 md:mt-auto md:px-3 md:pb-4">
           <div
             className={`p-1.5 flex flex-col gap-1 rounded-xl border border-[#E4E0D9] bg-[#FAFAF7] shadow-sm t-theme`}
           >
             {/* Expanded Menu */}
             {(userMenuOpen || closing) && (
               <div
-                className={`t-dropdown px-1.5 pt-1.5 pb-1 space-y-0.5 ${userMenuOpen ? 'is-open' : closing ? 'is-closing' : ''}`}
+                className={`t-dropdown absolute top-full right-2 w-52 space-y-0.5 rounded-lg border border-[#E4E0D9] bg-[#FAFAF7] px-1.5 pt-1.5 pb-1 shadow-sm md:static md:w-auto md:border-0 md:shadow-none ${userMenuOpen ? 'is-open' : closing ? 'is-closing' : ''}`}
                 data-origin="bottom-center"
               >
                 <Link
@@ -217,13 +216,6 @@ export function DashboardSidebar() {
                 >
                   <CreditCard className="w-4 h-4" />
                   Billing
-                </Link>
-                <Link
-                  href="/settings/profile"
-                  className="flex items-center gap-2.5 px-2.5 py-2 rounded-md text-[13px] font-medium text-[#6B6860] hover:bg-[#E8E5DE] transition-colors"
-                >
-                  <Wallet className="w-4 h-4" />
-                  Plans
                 </Link>
                 <Link
                   href="/settings/notifications"
@@ -246,6 +238,9 @@ export function DashboardSidebar() {
 
             {/* Toggle Button */}
             <button
+              type="button"
+              aria-label="Account menu"
+              aria-expanded={userMenuOpen}
               onClick={() => setUserMenuOpen(!userMenuOpen)}
               className="flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-[#E8E5DE] transition-colors text-left"
             >
@@ -264,13 +259,13 @@ export function DashboardSidebar() {
                   </span>
                 )}
               </div>
-              <div className="flex-1 min-w-0">
+              <div className="hidden min-w-0 flex-1 md:block">
                 <p className="text-[13px] font-semibold text-[#1A1917] truncate">
                   {user?.name || 'User'}
                 </p>
                 <p className="text-[12px] text-[#6B6860] truncate">{user?.email}</p>
               </div>
-              <ChevronsUpDown className="w-3.5 h-3.5 text-[#6B6860] mx-1" />
+              <ChevronsUpDown className="mx-1 hidden h-3.5 w-3.5 text-[#6B6860] md:block" />
             </button>
           </div>
         </div>

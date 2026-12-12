@@ -15,13 +15,9 @@ import { describe, expect, it, vi } from 'vitest';
  * `self`, `caches`, `fetch`, and the `Response` constructor it builds its
  * offline body with.
  *
- * The security property under test is narrow and worth naming. `/dashboard`,
- * `/teams/*`, `/settings/*` and `/share/[token]` are Server Components that
- * render one user's file list and membership; Next marks them `private,
- * no-cache, no-store`, and that header is the only thing standing between that
- * body and a cache the next person on a shared machine could read. The previous
- * worker ignored it, and cached the dashboard HTML for anyone. Every "does not
- * store" assertion below is a regression test for that specific bug.
+ * Only public shells and immutable build assets may enter this cache. Private
+ * and capability navigations stay network-only even when a server or proxy
+ * accidentally omits their cache headers.
  */
 
 const SW_SOURCE = readFileSync(path.resolve(__dirname, '../../public/sw.js'), 'utf8');
@@ -36,6 +32,7 @@ interface FakeResponse {
   ok: boolean;
   type: string;
   status: number;
+  redirected: boolean;
   headers: { get(name: string): string | null };
   body: unknown;
   clone(): FakeResponse;
@@ -53,6 +50,7 @@ function makeResponse(options: {
   status?: number;
   type?: string;
   cacheControl?: string | null;
+  redirected?: boolean;
   body?: unknown;
 }): FakeResponse {
   const status = options.status ?? 200;
@@ -65,6 +63,7 @@ function makeResponse(options: {
     ok: status >= 200 && status < 300,
     type: options.type ?? 'basic',
     status,
+    redirected: options.redirected ?? false,
     body: options.body ?? null,
     headers: { get: name => headerMap.get(name) ?? null },
     clone: () => ({ ...response, clone: response.clone }),
@@ -108,6 +107,7 @@ function makeCaches() {
 async function loadServiceWorker(options: {
   fetchImpl: (request: { url: string }) => Promise<unknown>;
   initialCaches?: string[];
+  unavailableCache?: boolean;
 }) {
   const listeners = new Map<string, Listener[]>();
   const caches = makeCaches();
@@ -124,7 +124,9 @@ async function loadServiceWorker(options: {
 
   const sandbox = {
     self,
-    caches,
+    caches: options.unavailableCache
+      ? { ...caches, open: () => Promise.reject(new Error('storage unavailable')) }
+      : caches,
     fetch: options.fetchImpl,
     Response: globalThis.Response,
     URL: globalThis.URL,
@@ -134,8 +136,19 @@ async function loadServiceWorker(options: {
   vm.runInContext(SW_SOURCE, sandbox, { filename: 'sw.js' });
 
   /** Dispatch a `fetch` event and settle whatever the worker answered with. */
-  async function dispatchFetch(request: { url: string; method?: string; mode?: string }) {
-    const full = { method: 'GET', mode: 'no-cors', ...request };
+  async function dispatchFetch(request: {
+    url: string;
+    method?: string;
+    mode?: string;
+    cache?: RequestCache;
+    headers?: HeadersInit;
+  }) {
+    const full = {
+      method: 'GET',
+      mode: 'no-cors',
+      ...request,
+      headers: new Headers(request.headers),
+    };
     let responded: Promise<unknown> | undefined;
     const event = {
       request: full,
@@ -151,75 +164,73 @@ async function loadServiceWorker(options: {
 const staticAsset = (name: string) => `${ORIGIN}${IMMUTABLE_PREFIX}${name}`;
 
 describe('public/sw.js — what may be stored', () => {
-  // The load-bearing assertion. This is the exact response Next sends for
-  // `/dashboard`, `/teams/*`, `/settings/*` and `/share/[token]`, and the exact
-  // header the old worker ignored before writing that body to Cache Storage.
-  it('never stores a response the server marks no-store', async () => {
+  it.each([
+    { cacheControl: 'private, no-cache, no-store, max-age=0, must-revalidate' },
+    { cacheControl: 'private, max-age=0' },
+    { cacheControl: 'public, no-cache' },
+    { cacheControl: 'public, must-revalidate' },
+    { status: 502, cacheControl: 'public, max-age=60' },
+    { status: 206, cacheControl: 'public, max-age=60' },
+    { type: 'opaque' },
+    { redirected: true },
+  ])('does not cache an otherwise eligible shell with %o', async options => {
     const { caches, dispatchFetch } = await loadServiceWorker({
-      fetchImpl: async () =>
-        makeResponse({
-          status: 200,
-          cacheControl: 'private, no-cache, no-store, max-age=0, must-revalidate',
-        }) as unknown as Response,
+      fetchImpl: async () => makeResponse(options),
     });
 
-    await dispatchFetch({ url: `${ORIGIN}/dashboard` });
-
-    expect(caches.stores.size).toBe(1);
-    expect([...caches.stores.values()][0]!.size).toBe(0);
-  });
-
-  // `private` alone is the same refusal: a body for one session must not enter
-  // a cache every session shares. Asserted separately because a fix that only
-  // matched the literal `no-store` would pass the test above.
-  it('never stores a response marked private', async () => {
-    const { caches, dispatchFetch } = await loadServiceWorker({
-      fetchImpl: async () =>
-        makeResponse({ status: 200, cacheControl: 'private, max-age=0' }) as unknown as Response,
-    });
-
-    await dispatchFetch({ url: `${ORIGIN}/settings/profile` });
+    await dispatchFetch({ url: `${ORIGIN}/canvas`, mode: 'navigate' });
 
     expect([...caches.stores.values()][0]!.size).toBe(0);
   });
 
-  // The old worker cached whatever the network returned, so a transient 502
-  // was written and then served as if it were the page.
-  it('never stores an unsuccessful response', async () => {
+  it.each(['/dashboard', '/settings/profile', '/share/link', '/board/link', '/canvas?snapshot=id'])(
+    'never stores or falls back to a protected navigation, %s',
+    async pathname => {
+      let offline = false;
+      const url = ORIGIN + pathname;
+      const { caches, dispatchFetch } = await loadServiceWorker({
+        fetchImpl: async () => {
+          if (offline) throw new Error('network down');
+          return makeResponse({ status: 200, cacheControl: 'public, max-age=60' });
+        },
+      });
+
+      await dispatchFetch({ url, mode: 'navigate' });
+      expect(caches.stores.size).toBe(0);
+
+      // Even if a previous write populated this URL, it can never be served.
+      const cache = await caches.open('dripl-v5');
+      await cache.put({ url }, makeResponse({ body: 'old private response' }));
+      offline = true;
+      const response = await dispatchFetch({ url, mode: 'navigate' });
+      expect(response).toMatchObject({ status: 503 });
+    }
+  );
+
+  it('removes an offline shell when an online response changes to private', async () => {
+    let cacheControl = 'public, max-age=60';
+    const url = ORIGIN + '/canvas';
     const { caches, dispatchFetch } = await loadServiceWorker({
-      fetchImpl: async () =>
-        makeResponse({ status: 502, cacheControl: 'public, max-age=60' }) as unknown as Response,
+      fetchImpl: async () => makeResponse({ cacheControl }),
     });
+    await dispatchFetch({ url, mode: 'navigate' });
+    const cache = await caches.open('dripl-v5');
+    expect(await cache.match({ url })).toBeDefined();
 
-    await dispatchFetch({ url: `${ORIGIN}/login` });
-
-    expect([...caches.stores.values()][0]!.size).toBe(0);
+    cacheControl = 'private, no-store';
+    await dispatchFetch({ url, mode: 'navigate' });
+    expect(await cache.match({ url })).toBeUndefined();
   });
 
-  // An opaque response has unreadable headers and an unreadable body. Storing
-  // one would mean caching bytes nobody in this app has inspected.
-  it('never stores an opaque response', async () => {
-    const { caches, dispatchFetch } = await loadServiceWorker({
-      fetchImpl: async () => makeResponse({ status: 200, type: 'opaque' }) as unknown as Response,
-    });
-
-    await dispatchFetch({ url: `${ORIGIN}/maple.webp` });
-
-    expect([...caches.stores.values()][0]!.size).toBe(0);
-  });
-
-  // Third-party responses are left to the browser's own cache, so nothing this
-  // app owns has to reason about bytes it did not produce. The worker declines
-  // the request outright — it never calls fetch and never stores the result.
-  it('does not touch cross-origin requests at all', async () => {
-    const fetchImpl = vi.fn(async () => makeResponse({ status: 200 }) as unknown as Response);
+  it('leaves cross-origin requests to the browser', async () => {
+    const fetchImpl = vi.fn();
     const { caches, dispatchFetch } = await loadServiceWorker({ fetchImpl });
 
     const answered = await dispatchFetch({ url: 'https://fonts.gstatic.com/s/inter/x.woff2' });
 
     expect(answered).toBeUndefined();
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect([...caches.stores.values()].every(store => store.size === 0)).toBe(true);
+    expect(caches.stores.size).toBe(0);
   });
 });
 
@@ -234,13 +245,25 @@ describe('public/sw.js — what is not intercepted', () => {
     expect(answered).toBeUndefined();
   });
 
-  it('passes non-GET requests straight through', async () => {
+  it('passes non-GET navigations straight through', async () => {
     const fetchImpl = vi.fn(async () => makeResponse({ status: 200 }) as unknown as Response);
     const { dispatchFetch } = await loadServiceWorker({ fetchImpl });
 
-    const answered = await dispatchFetch({ url: `${ORIGIN}/api/files`, method: 'POST' });
+    const answered = await dispatchFetch({ url: `${ORIGIN}/canvas`, method: 'POST' });
 
     expect(answered).toBeUndefined();
+  });
+
+  it('passes RSC, forced reloads and range reads straight through', async () => {
+    const fetchImpl = vi.fn();
+    const { dispatchFetch } = await loadServiceWorker({ fetchImpl });
+
+    expect(await dispatchFetch({ url: `${ORIGIN}/canvas`, headers: { rsc: '1' } })).toBeUndefined();
+    expect(await dispatchFetch({ url: staticAsset('chunk.js'), cache: 'reload' })).toBeUndefined();
+    expect(
+      await dispatchFetch({ url: staticAsset('media.woff2'), headers: { range: 'bytes=0-511' } })
+    ).toBeUndefined();
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 });
 
@@ -248,7 +271,9 @@ describe('public/sw.js — hashed build output', () => {
   // The performance case for the whole worker. These files carry their content
   // hash in the name, so a hit needs no revalidation and no network.
   it('serves a cached immutable asset without hitting the network', async () => {
-    const fetchImpl = vi.fn(async () => makeResponse({ status: 200 }) as unknown as Response);
+    const fetchImpl = vi.fn(async () =>
+      makeResponse({ cacheControl: 'public, max-age=31536000, immutable' })
+    );
     const { dispatchFetch } = await loadServiceWorker({ fetchImpl });
 
     const first = (await dispatchFetch({ url: staticAsset('chunk.js') })) as FakeResponse;
@@ -274,6 +299,17 @@ describe('public/sw.js — hashed build output', () => {
 
     const store = [...caches.stores.values()][0]!;
     expect([...store.keys()]).toEqual([staticAsset('chunk.js')]);
+  });
+
+  it('preserves the network response when Cache Storage is unavailable', async () => {
+    const response = makeResponse({ cacheControl: 'public, max-age=31536000, immutable' });
+    const { dispatchFetch } = await loadServiceWorker({
+      unavailableCache: true,
+      fetchImpl: async () => response,
+    });
+
+    expect(await dispatchFetch({ url: staticAsset('chunk.js') })).toBe(response);
+    expect(await dispatchFetch({ url: ORIGIN + '/canvas', mode: 'navigate' })).toBe(response);
   });
 });
 
@@ -340,19 +376,19 @@ describe('public/sw.js — lifecycle', () => {
   it('caps the cache by dropping the oldest entries', async () => {
     const { caches, dispatchFetch } = await loadServiceWorker({
       fetchImpl: async () =>
-        makeResponse({ status: 200, cacheControl: 'public, max-age=60' }) as unknown as Response,
+        makeResponse({ status: 200, cacheControl: 'public, max-age=31536000, immutable' }),
     });
 
     const total = 260;
     for (let i = 0; i < total; i += 1) {
-      await dispatchFetch({ url: `${ORIGIN}/asset-${String(i).padStart(4, '0')}.js` });
+      await dispatchFetch({ url: staticAsset(`asset-${String(i).padStart(4, '0')}.js`) });
     }
 
     const store = [...caches.stores.values()][0]!;
     expect(store.size).toBeLessThanOrEqual(200);
     // The newest survives, which is what makes dropping the oldest safe.
-    expect(store.has(`${ORIGIN}/asset-0259.js`)).toBe(true);
-    expect(store.has(`${ORIGIN}/asset-0000.js`)).toBe(false);
+    expect(store.has(staticAsset('asset-0259.js'))).toBe(true);
+    expect(store.has(staticAsset('asset-0000.js'))).toBe(false);
   });
 
   // Removing a stale cache on activation is what stops a deploy from leaving
@@ -360,7 +396,7 @@ describe('public/sw.js — lifecycle', () => {
   it('deletes caches left over by an older worker on activation', async () => {
     const { listeners, caches } = await loadServiceWorker({
       fetchImpl: async () => makeResponse({ status: 200 }) as unknown as Response,
-      initialCaches: ['dripl-v1', 'dripl-v2', 'dripl-v4'],
+      initialCaches: ['dripl-v1', 'dripl-v4', 'dripl-v5', 'another-app-cache'],
     });
 
     let waited: Promise<unknown> | undefined;
@@ -368,7 +404,7 @@ describe('public/sw.js — lifecycle', () => {
     for (const listener of listeners.get('activate') ?? []) listener(event);
     await waited;
 
-    expect(await caches.keys()).toEqual(['dripl-v4']);
+    expect(await caches.keys()).toEqual(['dripl-v5', 'another-app-cache']);
   });
 
   // `skipWaiting` on install is what lets a new worker take over without

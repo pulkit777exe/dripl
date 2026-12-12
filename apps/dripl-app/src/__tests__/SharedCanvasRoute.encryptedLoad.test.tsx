@@ -156,7 +156,7 @@ describe('SharedCanvasRoute: encrypted share decryption', () => {
     encryption.decrypt.mockImplementation(async () => [ELEMENT]);
     setHash('#key=aGVsbG8td29ybGQ');
 
-    render(<SharedCanvasRoute token="tok" share={encryptedShare()} />);
+    render(<SharedCanvasRoute token="tok" share={encryptedShare()} />, { reactStrictMode: true });
 
     await waitFor(() => expect(store.setElements).toHaveBeenCalled());
     expect(encryption.base64ToKey).toHaveBeenCalledWith('aGVsbG8td29ybGQ');

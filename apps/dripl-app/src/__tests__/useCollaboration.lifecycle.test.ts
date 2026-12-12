@@ -575,10 +575,10 @@ describe('useCollaboration — teardown', () => {
   });
 
   it('reports an authentication failure when the ticket request fails while mounted', async () => {
-    getWsTicket.mockRejectedValue(new Error('nope'));
+    getWsTicket.mockRejectedValue(Object.assign(new Error('nope'), { status: 401 }));
     const { result } = await mount('room-1');
 
-    expect(result.current.connectionMessage).toBe('Failed to authenticate — refresh to retry');
+    expect(result.current.connectionMessage).toBe('Sign in to join this room');
     expect(MockWebSocket.instances).toHaveLength(0);
   });
 

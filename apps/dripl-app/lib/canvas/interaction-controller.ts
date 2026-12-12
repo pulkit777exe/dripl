@@ -26,12 +26,14 @@ import {
   finalizeResizeGesture,
   finalizeRotateGesture,
 } from '@/lib/canvas/gesture-teardown';
-import { matchMarqueeElements, normalizeMarquee } from '@/lib/canvas/marquee';
+import { matchMarqueeElements, normalizeMarquee, type MarqueeMode } from '@/lib/canvas/marquee';
 import { dropImageFiles } from '@/lib/canvas/image-drop';
 import { pinchDistance, pinchMidpoint, pinchZoomTransform } from '@/lib/canvas/pinch';
+import { getDepartedFrameMemberUpdates, isPointVisibleInParentFrame } from '@/lib/canvas/frame-membership';
 import {
   detectArrowDrawingBindingHover,
   resolveEndpointDragBinding,
+  resolveGestureBindingUpdates,
 } from '@/lib/canvas/arrow-binding-coordinator';
 
 /**
@@ -129,7 +131,7 @@ export interface CanvasInteractionHandlers {
   handlePointerDown: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   handlePointerMove: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   handlePointerUp: (e?: React.PointerEvent) => void;
-  handlePointerCancel: () => void;
+  handlePointerCancel: (e: React.PointerEvent) => void;
   handleDragOver: (e: React.DragEvent) => void;
   handleDrop: (e: React.DragEvent) => Promise<void>;
 }
@@ -148,9 +150,9 @@ export interface CanvasInteractionSnapshot {
     end: { x: number; y: number };
     active: boolean;
   } | null;
-  marqueeSelectionMode: 'intersecting' | 'enclosing';
+  marqueeSelectionMode: MarqueeMode;
   elementLocks: ReadonlyMap<string, string>;
-  userId: string;
+  userId: string | null;
   gridEnabled: boolean;
   gridSize: number;
   isEditingElementId: string | null;
@@ -205,6 +207,8 @@ export interface CanvasInteractionStorePort {
   collectCascadeDeleteIds(ids: Iterable<string>): string[];
   deleteElements(ids: string[], options?: { skipHistory?: boolean }): void;
   pushHistory(): void;
+  pushGestureHistory?(): () => void;
+  restoreErased?(elements: ReadonlyMap<string, DriplElement>): void;
   clearPendingEmbed(): void;
 }
 
@@ -260,6 +264,7 @@ export interface CanvasInteractionEnvPort {
   cancelFrame(id: number): void;
   hasAnimationFrame(): boolean;
   dispatchEvent(event: Event): void;
+  reportImageError?(): void;
 }
 
 export interface CanvasInteractionHitTestPort {
@@ -332,7 +337,54 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
   private eraserPending: Array<{ x: number; y: number }> = [];
   private eraserFlushId: number | null = null;
   private eraserHistoryPushed = false;
+  private rollbackHistory: (() => void) | null = null;
+  private gestureOriginals = new Map<string, DriplElement>();
+
+  private captureHistory() {
+    if (this.deps.store.pushGestureHistory) {
+      this.rollbackHistory = this.deps.store.pushGestureHistory();
+    } else {
+      this.deps.store.pushHistory();
+    }
+  }
+
+  private applyGestureUpdates(updates: ReadonlyMap<string, Partial<DriplElement>>) {
+    const { elementsById } = this.deps.store.getSnapshot();
+    for (const id of updates.keys()) {
+      const element = elementsById.get(id);
+      if (element && !this.gestureOriginals.has(id)) this.gestureOriginals.set(id, element);
+    }
+    this.deps.updateElementsTransient(updates);
+  }
+
+  private restoreGestureUpdates() {
+    const { elementsById } = this.deps.store.getSnapshot();
+    const restore = new Map<string, Partial<DriplElement>>();
+    for (const [id, original] of this.gestureOriginals) {
+      const live = elementsById.get(id);
+      if (!live) continue;
+      const patch: Partial<DriplElement> = {};
+      for (const key of Object.keys(live)) {
+        if (!(key in original)) patch[key] = undefined;
+      }
+      restore.set(id, {
+        ...patch,
+        ...original,
+        version: live.version,
+        versionNonce: live.versionNonce,
+        updated: live.updated,
+      });
+    }
+    this.deps.updateElementsTransient(restore);
+  }
+
+  private clearGestureChanges() {
+    this.gestureOriginals.clear();
+    this.rollbackHistory = null;
+  }
   private disposed = false;
+  private touchNavigation = false;
+  private activePenId: number | null = null;
 
   readonly handlers: CanvasInteractionHandlers;
 
@@ -398,6 +450,45 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     return { x: client.x - rect.left, y: client.y - rect.top };
   }
 
+  private panToClient(point: { x: number; y: number }): void {
+    const previous = this.state.panStartClient;
+    if (!previous) return;
+    const { panX, panY } = this.deps.store.getSnapshot();
+    this.deps.store.setPan(panX + point.x - previous.x, panY + point.y - previous.y);
+    this.state.panStartClient = point;
+  }
+
+  private rebaseTouchNavigation(): void {
+    const { touchPointers } = this.state;
+    const [first, second] = touchPointers.values();
+    this.state.panStartClient = touchPointers.size === 1 ? (first ?? null) : null;
+    this.state.pinchStartDistance = 0;
+    this.state.pinchStartMid = null;
+
+    if (touchPointers.size === 2 && first && second) {
+      const { zoom, panX, panY } = this.deps.store.getSnapshot();
+      this.state.pinchStartDistance = pinchDistance(first, second);
+      this.state.pinchStartMid = this.toContainerPoint(pinchMidpoint(first, second));
+      this.state.pinchStartZoom = zoom;
+      this.state.pinchStartPan = { x: panX, y: panY };
+    }
+  }
+
+  private endTouchNavigationPointer(e: React.PointerEvent): void {
+    if (e.pointerType !== 'touch' || !this.state.touchPointers.delete(e.pointerId)) return;
+    this.rebaseTouchNavigation();
+    if (this.state.touchPointers.size > 0) return;
+    this.touchNavigation = false;
+    this.state.panning = false;
+    this.deps.store.setIsPanning(false);
+  }
+
+  private acceptsPointer(e: React.PointerEvent): boolean {
+    // Some touchscreens report palm contacts during a stroke. They must not
+    // replace the pen's draft or finish it when the hand lifts.
+    return this.activePenId === null || e.pointerId === this.activePenId;
+  }
+
   private getGestureBoundArrows(): ReadonlyMap<string, ReadonlySet<string>> {
     if (!this.state.bindingIndexReady) {
       this.state.boundArrowsByShape.clear();
@@ -435,7 +526,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         if (!element) return;
         const lockOwner = state.elementLocks.get(element.id);
         if (lockOwner && lockOwner !== state.userId) return;
-        if (isPointNearElement(point, element, radius)) {
+        if (isPointVisibleInParentFrame(point, element, state.elementsById) && isPointNearElement(point, element, radius)) {
           this.eraserHitIdsRef.current.add(element.id);
         }
       });
@@ -445,14 +536,21 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     // batch and each batch deletes with skipHistory, so the whole stroke
     // stays one undo step — and a stroke that hits nothing writes none.
     if (this.eraserHitIdsRef.current.size > 0) {
-      const live = this.deps.store.getSnapshot();
       if (!this.eraserHistoryPushed) {
-        this.deps.store.pushHistory();
+        this.captureHistory();
         this.eraserHistoryPushed = true;
       }
       const doomed = this.deps.store.collectCascadeDeleteIds(this.eraserHitIdsRef.current);
       this.eraserHitIdsRef.current.clear();
-      if (doomed.length > 0) this.deps.store.deleteElements(doomed, { skipHistory: true });
+      if (doomed.length > 0) {
+        this.deps.store.deleteElements(doomed, { skipHistory: true });
+        const current = this.deps.store.getSnapshot().elementsById;
+        for (const element of state.elements) {
+          if (element !== current.get(element.id) && !this.gestureOriginals.has(element.id)) {
+            this.gestureOriginals.set(element.id, element);
+          }
+        }
+      }
     }
   };
 
@@ -482,17 +580,24 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       uploadImage: (file) => this.deps.assets.uploadImage(file),
       loadImageDims: (src, maxSize) => this.deps.assets.loadImageDims(src, maxSize),
       makeId: () => this.deps.assets.makeId(),
-      onElement: this.deps.addElement,
+      onElement: element => {
+        if (!this.disposed && !this.deps.readOnly) this.deps.addElement(element);
+      },
       onError: (error) => {
         logError('Failed to add image to canvas:', error);
+        this.deps.env.reportImageError?.();
       },
     });
   };
 
   handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
     const target = e.target as HTMLElement;
-    if (target.classList.contains('pointer-events-auto')) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
+    if (target.classList.contains('pointer-events-auto') || e.button > 1 || !this.acceptsPointer(e)) {
+      return;
+    }
+    if (this.touchNavigation && e.pointerType !== 'touch') return;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (e.pointerType === 'pen') this.activePenId = e.pointerId;
     this.state.boundArrowsByShape.clear();
     this.state.bindingIndexReady = false;
 
@@ -501,26 +606,18 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         x: e.clientX,
         y: e.clientY,
       });
-      if (this.state.touchPointers.size === 2) {
-        // A second finger preempts any pending press: the gesture is a
-        // pinch now, not a drag or marquee in waiting.
-        this.state.pendingDrag = null;
-        this.state.pendingMarqueeStart = null;
-        const points = Array.from(this.state.touchPointers.values());
-        const first = points[0];
-        const second = points[1];
-        if (first && second) {
-          this.state.pinchStartDistance = pinchDistance(first, second);
-          this.state.pinchStartMid = this.toContainerPoint(pinchMidpoint(first, second));
-          const state = this.deps.store.getSnapshot();
-          this.state.pinchStartZoom = state.zoom;
-          this.state.pinchStartPan = {
-            x: state.panX,
-            y: state.panY,
-          };
+      if (this.touchNavigation || this.state.touchPointers.size >= 2) {
+        if (!this.touchNavigation) {
+          // Roll back an edit already started by the first finger before the
+          // second turns the gesture into navigation.
+          this.cancelSceneGesture();
+          this.touchNavigation = true;
           this.state.panning = true;
           this.deps.store.setIsPanning(true);
+          this.deps.store.setCursorPosition(null);
         }
+        this.rebaseTouchNavigation();
+        return;
       }
     }
 
@@ -674,12 +771,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
               opacity: 1,
               src: imageUrl,
             } as DriplElement;
+            if (this.disposed || this.deps.readOnly) return;
             this.deps.addElement(element);
             if (this.deps.store.getSnapshot().activeTool === 'image') {
               this.deps.maybeRevertToSelectTool('image');
             }
           } catch (error) {
             logError('Failed to upload image:', error);
+            this.deps.env.reportImageError?.();
           }
         }
       };
@@ -745,24 +844,23 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
   };
 
   handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>): void => {
-    const { x, y } = this.deps.getCanvasCoordinates(e);
-    const currentTool = this.deps.store.getSnapshot().activeTool;
+    if (!this.acceptsPointer(e)) return;
+    const isTrackedTouch = e.pointerType === 'touch' && this.state.touchPointers.has(e.pointerId);
+    const clientPoint = { x: e.clientX, y: e.clientY };
+    if (isTrackedTouch) this.state.touchPointers.set(e.pointerId, clientPoint);
 
-    if (e.pointerType === 'touch' && this.state.touchPointers.has(e.pointerId)) {
-      this.state.touchPointers.set(e.pointerId, {
-        x: e.clientX,
-        y: e.clientY,
-      });
-
-      if (this.state.touchPointers.size === 2 && this.state.pinchStartMid) {
-        const points = Array.from(this.state.touchPointers.values());
-        const first = points[0];
-        const second = points[1];
+    if (this.touchNavigation) {
+      if (!isTrackedTouch) return;
+      const { touchPointers, pinchStartMid } = this.state;
+      if (touchPointers.size === 1) {
+        this.panToClient(clientPoint);
+      } else if (touchPointers.size === 2 && pinchStartMid) {
+        const [first, second] = touchPointers.values();
         if (first && second) {
           const mid = this.toContainerPoint(pinchMidpoint(first, second));
           const { zoom, panX, panY } = pinchZoomTransform(
             {
-              mid: this.state.pinchStartMid,
+              mid: pinchStartMid,
               zoom: this.state.pinchStartZoom,
               pan: this.state.pinchStartPan,
               distance: this.state.pinchStartDistance,
@@ -772,20 +870,18 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           );
 
           this.deps.store.setViewport(zoom, panX, panY);
-          return;
         }
       }
+      return;
     }
 
+    const { x, y } = this.deps.getCanvasCoordinates(e);
+    const currentTool = this.deps.store.getSnapshot().activeTool;
     this.deps.store.setCursorPosition({ x, y });
     this.deps.collab.broadcastCursor(x, y);
 
     if (this.state.panning && this.state.panStartClient) {
-      const dx = e.clientX - this.state.panStartClient.x;
-      const dy = e.clientY - this.state.panStartClient.y;
-      const state = this.deps.store.getSnapshot();
-      this.deps.store.setPan(state.panX + dx, state.panY + dy);
-      this.state.panStartClient = { x: e.clientX, y: e.clientY };
+      this.panToClient(clientPoint);
       return;
     }
 
@@ -839,7 +935,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       const dx = x - this.state.resizeStartCanvasPos.x;
       const dy = y - this.state.resizeStartCanvasPos.y;
       if (shouldPushHistory(this.state.historyPushed, dx, dy)) {
-        this.deps.store.pushHistory();
+        this.captureHistory();
         this.state.historyPushed = true;
       }
       const updates = groupResizeMapping(
@@ -852,7 +948,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       );
       // Bound arrows outside the selection follow via the gesture index,
       // exactly like the single-element path.
-      this.deps.updateElementsTransient(
+      this.applyGestureUpdates(
         resolveGestureUpdates(
           this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
           updates,
@@ -872,7 +968,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       const dx = x - this.state.resizeStartCanvasPos.x;
       const dy = y - this.state.resizeStartCanvasPos.y;
       if (shouldPushHistory(this.state.historyPushed, dx, dy)) {
-        this.deps.store.pushHistory();
+        this.captureHistory();
         this.state.historyPushed = true;
       }
 
@@ -891,7 +987,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         const updatedElement = insertLinearMidpoint(el, arrowInsertMatch);
         if (!updatedElement) return;
 
-        if (el.id) this.deps.updateElementTransient(el.id, updatedElement);
+        if (el.id) this.applyGestureUpdates(new Map([[el.id, updatedElement]]));
 
         // Set up for dragging the newly inserted point
         this.state.resizeHandle = `arrow-point-${arrowInsertMatch}` as string;
@@ -916,7 +1012,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         const dragged = dragLinearPoint(el, idx, dx, dy);
         if (!dragged) return;
         const target = dragged.movedPoint;
-        let updatedElement: DriplElement = dragged.element;
+        const updatedElement = dragged.element;
 
         const startOrEnd =
           handle === 'arrow-start' ? 'start' : handle === 'arrow-end' ? 'end' : null;
@@ -930,13 +1026,19 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
             elements: allElements,
           });
           this.updateHoveredBindingId(bindingResult.hoveredBindingId);
-          if (bindingResult.shapeSideUpdates.size > 0) {
-            this.deps.updateElementsTransient(bindingResult.shapeSideUpdates);
-          }
-          updatedElement = bindingResult.updatedArrow;
+          if (!el.id) return;
+          bindingResult.shapeSideUpdates.set(el.id, bindingResult.updatedArrow);
+          const updates = resolveGestureBindingUpdates(
+            this.deps.store.getSnapshot().elementsById,
+            bindingResult.shapeSideUpdates,
+            new Map(),
+            { includeBoundArrows: false }
+          );
+          this.applyGestureUpdates(updates);
+          return;
         }
 
-        if (el.id) this.deps.updateElementTransient(el.id, updatedElement);
+        if (el.id) this.applyGestureUpdates(new Map([[el.id, updatedElement]]));
         return;
       }
 
@@ -1003,7 +1105,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
       if (el.id) {
         // Primary plus binding follow-ups in one commit, as the drag path.
-        this.deps.updateElementsTransient(
+        this.applyGestureUpdates(
           resolveGestureUpdates(
             this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
             new Map([[el.id, updatedElement]]),
@@ -1030,10 +1132,10 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         ? Math.round(rawDelta / (Math.PI / 12)) * (Math.PI / 12)
         : rawDelta;
       if (!this.state.historyPushed) {
-        this.deps.store.pushHistory();
+        this.captureHistory();
         this.state.historyPushed = true;
       }
-      this.deps.updateElementsTransient(
+      this.applyGestureUpdates(
         resolveGestureUpdates(
           this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
           groupRotateMapping(this.state.rotateInitialEls, center, delta),
@@ -1052,14 +1154,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         ? Math.round(rawAngle / (Math.PI / 12)) * (Math.PI / 12)
         : rawAngle;
       if (!this.state.historyPushed) {
-        this.deps.store.pushHistory();
+        this.captureHistory();
         this.state.historyPushed = true;
       }
       const updatedElement: DriplElement = { ...el, angle };
       if (el.id) {
         // Labels only: rebinding arrow endpoints mid-rotate would be a
         // behavior change of its own, not batching.
-        this.deps.updateElementsTransient(
+        this.applyGestureUpdates(
           resolveGestureUpdates(
             this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
             new Map([[el.id, updatedElement]]),
@@ -1080,7 +1182,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       const totalDeltaY = y - this.state.dragStartCanvasPos.y;
 
       if (shouldPushHistory(this.state.historyPushed, totalDeltaX, totalDeltaY)) {
-        this.deps.store.pushHistory();
+        this.captureHistory();
         this.state.historyPushed = true;
       }
 
@@ -1102,7 +1204,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       // Primary geometry plus binding follow-ups (bound arrows, labels) in
       // one commit: two commits re-render the canvas subtree twice per frame
       // for a single visible frame.
-      this.deps.updateElementsTransient(
+      this.applyGestureUpdates(
         resolveGestureUpdates(
           this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
           primaryUpdates,
@@ -1164,14 +1266,15 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
   };
 
   handlePointerUp = (e?: React.PointerEvent): void => {
-    const currentTool = this.deps.store.getSnapshot().activeTool;
-    if (e?.pointerType === 'touch') {
-      this.state.touchPointers.delete(e.pointerId);
-      if (this.state.touchPointers.size < 2) {
-        this.state.pinchStartDistance = 0;
-        this.state.pinchStartMid = null;
-      }
+    if (e && !this.acceptsPointer(e)) return;
+    this.activePenId = null;
+    if (this.touchNavigation) {
+      if (e) this.endTouchNavigationPointer(e);
+      else this.cancelActiveGesture();
+      return;
     }
+    const currentTool = this.deps.store.getSnapshot().activeTool;
+    if (e?.pointerType === 'touch') this.state.touchPointers.delete(e.pointerId);
     this.deps.store.setCursorPosition(null);
 
     if (this.state.panning) {
@@ -1228,6 +1331,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
     this.state.pendingDrag = null;
+    if (currentTool !== 'eraser') this.clearGestureChanges();
 
     if (this.state.resizing) {
       const state = this.deps.store.getSnapshot();
@@ -1265,6 +1369,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (this.state.dragging) {
+      const { dragInitialElements } = this.state;
+      if (!this.deps.readOnly && dragInitialElements) {
+        const updates = getDepartedFrameMemberUpdates(
+          dragInitialElements,
+          this.deps.store.getSnapshot().elementsById
+        );
+        if (updates.size > 0) this.deps.updateElementsTransient(updates);
+      }
       finalizeDragGesture(this.state, {
         editingId: this.deps.store.getSnapshot().isEditingElementId,
         setIsActive: this.deps.store.setIsDragging,
@@ -1287,6 +1399,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         // deleted live per batch (single undo step from stroke start), so
         // this only completes a tap with no frame in between.
         this.flushEraserAccumulator();
+        this.clearGestureChanges();
 
         this.deps.store.setEraserPath([]);
         this.eraserHitIdsRef.current.clear();
@@ -1339,8 +1452,10 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
   };
 
-  handlePointerCancel = (): void => {
-    this.cancelActiveGesture();
+  handlePointerCancel = (e: React.PointerEvent): void => {
+    if (!this.acceptsPointer(e)) return;
+    if (this.touchNavigation) this.endTouchNavigationPointer(e);
+    else this.cancelActiveGesture();
   };
 
   /**
@@ -1353,6 +1468,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
    * is written; the matching finalize releases the collaboration locks.
    */
   cancelActiveGesture = (): boolean => {
+    this.activePenId = null;
+    this.state.touchPointers.clear();
+    this.touchNavigation = false;
+    this.rebaseTouchNavigation();
+    return this.cancelSceneGesture();
+  };
+
+  private cancelSceneGesture(): boolean {
     const interaction = this.state;
     const state = this.deps.store.getSnapshot();
     let cancelled = false;
@@ -1375,9 +1498,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (interaction.dragging && interaction.dragInitialElements) {
-      this.deps.updateElementsTransient(
-        new Map<string, Partial<DriplElement>>(interaction.dragInitialElements)
-      );
+      this.restoreGestureUpdates();
       finalizeDragGesture(interaction, {
         editingId: state.isEditingElementId,
         setIsActive: this.deps.store.setIsDragging,
@@ -1389,12 +1510,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (interaction.resizing && (interaction.resizeInitialEl || interaction.resizeInitialEls)) {
-      const restore = new Map<string, Partial<DriplElement>>();
-      if (interaction.resizeInitialEl) {
-        restore.set(interaction.resizeInitialEl.id, interaction.resizeInitialEl);
-      }
-      interaction.resizeInitialEls?.forEach((element, id) => restore.set(id, element));
-      this.deps.updateElementsTransient(restore);
+      this.restoreGestureUpdates();
       finalizeResizeGesture(interaction, {
         editingId: state.isEditingElementId,
         resizedId: undefined,
@@ -1409,12 +1525,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (interaction.rotating && (interaction.rotateInitialEl || interaction.rotateInitialEls)) {
-      const restore = new Map<string, Partial<DriplElement>>();
-      if (interaction.rotateInitialEl) {
-        restore.set(interaction.rotateInitialEl.id, interaction.rotateInitialEl);
-      }
-      interaction.rotateInitialEls?.forEach((element, id) => restore.set(id, element));
-      this.deps.updateElementsTransient(restore);
+      this.restoreGestureUpdates();
       finalizeRotateGesture(interaction, {
         editingId: state.isEditingElementId,
         setIsActive: this.deps.store.setIsRotating,
@@ -1430,14 +1541,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       if (tool === 'laser') {
         this.deps.env.dispatchEvent(new CustomEvent('dripl:laser-end'));
       } else if (tool === 'eraser') {
-        // Drop the pending batch and the accumulated hits without deleting:
-        // Escape ends the stroke, it does not erase.
+        // Drop samples that have not flushed and restore earlier hits.
         if (this.eraserFlushId !== null && this.deps.env.hasAnimationFrame()) {
           this.deps.env.cancelFrame(this.eraserFlushId);
           this.eraserFlushId = null;
         }
         this.eraserPending = [];
         this.eraserHitIdsRef.current.clear();
+        this.deps.store.restoreErased?.(this.gestureOriginals);
         this.deps.store.setEraserPath([]);
       } else {
         this.deps.drawing.cancelDrawing();
@@ -1446,8 +1557,12 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       cancelled = true;
     }
 
+    this.rollbackHistory?.();
+    this.clearGestureChanges();
+    this.updateHoveredBindingId(null);
+    this.updateStartPointBindingId(null);
     return cancelled;
-  };
+  }
 
   beginResize = (handle: ResizeHandle, e: React.PointerEvent): void => {
     e.stopPropagation();

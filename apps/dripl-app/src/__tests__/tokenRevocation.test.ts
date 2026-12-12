@@ -118,21 +118,20 @@ const CANVAS_ID = 'file-owned-by-owner';
 const tokenAt = (generation: number): string => signToken(OWNER, generation);
 
 /**
- * An HS256 token carrying only `userId` -- no `ver` claim at all.
+ * An HS256 token with the original seven-day expiry and no `ver` claim.
  *
  * Hand-assembled rather than produced by `signToken`, because `signToken` requires a
  * version and that is the point: this is the shape every token in circulation had
  * before the column existed, and it has to be expressible to be tested.
- * `jsonwebtoken` is not a dependency of this app (the boundaries gate enforces it),
- * so the three segments are built directly -- which is also why the header and
- * payload are byte-stable for a reader that only inspects claims.
+ * `jsonwebtoken` is not a dependency of this app, so build the segments directly.
  */
 function tokenWithoutVersionClaim(): string {
   const b64 = (value: object): string => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const signature = createHmac('sha256', JWT_SECRET)
-    .update(`${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ userId: OWNER })}`)
-    .digest('base64url');
-  return `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64({ userId: OWNER })}.${signature}`;
+  const issuedAt = Math.floor(Date.now() / 1_000);
+  const payload = { userId: OWNER, iat: issuedAt, exp: issuedAt + 7 * 24 * 60 * 60 };
+  const unsigned = `${b64({ alg: 'HS256', typ: 'JWT' })}.${b64(payload)}`;
+  const signature = createHmac('sha256', JWT_SECRET).update(unsigned).digest('base64url');
+  return `${unsigned}.${signature}`;
 }
 
 function aiRequest(token: string): NextRequest {

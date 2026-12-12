@@ -4,7 +4,8 @@ import RBush from 'rbush';
 import { useCanvasStore } from '@/lib/store';
 import { getElementBounds } from '@dripl/math/intersection';
 import { useCanvasPointerEvents } from '@/hooks/canvas/useCanvasPointerEvents';
-import type { DriplElement, LinearElement } from '@dripl/common';
+import { CanvasContentSchema, type DriplElement, type LinearElement } from '@dripl/common';
+import { computeSceneDelta } from '@/lib/collab/sceneDelta';
 
 /**
  * Arrow endpoint and midpoint dragging — the branch of the resize gesture
@@ -227,7 +228,7 @@ describe('arrow endpoint drag', () => {
     // result and discarded the target's half, and `buildBoundArrowsByShape`
     // -- what `updateBoundArrows` reads when a *shape* moves -- is built from
     // these entries. So an arrow bound by dragging an endpoint never followed
-    // the shape; only a *drawn* arrow did, via `bindCommittedArrow`.
+    // the shape; endpoint dragging and drawing now both maintain this index.
     expect(boundIds(state.elementsById.get('box'))).toEqual(['ar']);
   });
 
@@ -239,6 +240,7 @@ describe('arrow endpoint drag', () => {
       rect('box', 200, -50, { boundElements: [{ id: 'ar', type: 'arrow' }] }),
     ];
     const { result } = setup(elements);
+    const before = useCanvasStore.getState().elements;
     armHandle(result, 'arrow-end');
 
     act(() => {
@@ -247,13 +249,13 @@ describe('arrow endpoint drag', () => {
     });
 
     const state = useCanvasStore.getState();
-    expect((state.elementsById.get('ar') as LinearElement).endBinding).toBeNull();
-    // DOCUMENTED GAP: the reverse index on the shape is left stale. It is
-    // only a stale read (`updateBoundArrows` skips an arrow with no matching
-    // binding), but it is the index the follow path is built from.
-    // Cleared rather than left stale: the handler that writes the index on
-    // bind removes it on unbind, so the two halves cannot drift apart.
+    expect((state.elementsById.get('ar') as LinearElement).endBinding).toBeUndefined();
     expect(boundIds(state.elementsById.get('box'))).toEqual([]);
+
+    const wireDelta = JSON.parse(JSON.stringify(computeSceneDelta(before, state.elements)));
+    expect(CanvasContentSchema.safeParse(wireDelta.updated).success).toBe(true);
+    expect(wireDelta.updated.map((element: DriplElement) => element.id).sort()).toEqual(['ar', 'box']);
+    expect(wireDelta.updated.find((element: DriplElement) => element.id === 'ar')).not.toHaveProperty('endBinding');
   });
 
   it('binds inside the 20px snap radius', () => {

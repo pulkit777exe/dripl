@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import { TopBar } from '@/components/canvas/TopBar';
@@ -90,7 +90,6 @@ vi.mock('@/components/canvas/ShareModal', () => ({
   ShareModal: ({
     isOpen,
     onClose,
-    onShareCanvas,
     onStopCollaboration,
     feedbackMessage,
     errorMessage,
@@ -102,7 +101,6 @@ vi.mock('@/components/canvas/ShareModal', () => ({
     isOpen: boolean;
     onClose: () => void;
     fileId: string;
-    onShareCanvas: () => Promise<void>;
     onCollaborate: () => Promise<void>;
     onStopCollaboration: () => void;
     feedbackMessage: string | null;
@@ -121,13 +119,6 @@ vi.mock('@/components/canvas/ShareModal', () => ({
       >
         <button onClick={onClose}>modal close</button>
         <button onClick={onStopCollaboration}>modal leave</button>
-        <button
-          onClick={() => {
-            void onShareCanvas();
-          }}
-        >
-          modal share
-        </button>
         {feedbackMessage ? <p>{feedbackMessage}</p> : null}
         {errorMessage ? <p>{errorMessage}</p> : null}
       </div>
@@ -472,32 +463,6 @@ describe('TopBar share modal props', () => {
     expect(screen.getByTestId('share-modal')).toBeInTheDocument();
   });
 
-  // Regression: closing the modal clears both share messages, so a stale
-  // "Link copied!" cannot survive into the next attempt and be read as the result
-  // of the *new* share.
-  it('clears the feedback and error messages when the modal closes', async () => {
-    const writeText = vi.fn(async () => undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({ id: 'snap-2' }),
-    } as Response);
-
-    render(<TopBar />);
-    openShareModal();
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'modal share' }));
-    });
-    await waitFor(() => expect(screen.getByText('Link copied!')).toBeInTheDocument());
-
-    fireEvent.click(screen.getByRole('button', { name: 'modal close' }));
-    // Reopen: the previous run's feedback must not be on screen.
-    openShareModal();
-    expect(screen.queryByText('Link copied!')).not.toBeInTheDocument();
-    expect(writeText).toHaveBeenCalledTimes(1);
-  });
 });
 
 describe('TopBar pointer-event isolation', () => {

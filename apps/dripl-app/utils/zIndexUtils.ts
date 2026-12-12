@@ -1,6 +1,6 @@
 import type { DriplElement } from '@dripl/common';
 import { compareFractionalIndex } from '@dripl/common/reconciliation';
-import { generateKeyBetween } from 'fractional-indexing';
+import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 
 /**
  * Total deterministic z-order comparison.
@@ -24,40 +24,45 @@ export function sortElementsByZIndex(elements: DriplElement[]): DriplElement[] {
   return [...elements].sort(compareZOrder);
 }
 
-/**
- * Repair missing or duplicate fractional indices deterministically.
- *
- * Sorts by the total z-order first, then assigns fresh keys (appended after
- * the last unique key) to any element without an index or sharing one.
- * The returned array is sorted and has unique indices.
- */
+/** Preserve the visible order while filling missing, invalid, and repeated keys. */
 export function repairFractionalIndexes(elements: DriplElement[]): DriplElement[] {
   const sorted = sortElementsByZIndex(elements);
-  const seen = new Set<string>();
-  let lastKey: string | null = null;
-  // Seed lastKey with the greatest existing index so generated keys sort last.
-  for (const el of sorted) {
-    if (el.fractionalIndex != null && !seen.has(el.fractionalIndex)) {
-      seen.add(el.fractionalIndex);
-      if (lastKey === null || el.fractionalIndex > lastKey) lastKey = el.fractionalIndex;
-    }
+  const repaired: DriplElement[] = [];
+  let lower: string | null = null;
+  let pending: DriplElement[] = [];
+
+  function flush(upper: string | null) {
+    const keys = generateNKeysBetween(lower, upper, pending.length);
+    pending.forEach((element, index) => {
+      repaired.push({ ...element, fractionalIndex: keys[index]! });
+    });
+    pending = [];
   }
-  const repairedSeen = new Set<string>();
-  return sorted.map(el => {
-    if (el.fractionalIndex != null && !repairedSeen.has(el.fractionalIndex)) {
-      repairedSeen.add(el.fractionalIndex);
-      return el;
+
+  for (const element of sorted) {
+    const key = element.fractionalIndex;
+    if (!key || key === lower || !isValidFractionalIndex(key)) {
+      pending.push(element);
+      continue;
     }
-    const newKey = generateKeyBetween(lastKey, null);
-    lastKey = newKey;
-    repairedSeen.add(newKey);
-    return { ...el, fractionalIndex: newKey };
-  });
+    flush(key);
+    repaired.push(element);
+    lower = key;
+  }
+  flush(null);
+  return repaired.every((element, index) => element === elements[index]) ? elements : repaired;
 }
 
-/**
- * Sort elements by fractional index (descending = front-to-back)
- */
+export function isValidFractionalIndex(key: string): boolean {
+  if (!/^[a-zA-Z][a-zA-Z0-9]+$/.test(key)) return false;
+  try {
+    generateKeyBetween(null, key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Bring an element to the front (highest fractional index)
  */

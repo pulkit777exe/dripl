@@ -3,8 +3,10 @@
 import { useCallback } from 'react';
 import { useCanvasStore, type ActiveTool } from '@/lib/store';
 import { collectCascadeDeleteIds } from '@dripl/common/cascade-delete';
-import { getElementBounds } from '@dripl/math/intersection';
+import { getParentFrameId } from '@dripl/common/frame-membership';
+import { mutateElement } from '@dripl/element/mutateElement';
 import type { DriplElement } from '@dripl/common';
+import { findContainingFrame, isFullyContainedInFrame } from '@/lib/canvas/frame-membership';
 import { getDefaultFontFamily } from '@/utils/fontPreferences';
 
 interface UseCanvasActionsOptions {
@@ -15,7 +17,7 @@ interface UseCanvasActionsOptions {
  * Canvas action callbacks (ActionManager-lite).
  *
  * Extracted verbatim from RoughCanvas: cascade-delete resolution, the tool
- * reversion rule, frame auto-grouping, and text-input commit. All store
+ * reversion rule, frame membership, and text-input commit. All store
  * writes go through `useCanvasStore.getState()` except the subscribed
  * rule inputs (`toolLocked`, `readOnly`, `textInput`, `activeTool`,
  * `currentStrokeColor`).
@@ -47,35 +49,30 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
     const store = useCanvasStore.getState();
     if (store.readOnly || frameElement.type !== 'frame') return;
 
-    const frameBounds = getElementBounds(frameElement);
-    const frameRight = frameBounds.x + frameBounds.width;
-    const frameBottom = frameBounds.y + frameBounds.height;
-
-    const groupedIds = store.elements
-      .filter(element => element.id !== frameElement.id)
+    const frameIds = new Set(
+      store.elements
+        .filter(element => element.type === 'frame' && !element.isDeleted)
+        .map(element => element.id)
+    );
+    const memberIds = store.elements
+      .filter(element => element.type !== 'frame' && !element.locked && !element.isDeleted)
       .filter(element => {
-        const bounds = getElementBounds(element);
-        return (
-          bounds.x >= frameBounds.x &&
-          bounds.y >= frameBounds.y &&
-          bounds.x + bounds.width <= frameRight &&
-          bounds.y + bounds.height <= frameBottom
-        );
+        const parentId = getParentFrameId(element);
+        if (parentId && frameIds.has(parentId)) return false;
+        return isFullyContainedInFrame(element, frameElement);
       })
       .map(element => element.id);
 
-    if (groupedIds.length === 0) return;
+    if (memberIds.length === 0) return;
 
-    const frameGroupId = `frame-${frameElement.id}`;
-    const idsToGroup = new Set([frameElement.id, ...groupedIds]);
-
+    const newMembers = new Set(memberIds);
     const nextElements = store.elements.map(element => {
-      if (!idsToGroup.has(element.id)) return element;
-      return { ...element, groupId: frameGroupId } as DriplElement;
+      if (!newMembers.has(element.id)) return element;
+      return mutateElement(element, { frameId: frameElement.id });
     });
 
-    store.setElements(nextElements);
-    store.setSelectedIds(new Set([frameElement.id, ...groupedIds]));
+    store.setElements(nextElements, { skipHistory: true });
+    store.setSelectedIds(new Set([frameElement.id, ...memberIds]));
   }, []);
 
   const handleTextSubmit = useCallback(
@@ -137,7 +134,8 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
         fontFamily: getDefaultFontFamily(),
       };
 
-      store.addElement(textElement);
+      const frame = findContainingFrame(store.elements, textElement);
+      store.addElement(frame ? { ...textElement, frameId: frame.id } : textElement);
       store.setTextInput(null);
       if (store.activeTool === 'text') {
         if (!store.toolLocked) store.setActiveTool('select');

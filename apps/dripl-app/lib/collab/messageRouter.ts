@@ -1,8 +1,9 @@
 import type { DriplElement, MovedElement } from '@dripl/common';
 import { useCanvasStore } from '@/lib/store';
+import { reconcileScene } from '@/lib/scene';
 import type { RemoteCursor, RemoteUser } from '@/lib/store/helpers';
-import { filterReplayPending } from './sceneDelta';
-import type { ServerMessage } from './protocol';
+import { rebasePendingScene } from './sceneDelta';
+import type { SceneDeltaMessage, ServerMessage } from './protocol';
 
 export interface RemoteElementsHandler {
   (added: DriplElement[], updated: DriplElement[], deleted: string[], moved?: MovedElement[]): void;
@@ -46,10 +47,6 @@ export interface MessageRouterContext {
   /** Send raw text on the current socket (offline-queue replay path). */
 }
 
-function refreshBaselineAfterRemote(ctx: MessageRouterContext): void {
-  ctx.prevElementsRef.current = useCanvasStore.getState().elements;
-}
-
 function guestName(userName?: string, displayName?: string): string {
   return displayName ?? userName ?? 'Guest';
 }
@@ -58,14 +55,19 @@ function handleSyncRoomState(
   message: Extract<ServerMessage, { type: 'sync_room_state' | 'room-state' }>,
   ctx: MessageRouterContext
 ): void {
-  const previousLocalElements = ctx.prevElementsRef.current;
+  const pending = ctx.pendingElementsRef.current;
+  const rebased =
+    pending && message.readOnly !== true
+      ? rebasePendingScene(ctx.prevElementsRef.current, pending, message.elements)
+      : null;
+  ctx.pendingElementsRef.current = rebased;
   const synchronizedUserId =
     typeof message.yourUserId === 'string' && message.yourUserId.length > 0
       ? message.yourUserId
       : ctx.activeUserIdRef.current;
   ctx.activeUserIdRef.current = synchronizedUserId;
   ctx.setUserId(synchronizedUserId);
-  ctx.onFullSyncRef.current?.(message.elements);
+  ctx.onFullSyncRef.current?.(rebased ?? message.elements);
   ctx.prevElementsRef.current = message.elements;
   ctx.isFirstSyncRef.current = false;
   ctx.setIsStoreConnected(true);
@@ -101,43 +103,21 @@ function handleSyncRoomState(
     });
   }
 
-  // The server has now completed join authorization and loaded the room. Send the
-  // latest coalesced snapshot if one is waiting.
-  //
-  // There is deliberately **no offline message queue here.** One used to exist: a
-  // `send()` branch that enqueued scene messages whenever the socket was not open,
-  // plus this replay loop that drained it. It was unreachable -- the only two callers
-  // that sent a scene-typed message sat *behind* `flushElementBroadcast`'s
-  // `readyState !== OPEN` guard, so the queue was never populated and this loop always
-  // iterated an empty array. Proven by deleting both halves and watching every test
-  // still pass.
-  //
-  // What actually carries work made while disconnected is `pendingElementsRef` plus the
-  // flush immediately below: `flushElementBroadcast` returns at its readyState guard
-  // rather than sending, so the snapshot is retained and re-sent once an authoritative
-  // sync lands. That is the whole recovery mechanism, and it is one path rather than
-  // two.
-  //
-  // Excalidraw takes the same position: its collab client has no offline queue either,
-  // and handles a dropped connection with a warning banner rather than a buffer that
-  // implies durability it does not provide.
-  //
-  // If an element that existed in our last local snapshot is absent from the
-  // authoritative sync, pending updates to that ID are treated as stale rather than
-  // resurrecting a server-side deletion. This is a conservative reconnect guard; the
-  // server still needs durable tombstones for a complete CRDT-style convergence
-  // guarantee.
-  const serverIds = new Set(message.elements.map(element => element.id));
-  const previousIds = new Set(previousLocalElements.map(element => element.id));
-  if (ctx.pendingElementsRef.current) {
-    const filteredPending = filterReplayPending(
-      ctx.pendingElementsRef.current,
-      previousIds,
-      serverIds
-    );
-    ctx.pendingElementsRef.current = filteredPending.length > 0 ? filteredPending : null;
-    if (ctx.pendingElementsRef.current) ctx.flushElementBroadcast();
-  }
+  if (rebased) ctx.flushElementBroadcast();
+}
+
+export function applySceneDelta(
+  baseline: DriplElement[],
+  { added = [], updated = [], deleted = [], moved = [] }: SceneDeltaMessage
+): DriplElement[] {
+  const { changed, nextById } = reconcileScene({
+    localById: new Map(baseline.map(element => [element.id, element])),
+    added,
+    updated,
+    deleted,
+    moved,
+  });
+  return changed ? Array.from(nextById.values()) : baseline;
 }
 
 /**
@@ -152,10 +132,18 @@ function mergeSceneBatch(
   deleted: string[],
   moved: MovedElement[] = []
 ): void {
-  if (added.length > 0 || updated.length > 0 || deleted.length > 0 || moved.length > 0) {
-    ctx.onRemoteElementsRef.current?.(added, updated, deleted, moved);
-    refreshBaselineAfterRemote(ctx);
+  if (!added.length && !updated.length && !deleted.length && !moved.length) return;
+
+  // Apply the incoming packet to the wire baseline first. The displayed scene
+  // can contain local work that the coalescing timer has yet to send.
+  const previous = ctx.prevElementsRef.current;
+  const next = applySceneDelta(previous, { type: 'scene-delta', added, updated, deleted, moved });
+  if (next !== previous) {
+    const pending = ctx.pendingElementsRef.current;
+    if (pending) ctx.pendingElementsRef.current = rebasePendingScene(previous, pending, next);
+    ctx.prevElementsRef.current = next;
   }
+  ctx.onRemoteElementsRef.current?.(added, updated, deleted, moved);
 }
 
 /**
@@ -169,21 +157,8 @@ export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterCon
   }
 
   if (message.type === 'scene-update') {
-    if (message.subtype === 'init') {
-      // Legacy init packets are treated as a merge, matching the active
-      // server's versioned reconciliation semantics. The authoritative
-      // replacement path is sync_room_state above; treating init as a
-      // blind local replacement can make the client and server diverge
-      // when a stale packet omits newer elements.
-      ctx.onRemoteElementsRef.current?.(message.elements, [], []);
-      refreshBaselineAfterRemote(ctx);
-    } else {
-      // Legacy `update` packets may contain only the accepted subset.
-      // Treat them as a delta and keep the full local baseline used to
-      // compute the next outgoing delta.
-      ctx.onRemoteElementsRef.current?.(message.elements, [], []);
-      refreshBaselineAfterRemote(ctx);
-    }
+    // Legacy packets contain only a subset of the live scene.
+    mergeSceneBatch(ctx, message.elements, [], []);
     return true;
   }
 

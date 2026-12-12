@@ -36,8 +36,8 @@ import type { DriplElement } from '@dripl/common';
  * screen -- see the comment on the last describe.
  */
 
-const loadCanvasFromIndexedDB = vi.fn();
-const saveCanvasToIndexedDB = vi.fn();
+const loadCanvasSnapshotFromIndexedDB = vi.fn();
+const saveLocalCanvasToIndexedDB = vi.fn();
 const loadLocalCanvasFromStorage = vi.fn();
 const loadInitialScene = vi.fn();
 const startPerformanceObservers = vi.fn();
@@ -55,12 +55,14 @@ vi.mock('@/components/canvas/CanvasErrorBoundary', () => ({
   CanvasErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-vi.mock('@/lib/canvas-db', () => ({
-  saveCanvasToIndexedDB: (...args: unknown[]) => saveCanvasToIndexedDB(...args),
-  loadCanvasFromIndexedDB: (...args: unknown[]) => loadCanvasFromIndexedDB(...args),
+vi.mock('@/lib/canvas-db', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/canvas-db')>()),
+  saveLocalCanvasToIndexedDB: (...args: unknown[]) => saveLocalCanvasToIndexedDB(...args),
+  loadCanvasSnapshotFromIndexedDB: (...args: unknown[]) => loadCanvasSnapshotFromIndexedDB(...args),
 }));
 
-vi.mock('@/utils/localCanvasStorage', () => ({
+vi.mock('@/utils/localCanvasStorage', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/utils/localCanvasStorage')>()),
   loadLocalCanvasFromStorage: () => loadLocalCanvasFromStorage(),
 }));
 
@@ -119,8 +121,8 @@ function replaceButton() {
 }
 
 beforeEach(() => {
-  loadCanvasFromIndexedDB.mockReset().mockResolvedValue(null);
-  saveCanvasToIndexedDB.mockReset().mockResolvedValue(undefined);
+  loadCanvasSnapshotFromIndexedDB.mockReset().mockResolvedValue(null);
+  saveLocalCanvasToIndexedDB.mockReset().mockResolvedValue('saved');
   loadLocalCanvasFromStorage.mockReset().mockReturnValue(emptyStorage);
   loadInitialScene.mockReset().mockResolvedValue({ elements: [], appState: null });
   startPerformanceObservers.mockReset();

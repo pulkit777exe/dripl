@@ -1,10 +1,12 @@
 import { openDB, type IDBPDatabase } from 'idb';
 import { logError, type DriplElement } from '@dripl/common';
 import { normalizeElement } from '@/utils/canvasUtils';
+import type { LocalCanvasState } from '@/utils/localCanvasStorage';
 
 const DB_NAME = 'dripl-canvas';
 const DB_VERSION = 1;
 const STORE_NAME = 'canvas-rooms';
+export const LOCAL_CANVAS_ID = 'local-canvas';
 
 /**
  * Maximum elements persisted for one local room.
@@ -21,6 +23,17 @@ export interface CanvasRoomData {
   roomId: string;
   elements: DriplElement[];
   lastModified: number;
+  revision?: string;
+  appState?: LocalCanvasState;
+  selectedIds?: string[];
+}
+
+export type CanvasRevision = string | number | null;
+
+export function canvasRevision(snapshot: CanvasRoomData | null): CanvasRevision {
+  if (!snapshot) return null;
+  if (typeof snapshot.revision === 'string') return snapshot.revision;
+  return Number.isFinite(snapshot.lastModified) ? snapshot.lastModified : 0;
 }
 
 let dbPromise: Promise<IDBPDatabase> | null = null;
@@ -83,16 +96,59 @@ export async function saveCanvasToIndexedDB(
   }
 }
 
+export async function saveLocalCanvasToIndexedDB(
+  snapshot: Omit<CanvasRoomData, 'roomId'> & { revision: string },
+  expectedRevision: CanvasRevision,
+  fallbackChanged: () => boolean
+): Promise<'saved' | 'conflict' | 'unavailable'> {
+  if (snapshot.elements.length > MAX_PERSISTED_ELEMENTS) return 'unavailable';
+
+  try {
+    const db = await getDB();
+    const elements = snapshot.elements.map(normalizeElement);
+    const transaction = db.transaction(STORE_NAME, 'readwrite');
+    const done = transaction.done;
+    // A failed request also rejects the transaction. Observe that rejection
+    // even if an earlier await exits the write path before awaiting done.
+    void done.catch(() => {});
+    const store = transaction.objectStore(STORE_NAME);
+    const stored = (await store.get(LOCAL_CANVAS_ID)) as CanvasRoomData | undefined;
+    if (canvasRevision(stored ?? null) !== expectedRevision || fallbackChanged()) {
+      await done;
+      return 'conflict';
+    }
+    // The comparison and replacement share one read/write transaction, so
+    // another tab cannot commit between them.
+    await Promise.all([store.put({ ...snapshot, roomId: LOCAL_CANVAS_ID, elements }), done]);
+    return 'saved';
+  } catch (error) {
+    logError('Failed to save local canvas to IndexedDB:', error);
+    return 'unavailable';
+  }
+}
+
 export async function loadCanvasFromIndexedDB(roomId: string): Promise<DriplElement[]> {
+  return (await loadCanvasSnapshotFromIndexedDB(roomId))?.elements ?? [];
+}
+
+export async function loadCanvasSnapshotFromIndexedDB(
+  roomId: string
+): Promise<CanvasRoomData | null> {
   try {
     const db = await getDB();
     const data = await db.get(STORE_NAME, roomId.slice(0, 100));
-    return Array.isArray(data?.elements)
-      ? data.elements.slice(0, MAX_PERSISTED_ELEMENTS).map(normalizeElement)
-      : [];
+    if (!Array.isArray(data?.elements)) return null;
+    return {
+      roomId,
+      elements: data.elements.slice(0, MAX_PERSISTED_ELEMENTS).map(normalizeElement),
+      lastModified: Number.isFinite(data.lastModified) ? data.lastModified : 0,
+      ...(typeof data.revision === 'string' ? { revision: data.revision } : {}),
+      ...(data.appState ? { appState: data.appState } : {}),
+      ...(Array.isArray(data.selectedIds) ? { selectedIds: data.selectedIds } : {}),
+    };
   } catch (error) {
     logError('Failed to load canvas from IndexedDB:', error);
-    return [];
+    return null;
   }
 }
 

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import {
@@ -70,7 +70,7 @@ describe('TextInputOverlay', () => {
   it('renders nothing when readOnly', () => {
     const { container } = render(
       <TextInputOverlay
-        textInput={{ id: 't1', x: 10, y: 20 }}
+        textInput={{ id: 't1', x: 10, y: 20, value: '' }}
         readOnly={true}
         zoom={1}
         panX={0}
@@ -111,7 +111,10 @@ describe('TextInputOverlay', () => {
       />
     );
     const textarea = screen.getByPlaceholderText('Type text…');
+    expect(textarea).toHaveAccessibleName('Canvas text');
     fireEvent.change(textarea, { target: { value: 'typed' } });
+    fireEvent.keyDown(textarea, { key: 'Enter', isComposing: true });
+    expect(onSubmit).not.toHaveBeenCalled();
     fireEvent.keyDown(textarea, { key: 'Enter', shiftKey: false });
     expect(onSubmit).toHaveBeenCalledWith('typed');
 

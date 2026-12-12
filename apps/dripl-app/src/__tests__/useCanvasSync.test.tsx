@@ -87,10 +87,11 @@ function seed(elements: DriplElement[] = []) {
 interface Props {
   roomSlug: string | null;
   shareToken: string | null;
+  preserveEncryptedBootstrap?: boolean;
 }
 
-function setup(options: { roomSlug?: string | null; shareToken?: string | null } = {}) {
-  return renderHook(
+function setup(options: Partial<Props> = {}) {
+  return renderHook<ReturnType<typeof useCanvasSync>, Props>(
     (props: Props) => {
       // Subscribe the way RoughCanvas does, so store writes actually reach the
       // hook's `elements` prop and its broadcast effect runs.
@@ -98,6 +99,7 @@ function setup(options: { roomSlug?: string | null; shareToken?: string | null }
       return useCanvasSync({
         roomSlug: props.roomSlug,
         shareToken: props.shareToken,
+        preserveEncryptedBootstrap: props.preserveEncryptedBootstrap,
         displayName: 'Ada',
         elements,
       });
@@ -107,6 +109,7 @@ function setup(options: { roomSlug?: string | null; shareToken?: string | null }
         // `??` would turn an explicit null back into the default room.
         roomSlug: options.roomSlug === undefined ? 'room-1' : options.roomSlug,
         shareToken: options.shareToken ?? null,
+        preserveEncryptedBootstrap: options.preserveEncryptedBootstrap,
       },
     }
   );
@@ -220,6 +223,7 @@ describe('useCanvasSync broadcast', () => {
     setup();
     // The full sync is itself a remote change.
     act(() => {
+      useCanvasStore.getState().setReadOnly(false);
       collab.options?.onFullSync?.([rect('a')]);
     });
     collab.broadcastElements.mockClear();
@@ -236,6 +240,79 @@ describe('useCanvasSync broadcast', () => {
     });
     expect(collab.broadcastElements).toHaveBeenCalledTimes(1);
     expect(collab.broadcastElements.mock.calls[0]![0][0]!.x).toBe(99);
+  });
+});
+
+describe('useCanvasSync local history in a live room', () => {
+  function openEditor() {
+    setup();
+    act(() => {
+      useCanvasStore.getState().setReadOnly(false);
+      collab.options?.onFullSync?.([rect('local'), rect('peer-deleted')]);
+    });
+    return useCanvasStore.getState();
+  }
+
+  it('undoes and redoes a local move while preserving the peer’s edit, addition and deletion', () => {
+    const editor = openEditor();
+    act(() => editor.updateElement('local', { x: 120 }));
+    const current = useCanvasStore.getState().elementsById.get('local')!;
+    act(() => {
+      collab.options?.onRemoteElements?.(
+        [rect('peer-added')],
+        [{ ...current, strokeColor: '#ff0000', version: current.version! + 1 }],
+        ['peer-deleted']
+      );
+    });
+
+    expect(useCanvasStore.getState().past).toHaveLength(1);
+    act(() => editor.undo());
+    const undone = useCanvasStore.getState().elementsById;
+    expect(undone.get('local')).toMatchObject({ x: 0, strokeColor: '#ff0000' });
+    expect(undone.get('local')?.version).toBeGreaterThan(current.version! + 1);
+    expect(undone.has('peer-added')).toBe(true);
+    expect(undone.has('peer-deleted')).toBe(false);
+
+    act(() => editor.redo());
+    const redone = useCanvasStore.getState().elementsById;
+    expect(redone.get('local')).toMatchObject({ x: 120, strokeColor: '#ff0000' });
+    expect(redone.has('peer-added')).toBe(true);
+    expect(redone.has('peer-deleted')).toBe(false);
+  });
+
+  it('keeps the peer’s value for an overlapping property while undo skips older no-op steps', () => {
+    const editor = openEditor();
+    act(() => {
+      editor.updateElement('local', { y: 12 });
+      editor.updateElement('local', { x: 120 });
+    });
+    const current = useCanvasStore.getState().elementsById.get('local')!;
+    act(() => {
+      collab.options?.onRemoteElements?.(
+        [],
+        [{ ...current, x: 400, version: current.version! + 1 }],
+        []
+      );
+    });
+
+    act(() => editor.undo());
+    expect(useCanvasStore.getState().elementsById.get('local')).toMatchObject({ x: 400, y: 0 });
+    act(() => editor.redo());
+    expect(useCanvasStore.getState().elementsById.get('local')).toMatchObject({ x: 400, y: 12 });
+  });
+
+  it('clears the previous room’s history when room identity changes', () => {
+    const { rerender } = setup();
+    act(() => {
+      const state = useCanvasStore.getState();
+      state.setReadOnly(false);
+      collab.options?.onFullSync?.([rect('first')]);
+      state.updateElement('first', { x: 70 });
+    });
+    expect(useCanvasStore.getState().past).toHaveLength(1);
+    rerender({ roomSlug: 'room-2', shareToken: null });
+    expect(useCanvasStore.getState().past).toHaveLength(0);
+    expect(useCanvasStore.getState().future).toHaveLength(0);
   });
 });
 
@@ -337,9 +414,21 @@ describe('useCanvasSync remote deltas', () => {
 });
 
 describe('useCanvasSync tombstone suppression', () => {
+  it('shows a peer’s undo after a delete while suppressing late older records', () => {
+    setup();
+    act(() => collab.options?.onFullSync?.([rect('restored', 6)]));
+    act(() => collab.options?.onRemoteElements?.([], [], ['restored']));
+    act(() => collab.options?.onRemoteElements?.([rect('restored', 7)], [], []));
+    expect(useCanvasStore.getState().elementsById.has('restored')).toBe(false);
+
+    act(() => collab.options?.onRemoteElements?.([rect('restored', 8)], [], []));
+    expect(useCanvasStore.getState().elementsById.get('restored')?.version).toBe(8);
+  });
+
   it('refuses to resurrect a locally deleted element from a stale remote add', () => {
     const { rerender } = setup();
     act(() => {
+      useCanvasStore.getState().setReadOnly(false);
       collab.options?.onFullSync?.([rect('a'), rect('b')]);
     });
 
@@ -459,22 +548,9 @@ describe('useCanvasSync gesture locks', () => {
 });
 
 describe('useCanvasSync full sync on a share link', () => {
-  /**
-   * A share link's scene comes from the capability URL, and for an *encrypted*
-   * share it exists nowhere else: the server stores only the AES-GCM envelope, so
-   * `parseStoredElements` finds no `elements` array and the room's authoritative
-   * snapshot is legitimately empty. Adopting that empty snapshot replaced a
-   * decrypted canvas the recipient could already see with a blank one.
-   *
-   * The known trade-off, stated rather than hidden: a *plaintext* share whose owner
-   * genuinely deleted everything also produces an empty snapshot, and the
-   * recipient keeps the stale scene. A blank canvas is the worse failure, and the
-   * two are not distinguishable from this hook — only the component that decrypted
-   * the payload knows which happened.
-   */
-  it('keeps the share scene when the server snapshot is empty', () => {
+  it('keeps the legacy encrypted bootstrap until the server provides a live scene', () => {
     seed([rect('local')]);
-    setup({ shareToken: 'tok' });
+    setup({ shareToken: 'tok', preserveEncryptedBootstrap: true });
 
     act(() => {
       collab.options?.onFullSync?.([]);
@@ -482,6 +558,20 @@ describe('useCanvasSync full sync on a share link', () => {
     });
 
     expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['local']);
+
+    act(() => collab.options?.onFullSync?.([rect('live')]));
+    act(() => collab.options?.onFullSync?.([]));
+
+    expect(useCanvasStore.getState().elements).toEqual([]);
+  });
+
+  it('adopts an empty live snapshot on a plaintext share', () => {
+    seed([rect('deleted-remotely')]);
+    setup({ shareToken: 'tok' });
+
+    act(() => collab.options?.onFullSync?.([]));
+
+    expect(useCanvasStore.getState().elements).toEqual([]);
   });
 
   it('still adopts a non-empty snapshot on a share link', () => {
@@ -513,7 +603,7 @@ describe('useCanvasSync full sync on a share link', () => {
 
   it('does not tombstone the ids it kept, so later remote edits still land', () => {
     seed([rect('local')]);
-    setup({ shareToken: 'tok' });
+    setup({ shareToken: 'tok', preserveEncryptedBootstrap: true });
 
     act(() => {
       collab.options?.onFullSync?.([]);

@@ -266,6 +266,6 @@ describe('dangling binding reconciliation (characterization)', () => {
     const arrowAfter = next.find((e) => e.id === 'a') as LinearElement;
     expect(arrowAfter).toBeDefined();
     expect(arrowAfter.isDeleted).toBeFalsy();
-    expect(arrowAfter.endBinding).toBeNull();
+    expect(arrowAfter.endBinding).toBeUndefined();
   });
 });

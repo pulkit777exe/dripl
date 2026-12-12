@@ -693,7 +693,7 @@ describe('exportToSvg: style and annotation fidelity', () => {
         ...rectangle('f', { ...STYLE, x: 100, y: 100, width: 200, height: 200 }),
         type: 'frame',
       } as unknown as DriplElement,
-      rectangle('child', { ...STYLE, x: 150, y: 150, width: 50, height: 50, groupId: 'frame-f' }),
+      rectangle('child', { ...STYLE, x: 150, y: 150, width: 50, height: 50, frameId: 'f' }),
       rectangle('outsider', { ...STYLE, x: 400, y: 400, width: 50, height: 50 }),
       rectangle('grouped', {
         ...STYLE,
@@ -709,11 +709,41 @@ describe('exportToSvg: style and annotation fidelity', () => {
     expect(clipPath).not.toBeNull();
     expect(clipPath!.querySelector('rect')).not.toBeNull();
     // Scene rects only (the clipPath rect lives inside <defs>).
-    const rects = Array.from(doc.querySelectorAll('svg > rect'));
+    const rects = Array.from(doc.querySelectorAll('svg > rect, g[clip-path] > rect'));
     const byX = new Map(rects.map(r => [r.getAttribute('x'), r]));
-    expect(byX.get('150')!.getAttribute('clip-path')).toBe('url(#dripl-clip-f)');
-    expect(byX.get('400')!.getAttribute('clip-path')).toBeNull();
-    expect(byX.get('160')!.getAttribute('clip-path')).toBeNull();
+    expect(byX.get('150')!.parentElement?.getAttribute('clip-path')).toBe('url(#dripl-clip-f)');
+    expect(byX.get('400')!.parentElement?.getAttribute('clip-path')).toBeNull();
+    expect(byX.get('160')!.parentElement?.getAttribute('clip-path')).toBeNull();
+  });
+
+  it('keeps a legacy clip in scene coordinates when both frame and child rotate', async () => {
+    const doc = await parseSvg([
+      rectangle('f', {
+        ...STYLE,
+        type: 'frame',
+        x: 100,
+        y: 100,
+        width: 200,
+        height: 200,
+        angle: Math.PI / 4,
+      }),
+      rectangle('child', {
+        ...STYLE,
+        x: 150,
+        y: 150,
+        width: 50,
+        height: 50,
+        groupId: 'frame-f',
+        angle: Math.PI / 2,
+      }),
+    ]);
+
+    expect(doc.querySelector('clipPath > rect')?.getAttribute('transform')).toBe(
+      'rotate(45 200 200)'
+    );
+    const clip = doc.querySelector('g[clip-path]');
+    expect(clip?.getAttribute('clip-path')).toBe('url(#dripl-clip-f)');
+    expect(clip?.querySelector('g')?.getAttribute('transform')).toBe('rotate(90 175 175)');
   });
 });
 

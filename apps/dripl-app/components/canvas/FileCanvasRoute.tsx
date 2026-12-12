@@ -12,7 +12,7 @@ import { useAuth } from '@/app/context/AuthContext';
 import { useCanvasStore } from '@/lib/store';
 import { apiClient } from '@/lib/api';
 import { generateThumbnail } from '@/utils/export';
-import { HelpCircle, ShieldCheck } from 'lucide-react';
+import { HelpCircle } from 'lucide-react';
 import HelpModal from '@/components/canvas/HelpModal';
 import type { LocalCanvasState } from '@/utils/localCanvasStorage';
 
@@ -578,9 +578,12 @@ export function FileCanvasRoute({
     <div
       className={`w-screen h-dvh relative overflow-hidden ${effectiveTheme === 'dark' ? 'bg-[#121112]' : 'bg-[#f7f5f6]'}`}
     >
-      <TopBar />
+      <TopBar ownedFileId={fileId} />
       {saveError && (
-        <div className="absolute left-1/2 top-14 z-40 -translate-x-1/2 rounded-md border border-[#F5C2B8] bg-[#FDF2F0] px-3 py-1.5 text-[12px] text-[#8B2A1A]">
+        <div
+          role="alert"
+          className="absolute left-1/2 top-32 z-40 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-md lg:top-18 border border-[#F5C2B8] bg-[#FDF2F0] px-3 py-1.5 text-[12px] text-[#8B2A1A]"
+        >
           <span>{saveError}</span>
           {saveError.startsWith('This file changed elsewhere') && (
             <button
@@ -600,30 +603,19 @@ export function FileCanvasRoute({
         replaceExisting
         onSceneLoaded={handleSceneLoaded}
       />
-      <div className="absolute top-0.5 left-1/2 -translate-x-1/2 z-20">
+      <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 lg:top-4">
         <CanvasToolbar />
       </div>
-      <div className="absolute bottom-6 left-6 z-20">
+      <div className="canvas-bottom-dock">
         <CanvasControls />
-      </div>
-
-      <div className="absolute bottom-6 right-6 z-20 flex gap-2 pointer-events-auto">
         <button
           type="button"
           onClick={() => setIsHelpOpen(true)}
-          className="canvas-chrome-btn size-10"
+          className="canvas-tool-button canvas-chrome-btn size-10"
           aria-label="Help"
         >
-          <HelpCircle className="mx-2" />
+          <HelpCircle className="size-5" />
         </button>
-        <span
-          className="canvas-chrome-btn size-10"
-          aria-label="Verification status"
-          title="Verified"
-          role="status"
-        >
-          <ShieldCheck className="mx-2" />
-        </span>
       </div>
 
       <CommandPalette />

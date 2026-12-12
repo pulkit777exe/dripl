@@ -260,30 +260,21 @@ describe('ShareModal collaborate action', () => {
     expect(screen.getByRole('button', { name: /^collaborate$/i })).toBeEnabled();
   });
 
-  // Regression: `handleShare` runs `onShareCanvas` *after* the link is generated.
-  // The owner-caller uses it to record the share in its own state, so dropping the
-  // call leaves a working link on screen that the app never registered -- the user
-  // sees a URL with no matching entry anywhere they can revoke it from.
-  //
-  // Found by mutation: M14 (deleting `await onShareCanvas?.()`) survived every
-  // other test in this file, including the ones that click Share.
-  it('reports the share to the caller once the link exists', async () => {
-    const onShareCanvas = vi.fn();
-    mockShare();
-    renderModal({ onShareCanvas });
+  it('creates a local snapshot without calling the file share API', async () => {
+    const createSnapshotLink = vi.fn().mockResolvedValue('https://dripl.test/canvas?snapshot=local');
+    const fileShare = mockShare();
+    renderModal({ fileId: '', createSnapshotLink });
 
-    fireEvent.click(screen.getByRole('button', { name: /^share$/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create snapshot link' }));
 
-    await waitFor(() => expect(onShareCanvas).toHaveBeenCalledTimes(1));
-    // Ordering: the callback runs after `share.generate` resolves, so the URL is
-    // already on screen when the owner is told. Asserted rather than assumed,
-    // because the reverse order would let a caller navigate away mid-request.
-    expect(screen.getByRole('textbox', { name: /shareable link/i })).toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: /shareable link/i })).toHaveValue(
+      'https://dripl.test/canvas?snapshot=local'
+    );
+    expect(createSnapshotLink).toHaveBeenCalledTimes(1);
+    expect(fileShare).not.toHaveBeenCalled();
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
   });
 
-  // Regression: `onShareCanvas` is optional, so its absence must not turn the
-  // share into a rejected promise. Without this, an omitted callback would leave
-  // an unhandled rejection inside the click's promise.
   it('shares without a caller-supplied callback', async () => {
     mockShare();
     renderModal();
@@ -470,18 +461,15 @@ describe('ShareModal copy link', () => {
 });
 
 describe('ShareModal link label and permission state', () => {
-  // Regression: the label above the link follows the *current* permission, not
-  // the permission the link was generated with. Switching to 'Can edit' relabels
-  // it; without that, a user could copy a link believing it grants edit rights.
-  it('relabels the link from view-only to editable when the permission changes', async () => {
+  it('keeps the actual link permission when the next permission selection changes', async () => {
     await generateLink();
 
     expect(screen.getByText('View-only link')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('radio', { name: /can edit/i }));
 
-    expect(screen.getByText('Editable link')).toBeInTheDocument();
-    expect(screen.queryByText('View-only link')).not.toBeInTheDocument();
+    expect(screen.queryByText('Editable link')).not.toBeInTheDocument();
+    expect(screen.getByText('View-only link')).toBeInTheDocument();
   });
 });
 
@@ -501,7 +489,7 @@ describe('ShareModal error channels', () => {
     // banner, and no alert role at all (the hook block is the only alert).
     await waitFor(() => expect(screen.queryByText('boom')).not.toBeInTheDocument());
     expect(screen.getAllByText('Owner revoked the link')).toHaveLength(1);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Owner revoked the link');
   });
 
   // Regression: `share.error` alone renders an alert. Without this the
@@ -595,15 +583,15 @@ describe('ShareModal dismissal surfaces', () => {
     renderModal();
 
     const close = screen.getByRole('button', { name: /close share dialog/i });
-    expect(close.style.color).toBe('rgb(107, 104, 96)');
+    expect(close.style.color).toBe('var(--color-panel-text)');
     expect(close.style.backgroundColor).toBe('');
 
     fireEvent.mouseEnter(close);
-    expect(close.style.color).toBe('rgb(26, 25, 23)');
+    expect(close.style.color).toBe('var(--color-panel-text)');
     expect(close.style.backgroundColor).toBe('rgb(232, 229, 222)');
 
     fireEvent.mouseLeave(close);
-    expect(close.style.color).toBe('rgb(107, 104, 96)');
+    expect(close.style.color).toBe('var(--color-panel-text)');
     expect(close.style.backgroundColor).toBe('transparent');
   });
 

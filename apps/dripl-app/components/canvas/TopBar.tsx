@@ -11,7 +11,7 @@ import { useTopBarFileOps } from '@/hooks/useTopBarFileOps';
 import { Menu } from './Menu';
 
 const ShareModal = dynamic(() => import('./ShareModal').then(m => m.ShareModal), { ssr: false });
-export const TopBar: React.FC = () => {
+export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
   const { user } = useAuth();
   const router = useRouter();
   const fileId = useCanvasStore(state => state.fileId);
@@ -29,7 +29,6 @@ export const TopBar: React.FC = () => {
     useCanvasStore.getState().setShouldLeaveRoom(true);
     router.push('/canvas');
   }, [router]);
-  const [shareFeedbackMessage, setShareFeedbackMessage] = useState<string | null>(null);
   const [shareErrorMessage, setShareErrorMessage] = useState<string | null>(null);
   const [activeLanguage, setActiveLanguage] = useState('en');
 
@@ -50,32 +49,21 @@ export const TopBar: React.FC = () => {
   };
 
   const clearShareMessages = useCallback(() => {
-    setShareFeedbackMessage(null);
     setShareErrorMessage(null);
   }, []);
 
   const handleShareCanvas = useCallback(async () => {
     clearShareMessages();
     const elements = useCanvasStore.getState().elements;
-    if (elements.length === 0) {
-      setShareErrorMessage('Nothing to share yet — draw something first.');
-      return;
-    }
-    try {
-      const response = await fetch('/api/canvas/snapshots', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: JSON.stringify(elements) }),
-      });
-      if (!response.ok) throw new Error('Failed to create snapshot');
-      const payload = (await response.json()) as { id: string };
-      const url = `${window.location.origin}/canvas?snapshot=${payload.id}`;
-      await navigator.clipboard.writeText(url);
-      setShareFeedbackMessage('Link copied!');
-    } catch (error) {
-      logError('Failed to share canvas snapshot:', error);
-      setShareErrorMessage('Failed to create share link. Please try again.');
-    }
+    if (elements.length === 0) throw new Error('Draw something before sharing a snapshot.');
+    const response = await fetch('/api/canvas/snapshots', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ data: JSON.stringify(elements) }),
+    });
+    if (!response.ok) throw new Error('Could not create the snapshot link. Try again.');
+    const payload = (await response.json()) as { id: string };
+    return `${window.location.origin}/canvas?snapshot=${encodeURIComponent(payload.id)}`;
   }, [clearShareMessages]);
 
   const handleCollaborate = useCallback(async () => {
@@ -94,11 +82,8 @@ export const TopBar: React.FC = () => {
       }
       if (!response.ok) throw new Error('Failed to create room');
       const payload = (await response.json()) as { roomId: string };
-      const url = `${window.location.origin}/canvas/${payload.roomId}`;
-      await navigator.clipboard.writeText(url);
-      setShareFeedbackMessage('Link copied!');
       setIsShareModalOpen(false);
-      router.push(`/room/${payload.roomId}`);
+      router.push(`/canvas/${encodeURIComponent(payload.roomId)}`);
     } catch (error) {
       logError('Failed to start collaboration:', error);
       setShareErrorMessage('Failed to start collaboration. Please try again.');
@@ -228,16 +213,17 @@ export const TopBar: React.FC = () => {
       />
 
       <ShareModal
+        key={fileId ?? 'scratch'}
         isOpen={isShareModalOpen}
         onClose={() => {
           setIsShareModalOpen(false);
           clearShareMessages();
         }}
         fileId={fileId ?? ''}
-        onShareCanvas={handleShareCanvas}
+        canRevokeShare={Boolean(ownedFileId && ownedFileId === fileId)}
+        createSnapshotLink={handleShareCanvas}
         onCollaborate={handleCollaborate}
         onStopCollaboration={handleLeaveSession}
-        feedbackMessage={shareFeedbackMessage}
         errorMessage={shareErrorMessage}
         isCollaborating={isConnected}
         roomId={roomId}

@@ -76,7 +76,7 @@ function accountMenu(): HTMLElement {
 
 const queryAccountMenu = () => document.querySelector('.t-dropdown');
 
-const accountToggle = () => screen.getByRole('button', { name: /ada@example\.com/i });
+const accountToggle = () => screen.getByRole('button', { name: 'Account menu' });
 
 async function openAccountMenu(): Promise<HTMLElement> {
   fireEvent.click(accountToggle());
@@ -277,6 +277,17 @@ describe('DashboardSidebar — plan usage meter', () => {
 });
 
 describe('DashboardSidebar — navigation', () => {
+  it('links to the room hub, templates and the shape library', async () => {
+    nav.pathname = '/teams';
+    render(<DashboardSidebar />);
+    await settle();
+
+    expect(navLink('Rooms')).toHaveAttribute('href', '/teams');
+    expect(navLink('Rooms')).toHaveAttribute('aria-current', 'page');
+    expect(navLink('Templates')).toHaveAttribute('href', '/templates');
+    expect(navLink('Shape library')).toHaveAttribute('href', '/library');
+  });
+
   /** Regression: the active item is derived from the pathname, not hard-coded. */
   it('marks the current route active', () => {
     nav.pathname = '/dashboard/folders';
@@ -290,7 +301,7 @@ describe('DashboardSidebar — navigation', () => {
   it('routes the new-canvas action to the local editor', () => {
     render(<DashboardSidebar />);
 
-    fireEvent.click(screen.getByRole('button', { name: /new canvas/i }));
+    fireEvent.click(screen.getByRole('button', { name: /open local canvas/i }));
 
     expect(router.push).toHaveBeenCalledWith('/canvas');
   });
@@ -315,7 +326,7 @@ describe('DashboardSidebar — account card', () => {
     const menu = await openAccountMenu();
 
     expect(menu).toHaveClass('is-open');
-    for (const label of ['Account', 'Billing', 'Plans', 'Notifications']) {
+    for (const label of ['Account', 'Billing', 'Notifications']) {
       expect(
         within(menu).getByRole('link', { name: new RegExp(`^${label}$`, 'i') })
       ).toBeInTheDocument();
@@ -448,7 +459,7 @@ describe('DashboardSidebar — account card', () => {
 
     expect(screen.getByAltText('Workspace')).toBeInTheDocument();
     expect(screen.getByAltText('ada@example.com')).toBeInTheDocument();
-    expect(screen.getByText("Pulkit's Workspace")).toBeInTheDocument();
+    expect(screen.getByText('Your workspace')).toBeInTheDocument();
   });
 
   /**
@@ -462,7 +473,7 @@ describe('DashboardSidebar — account card', () => {
 
     expect(screen.getByAltText('Workspace icon')).toBeInTheDocument();
     expect(screen.getByText('a')).toBeInTheDocument();
-    expect(screen.getByText("Pulkit's Workspace")).toBeInTheDocument();
+    expect(screen.getByText('Your workspace')).toBeInTheDocument();
   });
 
   /**

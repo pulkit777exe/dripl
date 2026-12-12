@@ -1,3 +1,4 @@
+import { isBindableElement } from '@dripl/common/arrow-binding';
 import type { DriplElement, NormalizedBinding, Point } from '@dripl/common';
 import { getDistanceToBounds } from '@dripl/math/intersection';
 import { calculateArrowBinding } from '@/utils/arrow-routing';
@@ -23,7 +24,7 @@ export function findNearestShape(
 
   for (const el of elements) {
     if (el.id === excludeId) continue;
-    if (el.type === 'arrow' || el.type === 'line' || el.type === 'freedraw') continue;
+    if (el.isDeleted || !isBindableElement(el)) continue;
 
     const binding = calculateArrowBinding(point, el);
     if (!binding) continue;

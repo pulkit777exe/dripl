@@ -1,7 +1,8 @@
 import { logError } from '@dripl/common';
+import { clearRoomDrafts } from '@/lib/collab/roomDraft';
 
 /**
- * Drop every browser-side cache this origin owns, on sign-out.
+ * Drop this tab's room drafts and clear service worker caches on sign-out.
  *
  * Two caches exist on the client: the HTTP cache and the service worker's
  * Cache Storage (`public/sw.js`). The worker no longer stores anything the
@@ -21,6 +22,7 @@ import { logError } from '@dripl/common';
  * was refused by the browser would trade a security cleanup for a stuck UI.
  */
 export async function clearBrowserCache(): Promise<void> {
+  clearRoomDrafts();
   try {
     await caches.keys().then(keys => Promise.all(keys.map(key => caches.delete(key))));
   } catch (error) {

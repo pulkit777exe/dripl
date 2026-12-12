@@ -28,14 +28,10 @@ const stubs = vi.hoisted(() => ({
   duplicateSelection: vi.fn<() => void>(),
   copyElementStyle: vi.fn<() => void>(),
   pasteElementStyle: vi.fn<() => void>(),
-  persist: vi.fn(),
 }));
 
 vi.mock('@/app/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('@/utils/username', () => ({ getOrCreateCollaboratorName: () => 'Test Person' }));
-vi.mock('@/hooks/canvas/useCanvasPersistence', () => ({
-  useCanvasPersistence: () => stubs.persist(),
-}));
 vi.mock('@/hooks/canvas/useCanvasSync', () => ({
   useCanvasSync: () => ({
     lockElementsForGesture: stubs.lockElementsForGesture,
@@ -236,7 +232,7 @@ afterEach(() => {
 });
 
 describe('canvas composition', () => {
-  it('hands the renderer the store viewport and preserves pointer samples only for freehand tools', async () => {
+  it('hands the renderer the viewport and preserves samples only during an ink or eraser stroke', async () => {
     renderCanvas({ roomSlug: 'room-1' });
     await screen.findByTestId('dual-canvas');
 
@@ -250,12 +246,15 @@ describe('canvas composition', () => {
       y: number;
     };
     expect(viewport).toMatchObject({ zoom: 2, x: 40, y: -15 });
-    // Freedraw and eraser build their outline from the raw pointer samples, so
-    // the cache must not quantise them; every other tool may.
     expect(stubs.dualCanvasProps!.preservePointerSamples).toBe(false);
 
     act(() => {
       useCanvasStore.setState({ activeTool: 'freedraw' });
+    });
+    expect(stubs.dualCanvasProps!.preservePointerSamples).toBe(false);
+
+    act(() => {
+      useCanvasStore.setState({ isDrawing: true });
     });
     expect(stubs.dualCanvasProps!.preservePointerSamples).toBe(true);
 
@@ -263,6 +262,11 @@ describe('canvas composition', () => {
       useCanvasStore.setState({ activeTool: 'eraser' });
     });
     expect(stubs.dualCanvasProps!.preservePointerSamples).toBe(true);
+
+    act(() => {
+      useCanvasStore.setState({ isDrawing: false, isPanning: true });
+    });
+    expect(stubs.dualCanvasProps!.preservePointerSamples).toBe(false);
   });
 
   it('paints the container with the canvas background, or the theme variable', async () => {

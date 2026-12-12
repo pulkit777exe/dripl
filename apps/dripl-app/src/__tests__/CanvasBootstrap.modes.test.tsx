@@ -9,9 +9,7 @@ import type { DriplElement } from '@dripl/common';
  * `CanvasBootstrap` picks where a scene comes from — IndexedDB, localStorage, or a
  * file payload — and each source has a rule that is easy to get backwards:
  *
- *   local: IndexedDB wins outright, because it is the *newer* copy. Reading
- *          localStorage as well would silently discard later edits, which is the
- *          defect the IndexedDB mirror exists to prevent.
+ *   local: use the newest complete scene and restore local preferences.
  *   room:  a fresh authenticated room must be blanked, because the global store
  *          still holds the previous canvas. A shared *file* link must not be
  *          blanked — its scene has already been decrypted.
@@ -23,8 +21,8 @@ import type { DriplElement } from '@dripl/common';
  * what ends up in it.
  */
 
-const loadCanvasFromIndexedDB = vi.fn();
-const saveCanvasToIndexedDB = vi.fn();
+const loadCanvasSnapshotFromIndexedDB = vi.fn();
+const saveLocalCanvasToIndexedDB = vi.fn();
 const loadLocalCanvasFromStorage = vi.fn();
 const loadInitialScene = vi.fn();
 const startPerformanceObservers = vi.fn();
@@ -48,12 +46,14 @@ vi.mock('@/components/canvas/CanvasErrorBoundary', () => ({
   CanvasErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-vi.mock('@/lib/canvas-db', () => ({
-  saveCanvasToIndexedDB: (...args: unknown[]) => saveCanvasToIndexedDB(...args),
-  loadCanvasFromIndexedDB: (...args: unknown[]) => loadCanvasFromIndexedDB(...args),
+vi.mock('@/lib/canvas-db', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/canvas-db')>()),
+  saveLocalCanvasToIndexedDB: (...args: unknown[]) => saveLocalCanvasToIndexedDB(...args),
+  loadCanvasSnapshotFromIndexedDB: (...args: unknown[]) => loadCanvasSnapshotFromIndexedDB(...args),
 }));
 
-vi.mock('@/utils/localCanvasStorage', () => ({
+vi.mock('@/utils/localCanvasStorage', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/utils/localCanvasStorage')>()),
   loadLocalCanvasFromStorage: () => loadLocalCanvasFromStorage(),
 }));
 
@@ -67,6 +67,11 @@ vi.mock('@/utils/performance-observers', () => ({
 
 import { useCanvasStore } from '@/lib/store';
 import { CanvasBootstrap } from '@/components/canvas/CanvasBootstrap';
+import {
+  loadLocalCanvasRecovery,
+  saveLocalCanvasRecovery,
+  type LocalCanvasState,
+} from '@/utils/localCanvasStorage';
 
 let mockResolvedTheme = 'light';
 
@@ -94,6 +99,20 @@ const emptyStorage = {
   appState: null,
 } as ReturnType<typeof loadLocalCanvasFromStorage>;
 
+const recoveryAppState: LocalCanvasState = {
+  theme: 'light',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  currentStrokeColor: '#000',
+  currentBackgroundColor: 'transparent',
+  currentStrokeWidth: 2,
+  currentRoughness: 1,
+  currentStrokeStyle: 'solid',
+  currentFillStyle: 'hachure',
+  activeTool: 'select',
+};
+
 /** Drain the async bootstrap chain. */
 async function settle() {
   for (let turn = 0; turn < 10; turn += 1) {
@@ -104,9 +123,11 @@ async function settle() {
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  sessionStorage.clear();
   mockResolvedTheme = 'light';
-  loadCanvasFromIndexedDB.mockReset().mockResolvedValue(null);
-  saveCanvasToIndexedDB.mockReset().mockResolvedValue(undefined);
+  loadCanvasSnapshotFromIndexedDB.mockReset().mockResolvedValue(null);
+  saveLocalCanvasToIndexedDB.mockReset().mockResolvedValue('saved');
   loadLocalCanvasFromStorage.mockReset().mockReturnValue(emptyStorage);
   loadInitialScene.mockReset().mockResolvedValue({ elements: [], appState: null });
   startPerformanceObservers.mockReset();
@@ -130,22 +151,66 @@ beforeEach(() => {
 });
 
 describe('CanvasBootstrap local mode', () => {
-  it('prefers the IndexedDB copy and does not also read localStorage', async () => {
-    // Regression: IndexedDB is written continuously after init while
-    // localStorage is only written at save time, so IndexedDB is the newer scene.
-    // Reading localStorage as a fallback *after* IndexedDB returned a non-empty
-    // scene would overwrite those later edits with the older copy.
-    loadCanvasFromIndexedDB.mockResolvedValue([element('from-idb')]);
+  it('uses the newer IndexedDB scene and restores local viewport settings', async () => {
+    loadCanvasSnapshotFromIndexedDB.mockResolvedValue({
+      elements: [element('from-idb')],
+      lastModified: 20,
+    });
     loadLocalCanvasFromStorage.mockReturnValue({
       elements: [element('from-localstorage')],
-      appState: null,
+      appState: { zoom: 2, panX: 5, panY: 6 },
+      lastModified: 10,
     } as ReturnType<typeof loadLocalCanvasFromStorage>);
 
     render(<CanvasBootstrap mode="local" theme="light" />);
     await settle();
 
-    const ids = useCanvasStore.getState().elements.map(e => e.id);
-    expect(ids).toEqual(['from-idb']);
+    const store = useCanvasStore.getState();
+    expect(store.elements.map(e => e.id)).toEqual(['from-idb']);
+    expect(store).toMatchObject({ zoom: 2, panX: 5, panY: 6 });
+  });
+
+  it('keeps an intentionally empty IndexedDB scene over a stale local copy', async () => {
+    loadCanvasSnapshotFromIndexedDB.mockResolvedValue({ elements: [], lastModified: 20 });
+    loadLocalCanvasFromStorage.mockReturnValue({
+      elements: [element('deleted')],
+      appState: null,
+      lastModified: 10,
+    });
+
+    render(<CanvasBootstrap mode="local" theme="light" />);
+    await settle();
+
+    expect(useCanvasStore.getState().elements).toEqual([]);
+  });
+
+  it('restores a newer local save made just before reload', async () => {
+    loadCanvasSnapshotFromIndexedDB.mockResolvedValue({
+      elements: [element('old')],
+      lastModified: 20,
+    });
+    loadLocalCanvasFromStorage.mockReturnValue({
+      elements: [element('latest')],
+      appState: null,
+      lastModified: 21,
+    });
+
+    render(<CanvasBootstrap mode="local" theme="light" />);
+    await settle();
+
+    expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['latest']);
+  });
+
+  it('clears the previous board and history when there is no local canvas', async () => {
+    saveCanvasFromStore([element('previous-board')]);
+    useCanvasStore.getState().pushHistory();
+    const onSceneLoaded = vi.fn();
+
+    render(<CanvasBootstrap mode="local" theme="light" onSceneLoaded={onSceneLoaded} />);
+    await settle();
+
+    expect(useCanvasStore.getState()).toMatchObject({ elements: [], past: [], future: [] });
+    expect(onSceneLoaded).toHaveBeenCalledOnce();
   });
 
   it('falls back to localStorage when IndexedDB has nothing', async () => {
@@ -247,7 +312,7 @@ describe('CanvasBootstrap local mode', () => {
     // persisting every frame of a drag is the cost it is avoiding.
     vi.useFakeTimers();
     try {
-      loadCanvasFromIndexedDB.mockResolvedValue(null);
+      loadCanvasSnapshotFromIndexedDB.mockResolvedValue(null);
       render(<CanvasBootstrap mode="local" theme="light" />);
       await act(async () => {
         await Promise.resolve();
@@ -258,9 +323,60 @@ describe('CanvasBootstrap local mode', () => {
         vi.advanceTimersByTime(501);
       });
 
-      expect(saveCanvasToIndexedDB).toHaveBeenCalledWith('local-canvas', [
-        expect.objectContaining({ id: 'edited' }),
-      ]);
+      expect(saveLocalCanvasToIndexedDB).toHaveBeenCalledWith(
+        expect.objectContaining({ elements: [expect.objectContaining({ id: 'edited' })] }),
+        null,
+        expect.any(Function)
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reopens a conflicted draft and lets the user choose the latest shared save', async () => {
+    loadCanvasSnapshotFromIndexedDB.mockResolvedValue({
+      elements: [element('new-shared-save')],
+      lastModified: 30,
+      revision: 'new-shared-revision',
+    });
+    saveLocalCanvasRecovery({
+      elements: [element('recovered-draft')],
+      selectedIds: [],
+      appState: recoveryAppState,
+      indexedRevision: 'old-revision',
+      fallbackRevision: null,
+    });
+    render(<CanvasBootstrap mode="local" theme="light" />);
+
+    expect(await screen.findByText(/Recovered an unsaved copy from this tab/)).toBeInTheDocument();
+    expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['recovered-draft']);
+    expect(saveLocalCanvasToIndexedDB).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Download this copy' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Replace with saved canvas' }));
+    await waitFor(() => {
+      expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['new-shared-save']);
+    });
+    expect(loadLocalCanvasRecovery()).toBeNull();
+    expect(screen.queryByText(/Recovered an unsaved copy from this tab/)).toBeNull();
+  });
+
+  it('resumes a same-tab recovery when no other save superseded its baseline', async () => {
+    vi.useFakeTimers();
+    try {
+      saveLocalCanvasRecovery({
+        elements: [element('recovered-draft')],
+        selectedIds: [],
+        appState: recoveryAppState,
+        indexedRevision: null,
+        fallbackRevision: null,
+      });
+      render(<CanvasBootstrap mode="local" theme="light" />);
+      await settle();
+      expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['recovered-draft']);
+      await act(async () => vi.advanceTimersByTimeAsync(501));
+      expect(saveLocalCanvasToIndexedDB).toHaveBeenCalledTimes(1);
+      expect(loadLocalCanvasRecovery()).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -285,7 +401,7 @@ describe('CanvasBootstrap local mode', () => {
         vi.advanceTimersByTime(501);
       });
 
-      expect(saveCanvasToIndexedDB).not.toHaveBeenCalled();
+      expect(saveLocalCanvasToIndexedDB).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -364,7 +480,7 @@ describe('CanvasBootstrap room mode', () => {
     await settle();
 
     expect(loadInitialScene).not.toHaveBeenCalled();
-    expect(loadCanvasFromIndexedDB).not.toHaveBeenCalled();
+    expect(loadCanvasSnapshotFromIndexedDB).not.toHaveBeenCalled();
     expect(loadLocalCanvasFromStorage).not.toHaveBeenCalled();
   });
 

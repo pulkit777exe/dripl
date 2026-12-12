@@ -100,6 +100,23 @@ describe('useCanvasClipboard.duplicateSelection', () => {
     expect(useCanvasStore.getState().elements).toBe(before);
   });
 
+  it('copies frame members with their owner and remaps the relationship', () => {
+    seed(
+      [rect('frame', 0, 0, { type: 'frame' }), rect('member', 1, 1, { frameId: 'frame' })],
+      ['frame']
+    );
+    const { result } = renderHook(() => useCanvasClipboard());
+
+    act(() => result.current.duplicateSelection());
+
+    const { elements, selectedIds } = useCanvasStore.getState();
+    const copies = elements.filter(element => selectedIds.has(element.id));
+    const frameCopy = copies.find(element => element.type === 'frame');
+    expect(frameCopy?.id).toBeDefined();
+    expect(frameCopy?.id).not.toBe('frame');
+    expect(copies.find(element => element.type === 'rectangle')?.frameId).toBe(frameCopy?.id);
+  });
+
   it('places the copy above the originals in z-order', () => {
     seed([rect('a', 0), rect('b', 300)], ['a']);
     const { result } = renderHook(() => useCanvasClipboard());
@@ -200,7 +217,7 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
     return read;
   }
 
-  it('duplicates the current selection instead of reading the system clipboard', async () => {
+  it('reads the clipboard even when elements are selected', async () => {
     seed([rect('a', 10, 20)], ['a']);
     const read = stubRead([]);
     const { result } = renderHook(() => useCanvasClipboard());
@@ -209,10 +226,8 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
       await result.current.pasteFromClipboard();
     });
 
-    expect(read).not.toHaveBeenCalled();
-    const elements = useCanvasStore.getState().elements;
-    expect(elements).toHaveLength(2);
-    expect(elements.at(-1)).toMatchObject({ x: 20, y: 30 });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(useCanvasStore.getState().elements).toHaveLength(1);
   });
 
   it('uploads a pasted image and centres it on the canvas', async () => {
@@ -242,14 +257,14 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
     expect(created).toMatchObject({
       type: 'image',
       src: 'https://cdn.example/paste.png',
-      x: 0,
-      y: 0,
+      x: window.innerWidth / 2 - 60,
+      y: window.innerHeight / 2 - 30,
       width: 120,
       height: 60,
     });
   });
 
-  it('recreates elements from pasted JSON text, offset by 10px', async () => {
+  it('recreates elements from pasted JSON at the viewport center', async () => {
     seed();
     const source = [rect('a', 5, 6, { fractionalIndex: undefined })];
     stubRead([
@@ -266,12 +281,16 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
     });
 
     const created = useCanvasStore.getState().elements[0]!;
-    expect(created).toMatchObject({ type: 'rectangle', x: 15, y: 16 });
+    expect(created).toMatchObject({
+      type: 'rectangle',
+      x: window.innerWidth / 2 - 50,
+      y: window.innerHeight / 2 - 40,
+    });
     expect(created.id).not.toBe('a');
     expect(Array.from(useCanvasStore.getState().selectedIds)).toEqual([created.id]);
   });
 
-  it('ignores unparseable clipboard text without throwing', async () => {
+  it('pastes plain clipboard text as a text element', async () => {
     seed();
     stubRead([
       {
@@ -284,7 +303,10 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
     await act(async () => {
       await result.current.pasteFromClipboard();
     });
-    expect(useCanvasStore.getState().elements).toHaveLength(0);
+    expect(useCanvasStore.getState().elements[0]).toMatchObject({
+      type: 'text',
+      text: 'just some prose',
+    });
   });
 
   it('ignores an empty JSON array', async () => {

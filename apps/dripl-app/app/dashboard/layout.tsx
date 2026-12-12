@@ -27,9 +27,9 @@ export default async function DashboardLayout({
   if (!userId) redirect('/login');
 
   return (
-    <div className="flex h-dvh bg-background">
+    <div className="flex h-dvh flex-col bg-background md:flex-row">
       <DashboardSidebar />
-      <main className="flex-1 overflow-auto">{children}</main>
+      <main className="min-h-0 min-w-0 flex-1 overflow-auto">{children}</main>
     </div>
   );
 }

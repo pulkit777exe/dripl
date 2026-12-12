@@ -91,6 +91,14 @@ describe('Menu actions', () => {
 });
 
 describe('Menu links', () => {
+  it('opens the shape library without leaving the current editor tab', () => {
+    render(<Menu isOpen onClose={vi.fn()} />);
+    const link = screen.getByRole('link', { name: 'Shape library (opens in a new tab)' });
+    expect(link).toHaveAttribute('href', '/library');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+  });
+
   it('opens external links in a new tab and internal ones in place', () => {
     setup();
     const github = screen.getByRole('link', { name: /GitHub/ });

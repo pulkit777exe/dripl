@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 // `@dripl/utils/encryption`, not the package root. The root barrel also
 // re-exports `./auth` (jsonwebtoken, and with it semver and seven lodash.*
@@ -11,6 +11,7 @@ import dynamic from 'next/dynamic';
 // already declared in `packages/utils/package.json`, and the whole
 // `@dripl/utils/encryption` module depends on nothing outside itself.
 import { base64ToKey, decrypt } from '@dripl/utils/encryption';
+import { normalizeLegacyArrowBindings } from '@dripl/common/arrow-binding';
 import { DriplElementSchema, MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
 import { z } from 'zod';
 import { useCanvasStore } from '@/lib/store';
@@ -51,43 +52,27 @@ export type SharedCanvasRouteProps = {
  */
 export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
   const permission = share.permission === 'edit' ? 'edit' : 'view';
-  // Decryption is the only remaining asynchronous step, and only for an
-  // encrypted share. A plain share has its elements in `share` already.
-  const [scene, setScene] = useState<{ elements: DriplElement[] } | 'pending' | { error: string }>(
-    share.encryptedPayload ? 'pending' : { elements: [] }
-  );
+  const [scene, setScene] = useState<'ready' | 'pending' | { error: string }>('pending');
 
   const setElements = useCanvasStore(state => state.setElements);
   const setSelectedIds = useCanvasStore(state => state.setSelectedIds);
   const setFileMetadata = useCanvasStore(state => state.setFileMetadata);
   const setUserId = useCanvasStore(state => state.setUserId);
-
-  /**
-   * The share payload this mount has already applied, by identity.
-   *
-   * The loader used to be gated on `scene === 'pending'`, and `scene` only
-   * becomes `'pending'` for an *encrypted* share — so for a plaintext share the
-   * effect returned immediately, forever, and `share.elements` was never read.
-   * The page then depended entirely on the collaboration socket to put anything
-   * on the canvas, which is what made a share link render blank whenever the
-   * room's snapshot was empty or never arrived. `scene` is an output of this
-   * effect, so it cannot be its trigger; the payload it reads can be.
-   */
-  const appliedShareRef = useRef<{ elements: unknown; encryptedPayload: unknown } | null>(null);
+  const appliedPayloadRef = useRef<Pick<
+    SharedFileResponse,
+    'elements' | 'encryptedPayload'
+  > | null>(null);
 
   useEffect(() => {
-    const applied = appliedShareRef.current;
+    const applied = appliedPayloadRef.current;
     if (
-      applied !== null &&
+      applied &&
       applied.elements === share.elements &&
       applied.encryptedPayload === share.encryptedPayload
     ) {
+      setFileMetadata(share.file.id, share.file.name);
       return;
     }
-    appliedShareRef.current = {
-      elements: share.elements,
-      encryptedPayload: share.encryptedPayload,
-    };
     let cancelled = false;
 
     const loadScene = async () => {
@@ -109,7 +94,7 @@ export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
         const parsedElements = z
           .array(DriplElementSchema)
           .max(MAX_SCENE_ELEMENTS)
-          .safeParse(nextElements);
+          .safeParse(nextElements.map(normalizeLegacyArrowBindings));
         if (!parsedElements.success) {
           throw new Error('Shared scene contains invalid elements.');
         }
@@ -120,7 +105,11 @@ export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
         setSelectedIds(new Set<string>());
         setFileMetadata(share.file.id, share.file.name);
         setUserId(crypto.randomUUID());
-        setScene({ elements: typedElements });
+        appliedPayloadRef.current = {
+          elements: share.elements,
+          encryptedPayload: share.encryptedPayload,
+        };
+        setScene('ready');
       } catch (error) {
         if (cancelled) return;
         setScene({
@@ -129,14 +118,14 @@ export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
       }
     };
 
-    void loadScene();
+    // Avoid starting expensive work for a discarded Strict Mode effect.
+    // Publish the scene before mounting the editor and opening its socket.
+    queueMicrotask(() => {
+      if (!cancelled) void loadScene();
+    });
     return () => {
       cancelled = true;
     };
-    // Keyed on the payload this scene is loaded *from*, never on `scene`: the
-    // loader sets `scene`, so including it would re-run the effect on its own
-    // result. `share.elements` / `share.encryptedPayload` are the only inputs
-    // that can change what should be on the canvas.
   }, [
     share.elements,
     share.encryptedPayload,
@@ -149,8 +138,6 @@ export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
   ]);
 
   const readOnly = permission === 'view';
-  const roomSlug = useMemo(() => share.file.id, [share.file.id]);
-
   if (typeof scene === 'object' && 'error' in scene) {
     return (
       <div className="flex h-dvh items-center justify-center bg-[#f5f0e8] px-6">
@@ -163,33 +150,35 @@ export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
     <div className="relative h-dvh w-screen overflow-hidden bg-[#f5f0e8]">
       {!readOnly && <TopBar />}
       {scene === 'pending' ? (
-        // Only an encrypted share reaches this branch, and only for the length
-        // of one WebCrypto round trip. The badge and chrome are already painted,
-        // so this is an overlay rather than a page takeover.
-        <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#f5f0e8]">
+        <div
+          className="absolute inset-0 z-30 flex items-center justify-center bg-[#f5f0e8]"
+          role="status"
+          aria-label="Loading shared canvas"
+        >
           <Spinner className="size-6 text-[#7a7267]" />
         </div>
       ) : (
         <CanvasBootstrap
           mode="room"
-          roomSlug={roomSlug}
+          roomSlug={share.file.id}
           shareToken={token}
+          preserveEncryptedBootstrap={Boolean(share.encryptedPayload)}
           theme="light"
           readOnly={readOnly}
         />
       )}
       {!readOnly && (
-        <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 sm:top-6">
+        <div className="absolute left-1/2 top-16 z-20 -translate-x-1/2 lg:top-4">
           <CanvasToolbar />
         </div>
       )}
-      <div className="absolute bottom-6 left-6 z-20">
+      <div className="canvas-bottom-dock">
+        <div className="canvas-bottom-dock-status rounded-lg bg-white/95 px-4 py-2 text-sm font-medium text-[#1a1a1a] shadow">
+          {readOnly ? 'View only' : 'Shared edit mode · transport is not E2EE'}
+        </div>
         <CanvasControls />
       </div>
       {!readOnly && <CommandPalette />}
-      <div className="absolute bottom-6 right-6 z-20 rounded-lg bg-white/95 px-4 py-2 text-sm font-medium text-[#1a1a1a] shadow">
-        {readOnly ? 'View only' : 'Shared edit mode · transport is not E2EE'}
-      </div>
     </div>
   );
 }

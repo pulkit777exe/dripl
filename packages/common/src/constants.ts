@@ -54,5 +54,6 @@ export type ShapeType = (typeof SHAPES)[keyof typeof SHAPES];
 // enforce this same value; it lives here so the three cannot drift.
 export const MAX_SCENE_ELEMENTS = 5_000;
 export const MAX_MESSAGE_BYTES = 200_000;
+export const MAX_SCENE_DELTA_RECORDS = 1_000;
 export const MAX_FILE_CONTENT_BYTES = 2_000_000;
 export const ROOM_SIZE_WARNING_THRESHOLD = 0.8;

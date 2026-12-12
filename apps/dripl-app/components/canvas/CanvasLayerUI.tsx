@@ -233,7 +233,7 @@ export function CanvasLayerUI({
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
-          preservePointerSamples={activeTool === 'freedraw' || activeTool === 'eraser'}
+          preservePointerSamples={isDrawing && (activeTool === 'freedraw' || activeTool === 'eraser')}
         />
       )}
       <LaserCanvas />

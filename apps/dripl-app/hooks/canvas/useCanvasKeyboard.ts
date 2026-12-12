@@ -29,7 +29,6 @@ interface UseCanvasKeyboardOptions {
   cancelActiveGesture: () => boolean;
   collectCascadeDeleteIds: (ids: Set<string>) => string[];
   copySelectedToClipboard: () => Promise<void>;
-  pasteFromClipboard: () => Promise<void>;
   duplicateSelection: () => void;
   findOnCanvas: (query: string) => number;
   fitAllToScreen: () => void;
@@ -50,7 +49,6 @@ export function useCanvasKeyboard({
   cancelActiveGesture,
   collectCascadeDeleteIds,
   copySelectedToClipboard,
-  pasteFromClipboard,
   duplicateSelection,
   findOnCanvas,
   fitAllToScreen,
@@ -120,7 +118,7 @@ export function useCanvasKeyboard({
         readOnly,
         hasSelection: useCanvasStore.getState().selectedIds.size > 0,
       });
-      if (!resolved) return;
+      if (!resolved || resolved.action.kind === 'paste') return;
       if (resolved.preventDefault) e.preventDefault();
 
       switch (resolved.action.kind) {
@@ -170,9 +168,6 @@ export function useCanvasKeyboard({
         }
         case 'copy':
           void copySelectedToClipboard();
-          return;
-        case 'paste':
-          void pasteFromClipboard();
           return;
         case 'duplicate':
           duplicateSelection();
@@ -271,8 +266,7 @@ export function useCanvasKeyboard({
     cancelActiveGesture,
     collectCascadeDeleteIds,
     copySelectedToClipboard,
-    pasteFromClipboard,
-    duplicateSelection,
+      duplicateSelection,
     findOnCanvas,
     fitAllToScreen,
     controller,

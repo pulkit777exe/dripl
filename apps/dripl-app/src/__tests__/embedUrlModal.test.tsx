@@ -29,7 +29,7 @@ describe('EmbedUrlModal', () => {
     const { container } = render(<EmbedUrlModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} />);
     // Portalled, so the render container stays empty.
     expect(container).toBeEmptyDOMElement();
-    expect(screen.getByText('Embed Web Content')).toBeInTheDocument();
+    expect(screen.getByText('Add web link')).toBeInTheDocument();
     expect(document.querySelector('.t-modal')?.className).not.toContain('is-open');
 
     act(() => {
@@ -43,7 +43,7 @@ describe('EmbedUrlModal', () => {
       <EmbedUrlModal isOpen={false} onClose={vi.fn()} onSubmit={vi.fn()} />
     );
     expect(container).toBeEmptyDOMElement();
-    expect(screen.queryByText('Embed Web Content')).not.toBeInTheDocument();
+    expect(screen.queryByText('Add web link')).not.toBeInTheDocument();
   });
 
   it('submits a valid URL with the optional title', () => {
@@ -53,7 +53,7 @@ describe('EmbedUrlModal', () => {
       target: { value: 'https://example.com' },
     });
     fireEvent.change(screen.getByPlaceholderText('My Website'), { target: { value: 'Example' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Embed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Place link' }));
 
     expect(onSubmit).toHaveBeenCalledWith('https://example.com', 'Example');
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -65,7 +65,7 @@ describe('EmbedUrlModal', () => {
     fireEvent.change(screen.getByPlaceholderText('https://example.com'), {
       target: { value: 'https://example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Embed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Place link' }));
 
     expect(onSubmit).toHaveBeenCalledWith('https://example.com', undefined);
   });
@@ -73,7 +73,7 @@ describe('EmbedUrlModal', () => {
   it('refuses an empty URL without submitting', () => {
     const { onSubmit } = openModal();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Embed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Place link' }));
 
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByText('Please enter a URL')).toBeInTheDocument();
@@ -89,13 +89,13 @@ describe('EmbedUrlModal', () => {
     // the form's submit handler never runs and the user gets the native
     // validation bubble instead.
     expect(input.closest('form')!.checkValidity()).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Embed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Place link' }));
 
     expect(onSubmit).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    // Consequence: the component's own "Please enter a valid URL" branch is
+    // Consequence: the component's own "Enter a valid HTTP or HTTPS URL." branch is
     // unreachable from the UI. See the report.
-    expect(screen.queryByText('Please enter a valid URL')).not.toBeInTheDocument();
+    expect(screen.queryByText('Enter a valid HTTP or HTTPS URL.')).not.toBeInTheDocument();
   });
 
   it('would report an invalid URL if the submit handler ran', () => {
@@ -109,12 +109,12 @@ describe('EmbedUrlModal', () => {
 
     expect(onSubmit).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByText('Please enter a valid URL')).toBeInTheDocument();
+    expect(screen.getByText('Enter a valid HTTP or HTTPS URL.')).toBeInTheDocument();
   });
 
   it('clears the error as soon as the URL is edited', () => {
     openModal();
-    fireEvent.click(screen.getByRole('button', { name: 'Embed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Place link' }));
     expect(screen.getByText('Please enter a URL')).toBeInTheDocument();
 
     fireEvent.change(screen.getByPlaceholderText('https://example.com'), {

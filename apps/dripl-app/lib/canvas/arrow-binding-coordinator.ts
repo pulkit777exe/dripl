@@ -203,8 +203,8 @@ export function resolveEndpointDragBinding(params: {
   const liveArrow = elements.find((e) => e.id === arrow.id) as LinearElement | undefined;
   const arrowWithLiveBinding = {
     ...arrow,
-    startBinding: liveArrow?.startBinding ?? arrow.startBinding,
-    endBinding: liveArrow?.endBinding ?? arrow.endBinding,
+    startBinding: liveArrow ? liveArrow.startBinding : arrow.startBinding,
+    endBinding: liveArrow ? liveArrow.endBinding : arrow.endBinding,
   } as LinearElement;
   const currentBinding =
     startOrEnd === 'start'
@@ -238,7 +238,7 @@ export function resolveEndpointDragBinding(params: {
       }
     }
     return {
-      updatedArrow: arrow,
+      updatedArrow: arrowWithLiveBinding,
       shapeSideUpdates: new Map(),
       hoveredBindingId: nearbyShape.id,
     };
@@ -259,7 +259,7 @@ export function resolveEndpointDragBinding(params: {
   }
 
   return {
-    updatedArrow: arrow,
+    updatedArrow: arrowWithLiveBinding,
     shapeSideUpdates: new Map(),
     hoveredBindingId: null,
   };

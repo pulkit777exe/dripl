@@ -129,12 +129,17 @@ describe('useCanvasActions.applyFrameGrouping', () => {
     seed();
   });
 
-  it('groups only the elements fully contained by the frame', () => {
+  it('attaches fully contained elements without changing their groups or nesting frames', () => {
     const frame = { ...rect('frame', 0, 0, 400, 400), type: 'frame' } as DriplElement;
-    const inside = rect('inside', 50, 50, 100, 100);
+    const inside = { ...rect('inside', 50, 50, 100, 100), groupId: 'existing-group' };
     const straddling = rect('straddling', 350, 50, 200, 100);
     const outside = rect('outside', 900, 900, 50, 50);
-    seed([frame, inside, straddling, outside]);
+    const otherFrame = {
+      ...rect('other-frame', 200, 200, 150, 150),
+      type: 'frame',
+    } as DriplElement;
+    const existingMember = { ...rect('existing-member', 210, 210, 20, 20), frameId: otherFrame.id };
+    seed([frame, inside, straddling, outside, otherFrame, existingMember]);
     const { result } = setup();
 
     act(() => {
@@ -142,11 +147,13 @@ describe('useCanvasActions.applyFrameGrouping', () => {
     });
 
     const elements = useCanvasStore.getState().elements;
-    const groupOf = (id: string) => elements.find(el => el.id === id)?.groupId;
-    expect(groupOf('frame')).toBe('frame-frame');
-    expect(groupOf('inside')).toBe('frame-frame');
-    expect(groupOf('straddling')).toBeUndefined();
-    expect(groupOf('outside')).toBeUndefined();
+    const byId = new Map(elements.map(el => [el.id, el]));
+    expect(byId.get('frame')?.frameId).toBeUndefined();
+    expect(byId.get('inside')).toMatchObject({ frameId: 'frame', groupId: 'existing-group' });
+    expect(byId.get('straddling')?.frameId).toBeUndefined();
+    expect(byId.get('outside')?.frameId).toBeUndefined();
+    expect(byId.get('other-frame')?.frameId).toBeUndefined();
+    expect(byId.get('existing-member')?.frameId).toBe(otherFrame.id);
     expect(Array.from(useCanvasStore.getState().selectedIds).sort()).toEqual(['frame', 'inside']);
   });
 
@@ -192,7 +199,7 @@ describe('useCanvasActions.applyFrameGrouping', () => {
     });
 
     expect(useCanvasStore.getState().elements).toBe(before);
-    expect(useCanvasStore.getState().elements.every(el => !el.groupId)).toBe(true);
+    expect(useCanvasStore.getState().elements.every(el => !el.frameId)).toBe(true);
     expect(useCanvasStore.getState().selectedIds.size).toBe(0);
   });
 });

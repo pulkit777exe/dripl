@@ -1,5 +1,6 @@
 import type { StateCreator } from 'zustand';
 import type { DriplElement } from '@dripl/common';
+import { mutateElement } from '@dripl/element/mutateElement';
 import { invalidateElementCache } from '@dripl/element/staticScene';
 import { sortElementsByZIndex } from '@/utils/zIndexUtils';
 import { clearShapeFromCache } from '@dripl/element/shape-cache';
@@ -100,7 +101,7 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
     const state = get();
     const draft = state.draftElement;
     if (!draft) return null;
-    if (state.elements.some(element => element.id === draft.id)) {
+    if (state.readOnly || state.elementsById.has(draft.id)) {
       set({ draftElement: null, drawingLifecycle: 'idle' });
       return null;
     }
@@ -119,7 +120,20 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
     };
     clearShapeFromCache(committed);
     invalidateElementCache(committed.id);
-    const elements = sortElementsByZIndex([...state.elements, committed]);
+    const targetIds = new Set(
+      committed.type === 'arrow' || committed.type === 'line'
+        ? [committed.startBinding?.elementId, committed.endBinding?.elementId]
+        : []
+    );
+    const scene = state.elements.map(element => {
+      if (!targetIds.has(element.id) || element.boundElements?.some(ref => ref.id === committed.id)) {
+        return element;
+      }
+      return mutateElement(element, {
+        boundElements: [...(element.boundElements ?? []), { id: committed.id, type: 'arrow' }],
+      });
+    });
+    const elements = sortElementsByZIndex([...scene, committed]);
     const historyPayload = commitPresentFromHistory(history.past, history.future);
 
     set({

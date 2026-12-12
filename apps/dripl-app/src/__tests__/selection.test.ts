@@ -33,6 +33,20 @@ describe('expandSelectionWithGroups', () => {
   it('returns an empty set for empty input', () => {
     expect(expandSelectionWithGroups(new Set(), [rect('a')])).toEqual(new Set());
   });
+
+  it('selects explicit and legacy frame members only when the frame itself is selected', () => {
+    const scene = [
+      rect('frame', { type: 'frame', groupId: 'frame-frame' }),
+      rect('a', { frameId: 'frame', groupId: 'independent-group' }),
+      rect('b', { groupId: 'frame-frame' }),
+      rect('outside', { groupId: 'independent-group' }),
+    ];
+    expect(expandSelectionWithGroups(new Set(['frame']), scene)).toEqual(
+      new Set(['frame', 'a', 'b'])
+    );
+    expect(expandSelectionWithGroups(new Set(['a']), scene)).toEqual(new Set(['a', 'outside']));
+    expect(expandSelectionWithGroups(new Set(['b']), scene)).toEqual(new Set(['b']));
+  });
 });
 
 describe('getSelectionBounds', () => {

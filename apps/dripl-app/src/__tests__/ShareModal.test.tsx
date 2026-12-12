@@ -28,43 +28,19 @@ describe('ShareModal', () => {
   });
 
   it('renders the heading and the permission chooser when open', () => {
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId={makeFileId()}
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId={makeFileId()} onCollaborate={vi.fn()} />);
     expect(screen.getByRole('heading', { name: /share/i })).toBeInTheDocument();
     expect(screen.getByRole('radiogroup', { name: /who can open this link/i })).toBeInTheDocument();
   });
 
   it('does not render the shareable URL until the user clicks the share button', () => {
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId={makeFileId()}
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId={makeFileId()} onCollaborate={vi.fn()} />);
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
   it('switches the underlying permission when the radio changes', async () => {
     const user = userEvent.setup();
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId={makeFileId()}
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId={makeFileId()} onCollaborate={vi.fn()} />);
 
     expect(screen.getByRole('radio', { name: /view only/i })).toBeChecked();
     await user.click(screen.getByRole('radio', { name: /can edit/i }));
@@ -76,15 +52,7 @@ describe('ShareModal', () => {
     const user = userEvent.setup();
     const shareFile = mockShareResponse();
 
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId={makeFileId()}
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId={makeFileId()} onCollaborate={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: /^share$/i }));
     await waitFor(() => expect(shareFile).toHaveBeenCalledWith('file-1', { permission: 'view' }));
@@ -94,15 +62,7 @@ describe('ShareModal', () => {
     const user = userEvent.setup();
     const shareFile = mockShareResponse('https://dripl.test/share/tok-edit#key=server-key');
 
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId={makeFileId()}
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId={makeFileId()} onCollaborate={vi.fn()} />);
 
     await user.click(screen.getByRole('radio', { name: /can edit/i }));
     await user.click(screen.getByRole('button', { name: /^share$/i }));
@@ -115,15 +75,7 @@ describe('ShareModal', () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
 
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId="file-1"
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId="file-1" onCollaborate={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: /^share$/i }));
     await waitFor(() => {
@@ -141,17 +93,43 @@ describe('ShareModal', () => {
       shareUrl: 'https://dripl.test/share/tok-abc#key=server-key',
     });
 
-    render(
-      <ShareModal
-        isOpen
-        onClose={() => {}}
-        fileId="file-1"
-        onShareCanvas={vi.fn()}
-        onCollaborate={vi.fn()}
-      />
-    );
+    render(<ShareModal isOpen onClose={() => {}} fileId="file-1" onCollaborate={vi.fn()} />);
 
     await user.click(screen.getByRole('button', { name: /^share$/i }));
     expect(await screen.findByText(/expires on/i)).toBeInTheDocument();
+  });
+
+  it('lets the owner revoke link access and clears the copied link after confirmation', async () => {
+    const user = userEvent.setup();
+    const revoke = vi.spyOn(apiClient, 'revokeShare').mockResolvedValue();
+    mockShareResponse();
+
+    render(<ShareModal isOpen onClose={() => {}} fileId="file-1" canRevokeShare />);
+    await user.click(screen.getByRole('button', { name: /^share$/i }));
+    expect(await screen.findByRole('textbox', { name: /shareable link/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /turn off link sharing/i }));
+    expect(revoke).not.toHaveBeenCalled();
+    expect(screen.getByText(/existing links .* will stop working/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /turn off link sharing/i }));
+    expect(revoke).toHaveBeenCalledWith('file-1');
+    expect(await screen.findByRole('status')).toHaveTextContent('Link sharing is off.');
+    expect(screen.queryByRole('textbox', { name: /shareable link/i })).not.toBeInTheDocument();
+  });
+
+  it('keeps the link available if the share service rejects revocation', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(apiClient, 'revokeShare').mockRejectedValue(new Error('Unavailable'));
+    mockShareResponse();
+
+    render(<ShareModal isOpen onClose={() => {}} fileId="file-1" canRevokeShare />);
+    await user.click(screen.getByRole('button', { name: /^share$/i }));
+    expect(await screen.findByRole('textbox', { name: /shareable link/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /turn off link sharing/i }));
+    await user.click(screen.getByRole('button', { name: /turn off link sharing/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not turn off link sharing.');
+    expect(screen.getByRole('textbox', { name: /shareable link/i })).toBeInTheDocument();
   });
 });

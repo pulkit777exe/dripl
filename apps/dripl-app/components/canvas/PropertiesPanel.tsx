@@ -192,9 +192,7 @@ export function PropertiesPanel({
         )}
 
         {/* ── Layers ────────────────────────────────────────────────────── */}
-        {showProp('layers') && (
-          <LayersSection selectedElement={selectedElement} updateProp={updateProp} />
-        )}
+        {showProp('layers') && <LayersSection />}
 
         {/* ── Align ─────────────────────────────────────────────────────── */}
         {showProp('align') && selectedIds.size > 1 && <AlignSection />}

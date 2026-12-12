@@ -1,19 +1,38 @@
 import type { StateCreator } from 'zustand';
 import type { DriplElement } from '@dripl/common';
-import { generateKeyBetween } from 'fractional-indexing';
 import { invalidateElementCache } from '@dripl/element/staticScene';
 import { clearShapeFromCache } from '@dripl/element/shape-cache';
-import { sortElementsByZIndex } from '@/utils/zIndexUtils';
 import { mutateElement } from '@dripl/element/mutateElement';
 import { getElementBounds } from '@dripl/math/intersection';
 import type { CanvasStoreState, CanvasSlice } from './types';
+import { reorderLayers } from './layerOrder';
 import {
   buildElementsById,
-  generateFractionalIndexAfterAll,
-  generateFractionalIndexBeforeAll,
+  ensureFractionalIndexes,
   withHistoryBeforeMutation,
   commitPresentFromHistory,
 } from './helpers';
+
+function commitOrder(state: CanvasStoreState, elements: DriplElement[]) {
+  if (elements.every((element, index) => element === state.elements[index])) return state;
+  const history = withHistoryBeforeMutation(state, state.elements);
+  return {
+    elements,
+    elementsById: buildElementsById(elements),
+    spatialVersion: state.spatialVersion + 1,
+    ...commitPresentFromHistory(history.past, history.future),
+  };
+}
+
+function moveSelection(state: CanvasStoreState, ids: string[], direction: 1 | -1, toEdge = false) {
+  if (state.readOnly || ids.length === 0) return state;
+  const ordered = ensureFractionalIndexes(state.elements);
+  const next = reorderLayers(ordered, ids, direction, toEdge, element => {
+    const owner = state.elementLocks.get(element.id);
+    return !element.locked && (owner === undefined || owner === state.userId);
+  });
+  return next === ordered ? state : commitOrder(state, next);
+}
 
 /**
  * Arrange actions — extracted from `canvasSlice.ts`.
@@ -38,160 +57,17 @@ export const createArrangeActions: StateCreator<
     | 'ungroupElements'
   >
 > = (set, _get) => ({
-  bringForward: ids =>
-    set(state => {
-      if (ids.length === 0) return state;
-      const selected = new Set(ids);
-      const sorted = sortElementsByZIndex(state.elements);
-      const nextElements = sorted.map(el => ({ ...el }));
-      let changed = false;
-
-      for (let i = nextElements.length - 2; i >= 0; i -= 1) {
-        const current = nextElements[i];
-        const above = nextElements[i + 1];
-        if (!current || !above) continue;
-        if (selected.has(current.id) && !selected.has(above.id)) {
-          const newIdx = generateKeyBetween(
-            above.fractionalIndex ?? null,
-            (i + 2 < nextElements.length ? nextElements[i + 2]?.fractionalIndex : null) ?? null
-          );
-          // Use mutateElement to bump version and invalidate caches
-          const updated = mutateElement(current, { fractionalIndex: newIdx });
-          if (updated !== current) {
-            nextElements[i] = updated;
-            changed = true;
-          }
-        }
-      }
-      if (!changed) return state;
-
-      const reordered = sortElementsByZIndex(nextElements);
-      const history = withHistoryBeforeMutation(
-        { past: state.past, future: state.future },
-        state.elements
-      );
-      const historyPayload = commitPresentFromHistory(history.past, history.future);
-      return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
-        past: historyPayload.past,
-        future: historyPayload.future,
-      };
-    }),
-
-  sendBackward: ids =>
-    set(state => {
-      if (ids.length === 0) return state;
-      const selected = new Set(ids);
-      const sorted = sortElementsByZIndex(state.elements);
-      const nextElements = sorted.map(el => ({ ...el }));
-      let changed = false;
-
-      for (let i = 1; i < nextElements.length; i += 1) {
-        const current = nextElements[i];
-        const below = nextElements[i - 1];
-        if (!current || !below) continue;
-        if (selected.has(current.id) && !selected.has(below.id)) {
-          const newIdx = generateKeyBetween(
-            (i - 2 >= 0 ? nextElements[i - 2]?.fractionalIndex : null) ?? null,
-            below.fractionalIndex ?? null
-          );
-          // Use mutateElement to bump version and invalidate caches
-          const updated = mutateElement(current, { fractionalIndex: newIdx });
-          if (updated !== current) {
-            nextElements[i] = updated;
-            changed = true;
-          }
-        }
-      }
-      if (!changed) return state;
-
-      const reordered = sortElementsByZIndex(nextElements);
-      const history = withHistoryBeforeMutation(
-        { past: state.past, future: state.future },
-        state.elements
-      );
-      const historyPayload = commitPresentFromHistory(history.past, history.future);
-      return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
-        past: historyPayload.past,
-        future: historyPayload.future,
-      };
-    }),
-
-  bringToFront: ids =>
-    set(state => {
-      if (ids.length === 0) return state;
-      const selected = new Set(ids);
-      const sorted = sortElementsByZIndex(state.elements);
-      const moving = sorted.filter(el => selected.has(el.id));
-      if (moving.length === 0) return state;
-
-      const newFrontier = generateFractionalIndexAfterAll(sorted);
-      const nextElements = sorted.map(el => {
-        if (selected.has(el.id)) {
-          const idx = generateKeyBetween(newFrontier, null);
-          // Use mutateElement to bump version and invalidate caches
-          return mutateElement(el, { fractionalIndex: idx });
-        }
-        return { ...el };
-      });
-
-      const reordered = sortElementsByZIndex(nextElements);
-      const history = withHistoryBeforeMutation(
-        { past: state.past, future: state.future },
-        state.elements
-      );
-      const historyPayload = commitPresentFromHistory(history.past, history.future);
-      return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
-        past: historyPayload.past,
-        future: historyPayload.future,
-      };
-    }),
-
-  sendToBack: ids =>
-    set(state => {
-      if (ids.length === 0) return state;
-      const selected = new Set(ids);
-      const sorted = sortElementsByZIndex(state.elements);
-      const moving = sorted.filter(el => selected.has(el.id));
-      if (moving.length === 0) return state;
-
-      const newBackier = generateFractionalIndexBeforeAll(sorted);
-      const nextElements = sorted.map(el => {
-        if (selected.has(el.id)) {
-          const idx = generateKeyBetween(null, newBackier);
-          // Use mutateElement to bump version and invalidate caches
-          return mutateElement(el, { fractionalIndex: idx });
-        }
-        return { ...el };
-      });
-
-      const reordered = sortElementsByZIndex(nextElements);
-      const history = withHistoryBeforeMutation(
-        { past: state.past, future: state.future },
-        state.elements
-      );
-      const historyPayload = commitPresentFromHistory(history.past, history.future);
-      return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
-        past: historyPayload.past,
-        future: historyPayload.future,
-      };
-    }),
+  bringForward: ids => set(state => moveSelection(state, ids, 1)),
+  sendBackward: ids => set(state => moveSelection(state, ids, -1)),
+  bringToFront: ids => set(state => moveSelection(state, ids, 1, true)),
+  sendToBack: ids => set(state => moveSelection(state, ids, -1, true)),
 
   alignElements: mode =>
     set(state => {
-      const selected = new Set(state.selectedIds);
-      const selectedElements = state.elements.filter(element => selected.has(element.id));
+      if (state.readOnly) return state;
+      const selectedElements = state.elements.filter(
+        element => state.selectedIds.has(element.id) && !element.locked
+      );
       if (selectedElements.length < 2) return state;
 
       const bounds = selectedElements.map(element => ({
@@ -245,8 +121,10 @@ export const createArrangeActions: StateCreator<
 
   distributeElements: axis =>
     set(state => {
-      const selected = new Set(state.selectedIds);
-      const selectedElements = state.elements.filter(element => selected.has(element.id));
+      if (state.readOnly) return state;
+      const selectedElements = state.elements.filter(
+        element => state.selectedIds.has(element.id) && !element.locked
+      );
       if (selectedElements.length < 3) return state;
 
       const ordered = selectedElements
@@ -304,7 +182,7 @@ export const createArrangeActions: StateCreator<
     }),
   groupElements: ids =>
     set(state => {
-      if (ids.length < 2) return state;
+      if (state.readOnly || ids.length < 2) return state;
       const idSet = new Set(ids);
       const groupId = crypto.randomUUID();
 
@@ -314,7 +192,7 @@ export const createArrangeActions: StateCreator<
       );
 
       const nextElements = state.elements.map(element => {
-        if (idSet.has(element.id)) {
+        if (idSet.has(element.id) && !element.locked) {
           // Use mutateElement to bump version and invalidate caches
           return mutateElement(element, { groupId });
         }
@@ -333,7 +211,7 @@ export const createArrangeActions: StateCreator<
 
   ungroupElements: ids =>
     set(state => {
-      if (ids.length === 0) return state;
+      if (state.readOnly || ids.length === 0) return state;
 
       const history = withHistoryBeforeMutation(
         { past: state.past, future: state.future },
@@ -341,7 +219,7 @@ export const createArrangeActions: StateCreator<
       );
 
       const nextElements = state.elements.map(element => {
-        if (ids.includes(element.id) && element.groupId) {
+        if (ids.includes(element.id) && !element.locked && element.groupId) {
           // Omit groupId to ungroup the element (rest siblings are ignored by the unused-vars rule).
           const { groupId: _omittedGroupId, ...rest } = element;
           void _omittedGroupId;

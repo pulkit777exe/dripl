@@ -35,6 +35,7 @@ interface StoredRecord {
   roomId: string;
   elements: DriplElement[];
   lastModified: number;
+  revision?: string;
 }
 
 interface FakeDb {
@@ -44,11 +45,13 @@ interface FakeDb {
   get: ReturnType<typeof vi.fn>;
   delete: ReturnType<typeof vi.fn>;
   getAll: ReturnType<typeof vi.fn>;
+  transaction: ReturnType<typeof vi.fn>;
 }
 
 function createFakeDb() {
   const records = new Map<string, StoredRecord>();
   const stores: { name: string; keyPath?: string }[] = [];
+  let lastTransaction = Promise.resolve();
 
   const db: FakeDb = {
     objectStoreNames: { contains: (name: string) => stores.some(s => s.name === name) },
@@ -64,6 +67,25 @@ function createFakeDb() {
       records.delete(key);
     }),
     getAll: vi.fn(async () => [...records.values()]),
+    transaction: vi.fn(() => {
+      const previous = lastTransaction;
+      let finish!: () => void;
+      const done = new Promise<void>(resolve => {
+        finish = resolve;
+      });
+      lastTransaction = done;
+      return {
+        objectStore: () => ({
+          get: async (key: string) => {
+            await previous;
+            setTimeout(finish, 0);
+            return records.get(key);
+          },
+          put: async (value: StoredRecord) => records.set(value.roomId, value),
+        }),
+        done,
+      };
+    }),
   };
 
   return { db, records, stores };
@@ -119,6 +141,36 @@ async function flushMicrotasks(turns = 6) {
 
 beforeEach(() => {
   openDB.mockReset();
+});
+
+describe('revision-checked local canvas save', () => {
+  it('allows only one writer to replace the same starting revision', async () => {
+    const fake = useFakeDb();
+    const { saveLocalCanvasToIndexedDB } = await loadModule();
+    const snapshot = (id: string) => ({ elements: [element(id)], lastModified: 40, revision: id });
+
+    const outcomes = await Promise.all([
+      saveLocalCanvasToIndexedDB(snapshot('winner'), null, () => false),
+      saveLocalCanvasToIndexedDB(snapshot('stale'), null, () => false),
+    ]);
+
+    expect(outcomes).toEqual(['saved', 'conflict']);
+    expect(fake.records.get('local-canvas')).toMatchObject({
+      revision: 'winner',
+      elements: [expect.objectContaining({ id: 'winner' })],
+    });
+    expect(fake.db.transaction).toHaveBeenCalledWith('canvas-rooms', 'readwrite');
+    expect(await saveLocalCanvasToIndexedDB(snapshot('next'), 'winner', () => false)).toBe('saved');
+  });
+
+  it('refuses to write when the fallback changed since the scene was loaded', async () => {
+    const fake = useFakeDb();
+    const { saveLocalCanvasToIndexedDB } = await loadModule();
+    const candidate = { elements: [element('candidate')], lastModified: 1, revision: 'new' };
+
+    expect(await saveLocalCanvasToIndexedDB(candidate, null, () => true)).toBe('conflict');
+    expect(fake.records.has('local-canvas')).toBe(false);
+  });
 });
 
 describe('connection', () => {

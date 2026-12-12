@@ -29,7 +29,7 @@ export function ConnectionStatusBanner({
   if (!roomSlug || (isConnected && connectionMessage === 'Connected' && !readOnly)) return null;
   return (
     <div
-      className="pointer-events-none absolute left-1/2 top-16 z-30 -translate-x-1/2 rounded-full border border-[#D4D0C9] bg-white/95 px-3 py-1.5 text-xs text-[#6B6860] shadow"
+      className="pointer-events-none absolute left-1/2 top-32 z-30 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-full lg:top-18 border border-[#D4D0C9] bg-white/95 px-3 py-1.5 text-xs text-[#6B6860] shadow"
       role="status"
       aria-live="polite"
     >
@@ -77,12 +77,14 @@ export function TextInputOverlay({
         if (e.target.value.trim()) onSubmit(e.target.value);
       }}
       onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return;
         if (e.key === 'Enter' && !e.shiftKey) {
           e.preventDefault();
           onSubmit(e.currentTarget.value);
         }
         if (e.key === 'Escape') useCanvasStore.getState().setTextInput(null);
       }}
+      aria-label="Canvas text"
       placeholder="Type text…"
     />
   );

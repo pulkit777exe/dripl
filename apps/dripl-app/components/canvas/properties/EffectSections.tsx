@@ -42,37 +42,44 @@ export function OpacitySection({ selectedElement, updateProp }: PanelSectionProp
   );
 }
 
-export function LayersSection({ selectedElement }: PanelSectionProps) {
+export function LayersSection() {
+  const selected = useCanvasStore(s => s.selectedIds);
+  const readOnly = useCanvasStore(s => s.readOnly);
   const sendToBack = useCanvasStore(s => s.sendToBack);
   const sendBackward = useCanvasStore(s => s.sendBackward);
   const bringForward = useCanvasStore(s => s.bringForward);
   const bringToFront = useCanvasStore(s => s.bringToFront);
+  const disabled = readOnly || selected.size === 0;
 
   return (
     <div className="space-y-1.5">
       <SectionLabel>Layers</SectionLabel>
-      <div className="flex gap-1">
+      <div className="flex gap-1" role="group" aria-label="Layer order">
         <ActionBtn
-          onClick={() => selectedElement && sendToBack([selectedElement.id])}
+          onClick={() => sendToBack([...selected])}
           title="Send to back"
+          disabled={disabled}
         >
           <ChevronsDown size={13} />
         </ActionBtn>
         <ActionBtn
-          onClick={() => selectedElement && sendBackward([selectedElement.id])}
+          onClick={() => sendBackward([...selected])}
           title="Send backward"
+          disabled={disabled}
         >
           <ChevronDown size={13} />
         </ActionBtn>
         <ActionBtn
-          onClick={() => selectedElement && bringForward([selectedElement.id])}
+          onClick={() => bringForward([...selected])}
           title="Bring forward"
+          disabled={disabled}
         >
           <ChevronUp size={13} />
         </ActionBtn>
         <ActionBtn
-          onClick={() => selectedElement && bringToFront([selectedElement.id])}
+          onClick={() => bringToFront([...selected])}
           title="Bring to front"
+          disabled={disabled}
         >
           <ChevronsUp size={13} />
         </ActionBtn>

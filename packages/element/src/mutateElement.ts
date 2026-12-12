@@ -95,7 +95,12 @@ function valuesEqual(a: unknown, b: unknown, key: string): boolean {
  * collaboration freshness key and the spatial index re-indexs from it, and
  * carrying a bitmap must not weaken either.
  */
-export function mutateElement<T extends DriplElement>(element: T, updates: ElementUpdate): T {
+export function mutateElement<T extends DriplElement>(
+  element: T,
+  updates: ElementUpdate,
+  options: { clearUndefined?: boolean } = {}
+): T {
+  let ignoredUndefined: string[] | undefined;
   let didChange = false;
   let reachesPixels = false;
 
@@ -109,7 +114,10 @@ export function mutateElement<T extends DriplElement>(element: T, updates: Eleme
   // rebuild they prevent.
   for (const key in updates) {
     const value = updates[key];
-    if (typeof value === 'undefined') continue;
+    if (value === undefined && !options.clearUndefined) {
+      (ignoredUndefined ??= []).push(key);
+      continue;
+    }
 
     const currentValue = (element as Record<string, unknown>)[key];
 
@@ -133,6 +141,10 @@ export function mutateElement<T extends DriplElement>(element: T, updates: Eleme
     versionNonce: Math.floor(Math.random() * 2_147_483_647),
     updated: Date.now(),
   } as T;
+  for (const key of ignoredUndefined ?? []) {
+    if (Object.hasOwn(element, key)) (updated as DriplElement)[key] = element[key];
+    else delete (updated as DriplElement)[key];
+  }
 
   if (reachesPixels) {
     // Both caches hold rendered output keyed on element identity, so they are

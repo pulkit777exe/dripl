@@ -72,7 +72,7 @@ export function bindArrowToElement(
 
 /**
  * Unbind an arrow endpoint from its target.
- * Nulls binding on arrow AND removes from target's boundElements.
+ * Clears binding on arrow AND removes from target's boundElements.
  * Pure function: returns new array.
  */
 export function unbindArrowFromElement(
@@ -84,7 +84,7 @@ export function unbindArrowFromElement(
   const binding = arrow[bindingKey];
   if (!binding) return elements;
 
-  const updatedArrow = { ...arrow, [bindingKey]: null };
+  const updatedArrow = { ...arrow, [bindingKey]: undefined };
 
   // Only remove from boundElements if other end isn't bound to same element
   const otherKey = startOrEnd === 'start' ? 'endBinding' : 'startBinding';
@@ -115,7 +115,7 @@ export function unbindArrowFromElement(
 
 /**
  * Unbind all arrows that reference deleted elements.
- * Arrows survive with null bindings.
+ * Arrows survive without those bindings.
  */
 export function unbindAffectedByDeletion(
   deletedIds: string[],

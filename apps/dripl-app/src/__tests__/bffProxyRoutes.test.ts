@@ -100,7 +100,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     fetchMock.mockImplementation(async (url: string) => {
       const target = String(url);
-      if (target.endsWith('/api/csrf-token')) return upstream({ token: 'issued-csrf' });
+      if (target.endsWith('/csrf-token')) return upstream({ token: 'issued-csrf' });
       if (target.endsWith('/api/rooms')) return upstream({ room: { slug: 'room-7' } });
       if (target.endsWith('/share')) return upstream({ token: 'share-token-1' });
       if (target.includes('/api/share/')) return upstream({ token: 'share-token-1' });
@@ -164,7 +164,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     // Regression: guards the gate itself. A mutation that made the origin check
     // unconditionally refuse would still pass every refusal test above.
     expect(response.status).toBe(200);
-    expect(calledUrls()).toContain(`${API_ORIGIN}/api/csrf-token`);
+    expect(calledUrls()).toContain(`${API_ORIGIN}/csrf-token`);
   });
 
   /* ------------------------------------------------------------------ *
@@ -280,7 +280,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     // Regression: a 2xx-shaped failure here must not fall through to the share
     // call. It would send an empty `x-csrf-token`, i.e. a write the service can
     // only reject — while the caller sees a confusing 4xx instead of a 503.
-    expect(calledUrls()).toEqual([`${API_ORIGIN}/api/csrf-token`]);
+    expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`]);
   });
 
   it('answers 503 when the CSRF bootstrap returns a body with no token', async () => {
@@ -295,7 +295,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     // Regression: `!csrfResponse.ok` alone is not enough — a 200 carrying
     // `{ token: '' }` must be treated as a failed bootstrap, or the share call
     // goes out with an empty double-submit token.
-    expect(calledUrls()).toEqual([`${API_ORIGIN}/api/csrf-token`]);
+    expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`]);
   });
 
   it('answers 503 when the share service is unreachable', async () => {
@@ -420,7 +420,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     vi.stubEnv('API_SERVER_URL', undefined);
     vi.stubEnv('HTTP_SERVER_URL', 'http://from-http-server.test:3002/');
     await shareRoute.POST(shareRequest({ cookie: 'dripl-session=t' }));
-    expect(calledUrls()).toContain('http://from-http-server.test:3002/api/csrf-token');
+    expect(calledUrls()).toContain('http://from-http-server.test:3002/csrf-token');
 
     fetchMock.mockClear();
     vi.stubEnv('HTTP_SERVER_URL', undefined);
@@ -428,7 +428,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     await shareRoute.POST(shareRequest({ cookie: 'dripl-session=t' }));
     // Existing deployments may still carry the old name. It remains a fallback,
     // and a base ending in `/api` must not become `/api/api`.
-    expect(calledUrls()).toContain('http://from-api-server.test:3002/api/csrf-token');
+    expect(calledUrls()).toContain('http://from-api-server.test:3002/csrf-token');
     expect(calledUrls().some(url => url.includes('/api/api'))).toBe(false);
   });
 
@@ -522,6 +522,37 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     expect(bodyFor('/rooms')).toEqual({ content: '[]' });
   });
 
+  it.each(['', 31, 'x'.repeat(201)])(
+    'rejects an invalid explicit room name before contacting the API',
+    async name => {
+      const response = await roomsRoute.POST(roomsRequest({ body: JSON.stringify({ name }) }));
+      expect(response.status).toBe(400);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it('creates a named private room using the Express token endpoint behind a base path', async () => {
+    vi.stubEnv('HTTP_SERVER_URL', `${API_ORIGIN}/dripl-proxy/api/`);
+    const response = await roomsRoute.POST(
+      roomsRequest({
+        body: JSON.stringify({ name: '  Sprint review  ', isPublic: true }),
+        headers: { cookie: 'dripl-session=verified-session; csrf-token=stale' },
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(calledUrls()).toEqual([
+      `${API_ORIGIN}/dripl-proxy/csrf-token`,
+      `${API_ORIGIN}/dripl-proxy/api/rooms`,
+    ]);
+    expect(bodyFor('/rooms')).toEqual({ name: 'Sprint review', content: '[]' });
+    expect(headersFor('/csrf-token').get('cookie')).toContain('dripl-session=verified-session');
+    const forwarded = headersFor('/rooms');
+    expect(forwarded.get('x-csrf-token')).toBe('issued-csrf');
+    expect(forwarded.get('cookie')).toContain('dripl-session=verified-session');
+    expect(forwardedCsrfCookies(forwarded.get('cookie') ?? '')).toEqual(['issued-csrf']);
+  });
+
   it('maps a downstream 401 to 401, distinct from the 503 CSRF failure', async () => {
     fetchMock.mockImplementation(async (url: string) =>
       String(url).includes('/csrf-token')
@@ -586,13 +617,13 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
   it('answers 503 for both CSRF bootstrap failure shapes', async () => {
     fetchMock.mockImplementation(async (url: string) =>
-      String(url).endsWith('/api/csrf-token') ? upstream({ error: 'down' }, 502) : upstream({})
+      String(url).endsWith('/csrf-token') ? upstream({ error: 'down' }, 502) : upstream({})
     );
     const bootstrapFailed = await roomsRoute.POST(roomsRequest());
 
     fetchMock.mockReset();
     fetchMock.mockImplementation(async (url: string) =>
-      String(url).endsWith('/api/csrf-token') ? upstream({ token: '' }) : upstream({})
+      String(url).endsWith('/csrf-token') ? upstream({ token: '' }) : upstream({})
     );
     const tokenMissing = await roomsRoute.POST(roomsRequest());
 
@@ -604,7 +635,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     expect(tokenMissing.status).toBe(503);
     expect(await bootstrapFailed.json()).toEqual({ error: 'Unable to initialize security token' });
     expect(await tokenMissing.json()).toEqual({ error: 'Unable to initialize security token' });
-    expect(calledUrls()).toEqual([`${API_ORIGIN}/api/csrf-token`]);
+    expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`]);
   });
 
   it('returns the room slug as roomId and forwards the session cookie', async () => {
@@ -618,7 +649,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     // Regression: the caller's credential has to survive the hop, or every
     // authenticated room creation would be refused downstream.
     expect(headersFor('/rooms').get('cookie')).toContain('csrf-token=issued-csrf');
-    expect(calledUrls()).toEqual([`${API_ORIGIN}/api/csrf-token`, `${API_ORIGIN}/api/rooms`]);
+    expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`, `${API_ORIGIN}/api/rooms`]);
   });
 
   it('reads the room out of the uniform { data } envelope', async () => {

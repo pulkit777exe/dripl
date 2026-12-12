@@ -2,16 +2,30 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTheme } from 'next-themes';
+import { toast, Toaster } from 'sonner';
 import { logError, logWarn, type DriplElement } from '@dripl/common';
 
 import RoughCanvas from '@/components/canvas/RoughCanvas';
 import { CanvasErrorBoundary } from '@/components/canvas/CanvasErrorBoundary';
 import { useCanvasStore } from '@/lib/store';
-import { saveCanvasToIndexedDB, loadCanvasFromIndexedDB } from '@/lib/canvas-db';
-import { type LocalCanvasState, loadLocalCanvasFromStorage } from '@/utils/localCanvasStorage';
+import { canvasRevision, LOCAL_CANVAS_ID, loadCanvasSnapshotFromIndexedDB } from '@/lib/canvas-db';
+import {
+  captureLocalCanvas,
+  useCanvasPersistence,
+  type LocalCanvasCheckpoint,
+} from '@/hooks/canvas/useCanvasPersistence';
+import {
+  clearLocalCanvasRecovery,
+  loadLocalCanvasFromStorage,
+  loadLocalCanvasRecovery,
+  readLocalCanvasStorageRevision,
+  readLocalCanvasStorageValue,
+  type LocalCanvasState,
+} from '@/utils/localCanvasStorage';
 import { loadInitialScene } from '@/lib/scene-loader';
 import { restoreAppState, restoreElements, applyRestoredAppState } from '@/lib/scene';
 import { startPerformanceObservers } from '@/utils/performance-observers';
+import { downloadBlob, exportToDripl } from '@/utils/export';
 
 const useIsomorphicLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect;
 
@@ -20,8 +34,13 @@ type BaseProps = {
   readOnly?: boolean;
 };
 
-type LocalModeProps = BaseProps & { mode: 'local' };
-type RoomModeProps = BaseProps & { mode: 'room'; roomSlug: string; shareToken?: string | null };
+type LocalModeProps = BaseProps & { mode: 'local'; onSceneLoaded?: () => void };
+type RoomModeProps = BaseProps & {
+  mode: 'room';
+  roomSlug: string;
+  shareToken?: string | null;
+  preserveEncryptedBootstrap?: boolean;
+};
 type FileModeProps = BaseProps & {
   mode: 'file';
   initialData: unknown;
@@ -86,16 +105,54 @@ function applyAppStateToStore(appState: Partial<LocalCanvasState> | null) {
   });
 }
 
+async function readSavedLocalCanvas() {
+  const indexed = await loadCanvasSnapshotFromIndexedDB(LOCAL_CANVAS_ID);
+  const fallback = readLocalCanvasStorageValue();
+  const local = loadLocalCanvasFromStorage(fallback);
+  const useLocalScene =
+    !indexed ||
+    (local.elements !== null &&
+      !local.elementsTruncated &&
+      (local.lastModified ?? 0) > indexed.lastModified);
+  const partial = useLocalScene && local.elementsTruncated === true;
+  return {
+    checkpoint: {
+      indexed: canvasRevision(indexed),
+      fallback: fallback && !local.appState && !local.storageUnavailable ? null : fallback,
+      lastModified: Math.max(local.lastModified ?? 0, indexed?.lastModified ?? 0),
+      recovering: false,
+    } satisfies LocalCanvasCheckpoint,
+    elements: useLocalScene ? local.elements : indexed.elements,
+    appState: (useLocalScene ? local.appState : indexed.appState) ?? local.appState,
+    selectedIds: (useLocalScene ? local.selectedIds : indexed.selectedIds) ?? local.selectedIds,
+    partial,
+    totalElements: local.totalElements,
+  };
+}
+
+function showLocalScene(
+  elements: DriplElement[] | null,
+  appState: LocalCanvasState | null,
+  selectedIds?: string[]
+) {
+  const store = useCanvasStore.getState();
+  const restored = restoreElements(elements ?? []);
+  store.setElements(restored, { skipHistory: true });
+  store.clearHistory();
+  const sceneIds = useCanvasStore.getState().elementsById;
+  store.setSelectedIds(new Set(selectedIds?.filter(id => sceneIds.has(id))));
+  applyAppStateToStore({ zoom: 1, panX: 0, panY: 0, canvasBackground: null, ...appState });
+  return restored;
+}
+
 export function CanvasBootstrap(props: CanvasBootstrapProps) {
   const { theme, readOnly = false } = props;
   const { resolvedTheme } = useTheme();
   const mode = props.mode;
   // The callback identity is allowed to change without restarting the load;
   // the bootstrap effect itself must stay keyed on the scene, not on props.
-  const onSceneLoadedRef = useRef<(() => void) | undefined>(
-    props.mode === 'file' ? props.onSceneLoaded : undefined
-  );
-  onSceneLoadedRef.current = props.mode === 'file' ? props.onSceneLoaded : undefined;
+  const onSceneLoadedRef = useRef<(() => void) | undefined>(undefined);
+  onSceneLoadedRef.current = props.mode === 'room' ? undefined : props.onSceneLoaded;
 
   useEffect(() => {
     const store = useCanvasStore.getState();
@@ -120,9 +177,6 @@ export function CanvasBootstrap(props: CanvasBootstrapProps) {
   useEffect(() => startPerformanceObservers(), []);
 
   const setElements = useCanvasStore(state => state.setElements);
-  const elements = useCanvasStore(state => state.elements);
-  const isDrawing = useCanvasStore(state => state.isDrawing);
-  const setSelectedIds = useCanvasStore(state => state.setSelectedIds);
   const setRoomSlug = useCanvasStore(state => state.setRoomSlug);
   const setReadOnly = useCanvasStore(state => state.setReadOnly);
 
@@ -132,6 +186,18 @@ export function CanvasBootstrap(props: CanvasBootstrapProps) {
   }, [readOnly, setReadOnly]);
 
   const [isInitialized, setIsInitialized] = useState(false);
+  const [partialLocalSave, setPartialLocalSave] = useState(false);
+  const [localCheckpoint, setLocalCheckpoint] = useState<LocalCanvasCheckpoint | null>(null);
+  const [openingLatest, setOpeningLatest] = useState(false);
+  const activeLocalCheckpoint = mode === 'local' && !readOnly ? localCheckpoint : null;
+  const saveIssue = useCanvasPersistence(activeLocalCheckpoint, theme);
+  const activeLocalCheckpointRef = useRef(activeLocalCheckpoint);
+  useIsomorphicLayoutEffect(() => {
+    activeLocalCheckpointRef.current = activeLocalCheckpoint;
+    return () => {
+      activeLocalCheckpointRef.current = null;
+    };
+  }, [activeLocalCheckpoint]);
   const initialElementsRef = useRef<DriplElement[] | null>(null);
   /**
    * The scene this mount is responsible for loading, kept by identity so the
@@ -194,41 +260,46 @@ export function CanvasBootstrap(props: CanvasBootstrapProps) {
     let promptModal: HTMLDivElement | null = null;
     const bootstrap = async () => {
       if (mode === 'local') {
-        const LOCAL_ROOM_ID = 'local-canvas';
-        const indexedElements = await loadCanvasFromIndexedDB(LOCAL_ROOM_ID);
-
-        if (indexedElements && indexedElements.length > 0) {
-          setElements(restoreElements(indexedElements), { skipHistory: true });
-          if (!cancelled) setIsInitialized(true);
-          return;
-        }
-
-        const {
-          elements,
-          appState,
-          selectedIds: loadedSelectedIds,
-          elementsTruncated,
-          totalElements,
-        } = loadLocalCanvasFromStorage();
-        const initialElements = restoreElements((elements as DriplElement[] | null) || []);
-        if (initialElements.length > 0) {
-          setElements(initialElements, { skipHistory: true });
-          if (loadedSelectedIds?.length) setSelectedIds(new Set(loadedSelectedIds));
-        }
-        if (elementsTruncated) {
+        const saved = await readSavedLocalCanvas();
+        if (cancelled) return;
+        const storedRecovery = loadLocalCanvasRecovery();
+        const fallbackRevision =
+          saved.checkpoint.fallback === null
+            ? null
+            : readLocalCanvasStorageRevision(saved.checkpoint.fallback ?? null);
+        const previousSaveCompleted =
+          storedRecovery?.pendingRevision !== undefined &&
+          (storedRecovery.pendingRevision === saved.checkpoint.indexed ||
+            storedRecovery.pendingRevision === fallbackRevision);
+        const recovery = previousSaveCompleted ? null : storedRecovery;
+        if (previousSaveCompleted) clearLocalCanvasRecovery();
+        const resumeRecovery =
+          recovery !== null &&
+          recovery.indexedRevision === saved.checkpoint.indexed &&
+          recovery.fallbackRevision !== undefined &&
+          recovery.fallbackRevision === fallbackRevision;
+        const source = recovery ?? saved;
+        const initialElements = showLocalScene(
+          source.elements,
+          source.appState,
+          source.selectedIds
+        );
+        setLocalCheckpoint({ ...saved.checkpoint, recovering: recovery !== null, resumeRecovery });
+        setPartialLocalSave(!recovery && saved.partial);
+        if (!recovery && saved.partial) {
           // This copy is the fallback used when IndexedDB is unavailable. Say so
           // rather than letting a partial scene look like a complete one.
           logWarn(
             JSON.stringify({
               level: 'warn',
               event: 'local_canvas_truncated',
-              restoredElements: initialElements?.length ?? 0,
-              totalElements: totalElements ?? null,
+              restoredElements: initialElements.length,
+              totalElements: saved.totalElements ?? null,
             })
           );
         }
-        applyAppStateToStore(appState as Partial<LocalCanvasState> | null);
-        if (!cancelled) setIsInitialized(true);
+        onSceneLoadedRef.current?.();
+        setIsInitialized(true);
         return;
       }
       if (mode === 'room') {
@@ -309,7 +380,10 @@ export function CanvasBootstrap(props: CanvasBootstrapProps) {
           error: err instanceof Error ? err.message : String(err),
         })
       );
-      if (!cancelled) setIsInitialized(true);
+      if (!cancelled) {
+        if (mode === 'local') onSceneLoadedRef.current?.();
+        setIsInitialized(true);
+      }
     });
     return () => {
       cancelled = true;
@@ -321,19 +395,32 @@ export function CanvasBootstrap(props: CanvasBootstrapProps) {
     // `fileSceneKey` identifies the scene by content, standing in for the
     // `initialData` object — see its definition above. Listing `rawFileInitialData`
     // here would reintroduce the exact cycle this key exists to break.
-  }, [fileSceneKey, mode, replaceExisting, roomSlug, setElements, setSelectedIds]);
+  }, [fileSceneKey, mode, replaceExisting, roomSlug, setElements]);
 
-  useEffect(() => {
-    if (!isInitialized || mode !== 'local' || isDrawing) return;
-    const LOCAL_ROOM_ID = 'local-canvas';
-    // Keep the durable IndexedDB snapshot in step with localStorage. The
-    // previous initialization-only effect allowed a stale IndexedDB scene to
-    // win on the next reload, silently discarding later edits.
-    const timeoutId = setTimeout(() => {
-      saveCanvasToIndexedDB(LOCAL_ROOM_ID, useCanvasStore.getState().elements).catch(logError);
-    }, 500);
-    return () => clearTimeout(timeoutId);
-  }, [elements, isDrawing, isInitialized, mode]);
+  const openLatestSave = async () => {
+    const checkpoint = activeLocalCheckpointRef.current;
+    if (!checkpoint) return;
+    setOpeningLatest(true);
+    try {
+      const saved = await readSavedLocalCanvas();
+      if (activeLocalCheckpointRef.current !== checkpoint) return;
+      if (!saved.elements) {
+        toast.error('The saved canvas is unavailable. This tab’s copy is still open.');
+        return;
+      }
+      checkpoint.retired = true;
+      clearLocalCanvasRecovery();
+      showLocalScene(saved.elements, saved.appState, saved.selectedIds);
+      setPartialLocalSave(saved.partial);
+      setLocalCheckpoint(saved.checkpoint);
+    } catch {
+      if (activeLocalCheckpointRef.current === checkpoint) {
+        toast.error('The saved canvas is unavailable. This tab’s copy is still open.');
+      }
+    } finally {
+      if (activeLocalCheckpointRef.current === checkpoint) setOpeningLatest(false);
+    }
+  };
 
   if (!isInitialized) {
     return (
@@ -359,10 +446,56 @@ export function CanvasBootstrap(props: CanvasBootstrapProps) {
 
   return (
     <CanvasErrorBoundary name="RoughCanvas">
+      <Toaster theme={resolvedTheme === 'dark' ? 'dark' : 'light'} position="bottom-center" />
+      {mode === 'local' && saveIssue && (
+        <div className="absolute bottom-24 left-1/2 z-40 w-max max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg border bg-[var(--color-panel-bg)] px-4 py-3 text-sm shadow">
+          <p role="status">
+            {saveIssue === 'unavailable'
+              ? 'This canvas could not be saved in your browser.'
+              : localCheckpoint?.recovering
+                ? 'Recovered an unsaved copy from this tab. Autosave is paused.'
+                : 'Another tab saved a newer canvas. Autosave is paused in this tab.'}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                const { elements, appState } = captureLocalCanvas(theme);
+                downloadBlob(exportToDripl(elements, appState), 'dripl-recovered-canvas.dripl');
+              }}
+            >
+              Download this copy
+            </button>
+            {saveIssue === 'conflict' && (
+              <button
+                type="button"
+                className="underline"
+                disabled={openingLatest}
+                onClick={() => void openLatestSave()}
+              >
+                {openingLatest ? 'Opening saved canvas…' : 'Replace with saved canvas'}
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {mode === 'local' && partialLocalSave && (
+        <div
+          role="status"
+          className="absolute bottom-20 left-1/2 z-40 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-3 rounded-lg border bg-[var(--color-panel-bg)] px-3 py-2 text-sm shadow"
+        >
+          <span>Only part of the browser’s saved canvas could be recovered.</span>
+          <button type="button" onClick={() => setPartialLocalSave(false)} className="underline">
+            Dismiss
+          </button>
+        </div>
+      )}
       <RoughCanvas
         roomSlug={mode === 'room' ? roomSlug : null}
         theme={theme}
         shareToken={shareToken}
+        preserveEncryptedBootstrap={props.mode === 'room' && props.preserveEncryptedBootstrap}
         isLocalCanvas={mode === 'local'}
       />
     </CanvasErrorBoundary>

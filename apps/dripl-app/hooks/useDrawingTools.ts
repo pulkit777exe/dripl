@@ -22,10 +22,8 @@ import {
   type ToolTypeName,
   type ToolUpdateOptions,
 } from '@/lib/draw/tool-state';
-import {
-  commitDrawnArrowBindings,
-  detectBindingsForDrawnArrow,
-} from '@/lib/canvas/arrow-binding-coordinator';
+import { detectBindingsForDrawnArrow } from '@/lib/canvas/arrow-binding-coordinator';
+import { findContainingFrame } from '@/lib/canvas/frame-membership';
 
 /** Tool names accepted by startDrawing; pointer events imports this type. */
 export type ToolType = ToolTypeName;
@@ -245,26 +243,12 @@ export function useDrawingTools(): UseDrawingToolsReturn {
     }
 
     // Detect bindings for arrows
-    const detected = detectBindingsForDrawnArrow(
-      preview,
-      useCanvasStore.getState().elements,
-      bindModeRef.current
-    );
+    const { elements } = useCanvasStore.getState();
+    const detected = detectBindingsForDrawnArrow(preview, elements, bindModeRef.current);
     preview = detected.preview;
-    const { startMatch, endMatch } = detected;
-
-    updateDraftElement(preview);
-    const committed = commitDraft();
-
-    // Update the target shapes' boundElements (reverse index) so arrows follow shapes when dragged
-    if (committed && (startMatch || endMatch)) {
-      const state = useCanvasStore.getState();
-      state.setElements(
-        commitDrawnArrowBindings(committed, startMatch, endMatch, state.elements)
-      );
-    }
-
-    return committed;
+    const frame = findContainingFrame(elements, preview);
+    updateDraftElement(frame ? { ...preview, frameId: frame.id } : preview);
+    return commitDraft();
   }, [buildElement, commitDraft, setDraftElement, updateDraftElement, cancelDraftFlush]);
 
   const cancelDrawing = useCallback(() => {

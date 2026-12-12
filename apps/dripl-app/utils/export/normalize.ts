@@ -168,7 +168,7 @@ export function normalizeImportedElement(value: unknown, files: JsonRecord): Dri
   if (typeof value.groupId === 'string') normalized.groupId = value.groupId;
   else if (Array.isArray(value.groupIds) && typeof value.groupIds[0] === 'string')
     normalized.groupId = value.groupIds[0];
-  if (typeof value.frameId === 'string') normalized.containerId = value.frameId;
+  if (typeof value.frameId === 'string') normalized.frameId = value.frameId;
   if (Array.isArray(value.boundElements)) {
     const boundElements = value.boundElements.flatMap(bound => {
       if (!isJsonRecord(bound) || typeof bound.id !== 'string') return [];
@@ -274,29 +274,34 @@ export function normalizeImportedElement(value: unknown, files: JsonRecord): Dri
 
 export function remapElementReferences(
   element: DriplElement,
-  ids: Map<string, string>
+  ids: ReadonlyMap<string, string>,
+  options: { dropExternal?: boolean; groups?: ReadonlyMap<string, string> } = {}
 ): DriplElement {
   const next = { ...element } as DriplElement & {
     startBinding?: { elementId: string };
     endBinding?: { elementId: string };
   };
-  const remap = (id: unknown): unknown => (typeof id === 'string' ? (ids.get(id) ?? id) : id);
-  next.groupId = remap(next.groupId) as string | undefined;
-  next.labelId = remap(next.labelId) as string | undefined;
-  next.containerId = remap(next.containerId) as string | undefined;
-  next.boundElementId = remap(next.boundElementId) as string | undefined;
-  if (next.startBinding)
-    next.startBinding = {
-      ...next.startBinding,
-      elementId: String(remap(next.startBinding.elementId)),
-    };
-  if (next.endBinding)
-    next.endBinding = { ...next.endBinding, elementId: String(remap(next.endBinding.elementId)) };
+  const remap = (id: unknown, mapping = ids): string | undefined =>
+    typeof id === 'string'
+      ? (mapping.get(id) ?? (options.dropExternal ? undefined : id))
+      : undefined;
+  next.groupId = remap(next.groupId, options.groups ?? ids);
+  next.labelId = remap(next.labelId);
+  next.containerId = remap(next.containerId);
+  next.boundElementId = remap(next.boundElementId);
+  if ('frameId' in next) next.frameId = remap(next.frameId);
+
+  for (const key of ['startBinding', 'endBinding'] as const) {
+    const binding = next[key];
+    if (!binding) continue;
+    const elementId = remap(binding.elementId);
+    next[key] = elementId ? { ...binding, elementId } : undefined;
+  }
   if (next.boundElements) {
-    next.boundElements = next.boundElements.map(bound => ({
-      ...bound,
-      id: String(remap(bound.id)),
-    }));
+    next.boundElements = next.boundElements.flatMap(bound => {
+      const id = remap(bound.id);
+      return id ? [{ ...bound, id }] : [];
+    });
   }
   return next;
 }

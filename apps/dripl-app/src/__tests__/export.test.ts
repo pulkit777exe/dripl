@@ -45,7 +45,7 @@ const STYLE = {
 /**
  * One representative element of every type in `ElementTypeSchema`, carrying the
  * Dripl-only fields that used to be stripped by the export's denylist
- * (fractionalIndex, groupId, containerId, rotation, flips, zIndex, points,
+ * (fractionalIndex, frameId, groupId, containerId, rotation, flips, zIndex, points,
  * arrowHeads, arrowStyle, bindings).
  */
 const REPRESENTATIVE_SCENE = [
@@ -60,12 +60,14 @@ const REPRESENTATIVE_SCENE = [
     fractionalIndex: 'a0',
     zIndex: 1,
     groupId: 'group-1',
+    frameId: 'frame-1',
     seed: 11,
     strokeStyle: 'dashed',
     fillStyle: 'hachure',
     link: 'https://example.com/rect',
+    boundElements: [{ id: 'arrow-1', type: 'arrow' }],
   },
-  { ...STYLE, id: 'ellipse-1', type: 'ellipse', x: 200, y: 0, width: 90, height: 90 },
+  { ...STYLE, id: 'ellipse-1', type: 'ellipse', x: 200, y: 0, width: 90, height: 90, boundElements: [{ id: 'arrow-1', type: 'arrow' }] },
   { ...STYLE, id: 'diamond-1', type: 'diamond', x: 320, y: 0, width: 60, height: 60 },
   {
     ...STYLE,
@@ -184,6 +186,22 @@ const REPRESENTATIVE_SCENE = [
 ];
 
 describe('scene import/export', () => {
+  it('remaps explicit and legacy frame ownership when merging a scene', () => {
+    const imported = importFromJson(JSON.stringify({
+      elements: [
+        { ...STYLE, id: 'explicit', type: 'rectangle', x: 10, y: 10, width: 20, height: 20, frameId: 'frame', groupId: 'original' },
+        { ...STYLE, id: 'legacy', type: 'rectangle', x: 30, y: 30, width: 20, height: 20, groupId: 'frame-frame' },
+        { ...STYLE, id: 'frame', type: 'frame', x: 0, y: 0, width: 100, height: 100 },
+      ],
+    }), []);
+
+    const [explicit, legacy, frame] = imported.elements;
+    expect(frame?.id).toBeDefined();
+    expect(frame?.id).not.toBe('frame');
+    expect(explicit).toMatchObject({ frameId: frame?.id, groupId: 'original' });
+    expect(legacy?.groupId).toBe(`frame-${frame?.id}`);
+  });
+
   it('exports a native .dripl document envelope', async () => {
     const blob = exportToDripl([rectangle('shape-1') as DriplElement], { zoom: 2 }, 1_700_000);
     const document = JSON.parse(await readBlob(blob)) as {
@@ -217,6 +235,7 @@ describe('scene import/export', () => {
       fractionalIndex: 'a0',
       zIndex: 1,
       groupId: 'group-1',
+      frameId: 'frame-1',
     });
     expect(byId.get('arrow-1')).toMatchObject({
       arrowStyle: 'elbow',
@@ -448,4 +467,19 @@ describe('scene import/export', () => {
       );
     });
   });
+});
+
+it('opens legacy scenes with null endpoints and exports the detached endpoint without a binding', async () => {
+  const legacy = REPRESENTATIVE_SCENE.map(element =>
+    element.type === 'arrow' ? { ...element, endBinding: null } : element
+  );
+  const loaded = parseDriplDocument(JSON.stringify(legacy));
+  expect(loaded.partial).toBe(false);
+  expect(loaded.elements).toHaveLength(legacy.length);
+
+  const reloaded = parseDriplDocument(await readBlob(exportToDripl(loaded.elements)));
+  const arrow = reloaded.elements.find(element => element.type === 'arrow');
+  expect(arrow?.endBinding).toBeUndefined();
+  expect(arrow?.startBinding).toEqual({ elementId: 'rect-1', fixedPoint: { x: 0, y: 0 }, mode: 'inside' });
+  expect(reloaded.elements.find(element => element.id === 'ellipse-1')?.boundElements).toEqual([]);
 });

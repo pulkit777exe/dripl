@@ -370,8 +370,21 @@ describe('normalizeImportedElement — legacy field names', () => {
     expect(imported({ groupIds: [7] })!.groupId).toBeUndefined();
   });
 
-  it('maps a legacy frameId onto containerId', () => {
-    expect(imported({ frameId: 'f1' })!.containerId).toBe('f1');
+  it('keeps frame membership independent of text binding and groups', () => {
+    expect(
+      imported({
+        type: 'text',
+        text: 'Label',
+        frameId: 'f1',
+        containerId: 'owner',
+        groupId: 'group',
+      })
+    ).toMatchObject({
+      frameId: 'f1',
+      containerId: 'owner',
+      groupId: 'group',
+    });
+    expect(imported({ frameId: 'f1' })?.containerId).toBeUndefined();
   });
 
   it('keeps a seed only when it is a number', () => {

@@ -37,7 +37,13 @@ function ToolIcon({
   return <Icon size={size} className={className} />;
 }
 
-export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean }) {
+export function ExtraToolsDropdown({
+  readOnly = false,
+  tabIndex,
+}: {
+  readOnly?: boolean;
+  tabIndex?: number;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const [showAIModal, setShowAIModal] = useState(false);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
@@ -47,7 +53,12 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
-  const [menuPosition, setMenuPosition] = useState({ top: 0, right: 0 });
+  const [menuPosition, setMenuPosition] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    maxHeight?: number;
+  }>({ right: 0 });
   const setActiveTool = useCanvasStore(state => state.setActiveTool);
   const activeTool = useCanvasStore(state => state.activeTool);
 
@@ -102,10 +113,16 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
     const updatePosition = () => {
       const rect = triggerRef.current?.getBoundingClientRect();
       if (!rect) return;
-      const width = Math.min(288, Math.max(220, window.innerWidth - 16));
+      const width = Math.min(288, window.innerWidth - 32);
+      const spaceBelow = window.innerHeight - rect.bottom - 16;
+      const spaceAbove = rect.top - 16;
+      const naturalHeight = menuRef.current?.scrollHeight || 320;
+      const openAbove = spaceBelow < naturalHeight && spaceAbove > spaceBelow;
       setMenuPosition({
-        top: Math.min(window.innerHeight - 16, rect.bottom + 8),
+        top: openAbove ? undefined : Math.min(window.innerHeight - 8, rect.bottom + 8),
+        bottom: openAbove ? window.innerHeight - rect.top + 8 : undefined,
         right: Math.max(8, Math.min(window.innerWidth - width - 8, window.innerWidth - rect.right)),
+        maxHeight: Math.max(0, openAbove ? spaceAbove : spaceBelow),
       });
     };
 
@@ -137,8 +154,13 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
       if (items.length === 0) return;
       const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
 
-      if (event.key === 'Escape') {
-        event.preventDefault();
+      if (event.defaultPrevented || !menu?.contains(document.activeElement)) return;
+
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+        }
         setIsOpen(false);
         triggerRef.current?.focus();
         return;
@@ -161,6 +183,11 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
     return () => document.removeEventListener('keydown', handleMenuKeyDown);
   }, [isOpen]);
 
+  function closeAndFocusTrigger() {
+    setIsOpen(false);
+    triggerRef.current?.focus();
+  }
+
   const extendedTools: ExtraTool[] = [
     {
       id: 'frame-tool',
@@ -169,16 +196,16 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
       shortcut: 'F',
       perform: () => {
         setActiveTool('frame');
-        setIsOpen(false);
+        closeAndFocusTrigger();
       },
     },
     {
       id: 'web-embed',
-      label: 'Web Embed',
+      label: 'Web link',
       icon: Globe,
       perform: () => {
+        closeAndFocusTrigger();
         setShowEmbedModal(true);
-        setIsOpen(false);
       },
     },
     {
@@ -187,7 +214,7 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
       icon: Zap,
       perform: () => {
         setActiveTool('laser');
-        setIsOpen(false);
+        closeAndFocusTrigger();
       },
     },
   ];
@@ -198,8 +225,8 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
       label: 'Text to Diagram (AI)',
       icon: Wand2,
       perform: () => {
+        closeAndFocusTrigger();
         setShowAIModal(true);
-        setIsOpen(false);
       },
     },
     {
@@ -242,9 +269,11 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
           ref={triggerRef}
           id="canvas-extra-tools-trigger"
           type="button"
+          data-toolbar-tool="more"
+          tabIndex={tabIndex}
           onClick={() => setIsOpen(!isOpen)}
           disabled={readOnly}
-          className="relative shrink-0 p-1.5 sm:p-2 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+          className="canvas-tool-button relative shrink-0 p-1.5 sm:p-2 rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-50"
           style={
             isButtonActive
               ? {
@@ -256,7 +285,7 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
           aria-label="Frame and library tools"
           aria-expanded={isOpen}
           aria-controls={menuId}
-          aria-haspopup="true"
+          aria-haspopup="menu"
           aria-pressed={isButtonActive}
           title="Frame / Library"
         >
@@ -273,13 +302,12 @@ export function ExtraToolsDropdown({ readOnly = false }: { readOnly?: boolean })
             <div
               ref={menuRef}
               id={menuId}
-              className={`t-dropdown fixed w-[min(18rem,calc(100vw-2rem))] rounded-xl border shadow-2xl z-[1000] py-1.5 ${isOpen ? 'is-open' : closing ? 'is-closing' : ''}`}
-              data-origin="top-right"
+              className={`t-dropdown canvas-tool-menu fixed w-[min(18rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain rounded-xl border shadow-2xl z-[1000] py-1.5 ${isOpen ? 'is-open' : closing ? 'is-closing' : ''}`}
+              data-origin={menuPosition.bottom === undefined ? 'top-right' : 'bottom-right'}
               role="menu"
               aria-label="More drawing tools"
               style={{
-                top: menuPosition.top,
-                right: menuPosition.right,
+                ...menuPosition,
                 backgroundColor: 'var(--color-panel-bg)',
                 borderColor: 'var(--color-panel-border)',
               }}

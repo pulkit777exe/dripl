@@ -75,7 +75,6 @@ function setup(
         ? vi.fn((ids: Iterable<string>) => useCanvasStore.getState().collectCascadeDeleteIds(ids))
         : vi.fn((ids: Set<string>) => [...ids]),
     copySelectedToClipboard: vi.fn(async () => undefined),
-    pasteFromClipboard: vi.fn(async () => undefined),
     duplicateSelection: vi.fn(),
     findOnCanvas: vi.fn(() => 1),
     fitAllToScreen: vi.fn(),
@@ -485,14 +484,13 @@ describe('useCanvasKeyboard clipboard and style commands', () => {
     seed();
   });
 
-  it('routes copy, paste, duplicate, copy-style and paste-style to their callbacks', () => {
+  it('lets native paste run and routes copy, duplicate, and style commands', () => {
     const { spies } = setup();
 
     keyDown('c', { ctrlKey: true });
     expect(spies.copySelectedToClipboard).toHaveBeenCalledTimes(1);
 
-    keyDown('v', { ctrlKey: true });
-    expect(spies.pasteFromClipboard).toHaveBeenCalledTimes(1);
+    expect(keyDown('v', { ctrlKey: true }).defaultPrevented).toBe(false);
 
     keyDown('d', { ctrlKey: true });
     expect(spies.duplicateSelection).toHaveBeenCalledTimes(1);
@@ -503,7 +501,6 @@ describe('useCanvasKeyboard clipboard and style commands', () => {
 
     keyDown('v', { ctrlKey: true, shiftKey: true });
     expect(spies.pasteElementStyle).toHaveBeenCalledTimes(1);
-    expect(spies.pasteFromClipboard).toHaveBeenCalledTimes(1);
   });
 
   it('refuses mutating clipboard and history commands while read-only', () => {
@@ -515,7 +512,6 @@ describe('useCanvasKeyboard clipboard and style commands', () => {
     keyDown('z', { ctrlKey: true });
     keyDown('z', { ctrlKey: true, shiftKey: true });
 
-    expect(spies.pasteFromClipboard).not.toHaveBeenCalled();
     expect(spies.duplicateSelection).not.toHaveBeenCalled();
     expect(spies.pasteElementStyle).not.toHaveBeenCalled();
     expect(useCanvasStore.getState().past).toHaveLength(0);

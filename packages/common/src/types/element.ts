@@ -35,6 +35,8 @@ export interface ElementBase {
   angle?: number; // Rotation in radians
   locked?: boolean; // Prevent editing
   groupId?: string; // For grouping elements together
+  /** ID of the containing frame, independent of the element's group. */
+  frameId?: string;
   zIndex?: number; // For element ordering (legacy numeric)
   fractionalIndex?: string; // Fractional index for conflict-free z-ordering
   rotation?: number; // Rotation in degrees

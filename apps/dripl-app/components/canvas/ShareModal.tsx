@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { X, Link2, Users, Check, Copy } from 'lucide-react';
 import { useShareLink, type SharePermission } from '@/hooks/useShareLink';
 import { useModalAnimation } from '@/hooks/useModalAnimation';
+import { apiClient } from '@/lib/api';
 import { CanvasModal } from './CanvasModal';
 import { SharePermissionToggle } from './SharePermissionToggle';
 
@@ -16,9 +17,10 @@ interface Collaborator {
 interface ShareModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** File id to generate a share link for. Required. */
+  /** An empty file ID uses the local canvas snapshot flow. */
   fileId: string;
-  onShareCanvas?: () => void | Promise<void>;
+  canRevokeShare?: boolean;
+  createSnapshotLink?: () => Promise<string>;
   onCollaborate?: () => void | Promise<void>;
   onStopCollaboration?: () => void;
   feedbackMessage?: string | null;
@@ -32,7 +34,8 @@ export function ShareModal({
   isOpen,
   onClose,
   fileId,
-  onShareCanvas,
+  canRevokeShare = false,
+  createSnapshotLink,
   onCollaborate,
   onStopCollaboration,
   feedbackMessage,
@@ -41,18 +44,35 @@ export function ShareModal({
   roomId,
   collaborators = [],
 }: ShareModalProps) {
+  const [roomCopyStatus, setRoomCopyStatus] = useState('');
   const [permission, setPermission] = useState<SharePermission>('view');
-  const share = useShareLink(fileId);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [revoking, setRevoking] = useState(false);
+  const [revokeError, setRevokeError] = useState('');
+  const [revoked, setRevoked] = useState(false);
+  const share = useShareLink(fileId, createSnapshotLink);
 
   const { isVisible, modalState } = useModalAnimation(isOpen);
 
   const handleShare = async () => {
+    setRevoked(false);
+    setRevokeError('');
     await share.generate(permission);
-    // `onShareCanvas` is typed `void | Promise<void>`, so the optional call is
-    // a promise union even when the prop is a plain callback. `handleShare` is
-    // already async, so awaiting is free and keeps the tap's rejection inside
-    // the promise the click handler owns.
-    await onShareCanvas?.();
+  };
+
+  const handleRevoke = async () => {
+    setRevoking(true);
+    setRevokeError('');
+    try {
+      await apiClient.revokeShare(fileId);
+      share.reset();
+      setConfirmRevoke(false);
+      setRevoked(true);
+    } catch {
+      setRevokeError('Could not turn off link sharing. Try again.');
+    } finally {
+      setRevoking(false);
+    }
   };
 
   const handleCollaborate = async () => {
@@ -67,8 +87,14 @@ export function ShareModal({
     await share.copy();
   };
 
-  const isBusy = share.isLoading;
-  const shareButtonLabel = isBusy ? 'Creating link…' : share.url ? 'Regenerate link' : 'Share';
+  const isBusy = share.isLoading || revoking;
+  const shareButtonLabel = share.isLoading
+    ? 'Creating link…'
+    : share.url
+      ? 'Regenerate link'
+      : fileId
+        ? 'Share'
+        : 'Create snapshot link';
 
   if (!isVisible) return null;
 
@@ -78,7 +104,7 @@ export function ShareModal({
       onClose={onClose}
       labelledBy="share-modal-title"
       overlayStyle={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}
-      contentClassName="rounded-xl shadow-lg w-[440px] max-h-[85vh] overflow-y-auto"
+      contentClassName="rounded-xl shadow-lg w-[min(440px,calc(100vw-2rem))] max-h-[85dvh] overflow-y-auto"
       contentStyle={{
         backgroundColor: 'var(--color-panel-bg)',
         border: '1px solid var(--color-panel-border)',
@@ -86,26 +112,27 @@ export function ShareModal({
     >
       <div
         className="flex items-center justify-between px-5 py-3.5"
-        style={{ borderBottom: '1px solid #E4E0D9' }}
+        style={{ borderBottom: '1px solid var(--color-panel-border)' }}
       >
         <h2
           id="share-modal-title"
           className="text-[15px] font-semibold"
-          style={{ color: '#1A1917' }}
+          style={{ color: 'var(--color-panel-text)' }}
         >
           Share
         </h2>
         <button
           onClick={onClose}
-          className="p-1 rounded-md transition-colors"
-          style={{ color: '#6B6860' }}
+          type="button"
+          className="canvas-tool-button rounded-md p-1 transition-colors"
+          style={{ color: 'var(--color-panel-text)' }}
           aria-label="Close share dialog"
           onMouseEnter={e => {
-            e.currentTarget.style.color = '#1A1917';
+            e.currentTarget.style.color = 'var(--color-panel-text)';
             e.currentTarget.style.backgroundColor = '#E8E5DE';
           }}
           onMouseLeave={e => {
-            e.currentTarget.style.color = '#6B6860';
+            e.currentTarget.style.color = 'var(--color-panel-text)';
             e.currentTarget.style.backgroundColor = 'transparent';
           }}
         >
@@ -114,28 +141,37 @@ export function ShareModal({
       </div>
 
       <div className="p-5 space-y-4">
-        <p className="text-[13px]" style={{ color: '#6B6860' }}>
+        <p className="text-[13px]" style={{ color: 'var(--color-panel-text)' }}>
           {isCollaborating
             ? 'Share the link below or invite others to collaborate.'
-            : 'Choose who can open this link.'}
+            : fileId
+              ? 'Choose what people with the link can do.'
+              : 'Share a copy of your canvas as it looks now.'}
         </p>
 
-        {!isCollaborating && (
+        {!isCollaborating && fileId && (
           <SharePermissionToggle value={permission} onChange={setPermission} disabled={isBusy} />
         )}
 
-        {share.url && (
+        {!isCollaborating && share.url && (
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium" style={{ color: '#6B6860' }}>
-              {permission === 'edit' ? 'Editable link' : 'View-only link'}
+            <label className="text-[11px] font-medium" style={{ color: 'var(--color-panel-text)' }}>
+              {fileId
+                ? share.permission === 'edit'
+                  ? 'Editable link'
+                  : 'View-only link'
+                : 'Snapshot link'}
             </label>
             <div className="flex items-center gap-2">
               <input
                 readOnly
                 value={share.url}
                 aria-label="Shareable link"
-                className="flex-1 px-3 py-2 rounded-md text-[12px] bg-transparent outline-none truncate"
-                style={{ border: '1px solid #D4D0C9', color: '#1A1917' }}
+                className="min-w-0 flex-1 px-3 py-2 rounded-md text-[12px] bg-transparent outline-none truncate"
+                style={{
+                  border: '1px solid var(--color-panel-border)',
+                  color: 'var(--color-panel-text)',
+                }}
                 onClick={e => (e.target as HTMLInputElement).select()}
               />
               <button
@@ -147,16 +183,60 @@ export function ShareModal({
                   border: share.copied ? '1px solid #E8462A' : 'none',
                 }}
                 aria-label="Copy share link to clipboard"
+                disabled={isBusy}
               >
                 {share.copied ? <Check size={12} /> : <Copy size={12} />}
                 {share.copied ? 'Copied' : 'Copy'}
               </button>
             </div>
             {share.expiresAt && (
-              <p className="text-[11px]" style={{ color: '#6B6860' }}>
+              <p className="text-[11px]" style={{ color: 'var(--color-panel-text)' }}>
                 This link expires on {new Date(share.expiresAt).toLocaleString()}.
               </p>
             )}
+          </div>
+        )}
+
+        {!isCollaborating && canRevokeShare && fileId && (
+          <div className="space-y-2 text-[13px]">
+            {confirmRevoke ? (
+              <>
+                <p>Existing links to this board will stop working.</p>
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    className="canvas-chrome-btn px-3 py-2"
+                    disabled={isBusy}
+                    onClick={handleRevoke}
+                  >
+                    {revoking ? 'Turning off…' : 'Turn off link sharing'}
+                  </button>
+                  <button
+                    type="button"
+                    className="underline"
+                    disabled={isBusy}
+                    onClick={() => {
+                      setConfirmRevoke(false);
+                      setRevokeError('');
+                    }}
+                  >
+                    Keep sharing
+                  </button>
+                </div>
+              </>
+            ) : revoked ? (
+              <p role="status">Link sharing is off.</p>
+            ) : (
+              <button
+                type="button"
+                className="underline"
+                disabled={isBusy}
+                onClick={() => setConfirmRevoke(true)}
+              >
+                Turn off link sharing
+              </button>
+            )}
+            {revokeError && <p role="alert">{revokeError}</p>}
           </div>
         )}
 
@@ -176,7 +256,7 @@ export function ShareModal({
           <div className="flex gap-2">
             <button
               onClick={handleShare}
-              disabled={isBusy}
+              disabled={isBusy || confirmRevoke}
               className="flex-1 flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium rounded-md transition-colors disabled:opacity-50"
               style={{ backgroundColor: '#E8462A', color: '#ffffff' }}
             >
@@ -188,9 +268,9 @@ export function ShareModal({
               disabled={isBusy}
               className="flex-1 flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium rounded-md transition-colors disabled:opacity-50"
               style={{
-                border: '1px solid #D4D0C9',
-                backgroundColor: '#FAFAF7',
-                color: '#1A1917',
+                border: '1px solid var(--color-panel-border)',
+                backgroundColor: 'var(--color-panel-bg)',
+                color: 'var(--color-panel-text)',
               }}
             >
               <Users size={16} />
@@ -201,7 +281,7 @@ export function ShareModal({
 
         {isCollaborating && collaborators.length > 0 && (
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium" style={{ color: '#6B6860' }}>
+            <label className="text-[11px] font-medium" style={{ color: 'var(--color-panel-text)' }}>
               {collaborators.length === 1
                 ? '1 collaborator'
                 : `${collaborators.length} collaborators`}
@@ -230,7 +310,7 @@ export function ShareModal({
 
         {isCollaborating && collabUrl && (
           <div className="space-y-1.5">
-            <label className="text-[11px] font-medium" style={{ color: '#6B6860' }}>
+            <label className="text-[11px] font-medium" style={{ color: 'var(--color-panel-text)' }}>
               Collaboration link
             </label>
             <div className="flex items-center gap-2">
@@ -238,10 +318,33 @@ export function ShareModal({
                 readOnly
                 value={collabUrl}
                 aria-label="Collaboration link"
-                className="flex-1 px-3 py-2 rounded-md text-[12px] bg-transparent outline-none truncate"
-                style={{ border: '1px solid #D4D0C9', color: '#1A1917' }}
+                className="min-w-0 flex-1 px-3 py-2 rounded-md text-[12px] bg-transparent outline-none truncate"
+                style={{
+                  border: '1px solid var(--color-panel-border)',
+                  color: 'var(--color-panel-text)',
+                }}
+                onFocus={event => event.currentTarget.select()}
               />
+              <button
+                type="button"
+                className="canvas-chrome-btn px-3 py-2 shrink-0"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(collabUrl);
+                    setRoomCopyStatus('Copied');
+                  } catch {
+                    setRoomCopyStatus('Could not copy. Select the link and copy it.');
+                  }
+                }}
+              >
+                Copy
+              </button>
             </div>
+            {roomCopyStatus && (
+              <p role="status" className="text-xs">
+                {roomCopyStatus}
+              </p>
+            )}
           </div>
         )}
 
@@ -249,7 +352,11 @@ export function ShareModal({
           onClick={onClose}
           disabled={isBusy}
           className="w-full py-2 text-[13px] font-medium rounded-md transition-colors disabled:opacity-50"
-          style={{ border: '1px solid #D4D0C9', backgroundColor: '#FAFAF7', color: '#6B6860' }}
+          style={{
+            border: '1px solid var(--color-panel-border)',
+            backgroundColor: 'var(--color-panel-bg)',
+            color: 'var(--color-panel-text)',
+          }}
         >
           {isCollaborating ? 'Close' : 'Cancel'}
         </button>
@@ -268,29 +375,15 @@ export function ShareModal({
           </div>
         </div>
       )}
-      {errorMessage && (
-        <div className="px-5 pb-5">
+      {(errorMessage || share.error) && (
+        <div role="alert" className="px-5 pb-5">
           <div
             className="flex items-center gap-2 px-3 py-2 rounded-md"
             style={{ backgroundColor: '#FAE8E5', border: '1px solid #E8462A' }}
           >
             <X size={14} style={{ color: '#E8462A' }} />
             <span className="text-[12px] font-medium" style={{ color: '#E8462A' }}>
-              {errorMessage}
-            </span>
-          </div>
-        </div>
-      )}
-      {share.error && !errorMessage && (
-        <div className="px-5 pb-5">
-          <div
-            className="flex items-center gap-2 px-3 py-2 rounded-md"
-            style={{ backgroundColor: '#FAE8E5', border: '1px solid #E8462A' }}
-            role="alert"
-          >
-            <X size={14} style={{ color: '#E8462A' }} />
-            <span className="text-[12px] font-medium" style={{ color: '#E8462A' }}>
-              {share.error}
+              {errorMessage || share.error}
             </span>
           </div>
         </div>

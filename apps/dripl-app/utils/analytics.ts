@@ -1,4 +1,5 @@
 import { logInfo } from '@dripl/common';
+import { redactTelemetryPath } from '@/lib/telemetry-location';
 
 type EventCategory =
   'canvas' | 'actions' | 'auth' | 'export' | 'navigation' | 'collaboration' | 'ui';
@@ -20,26 +21,15 @@ interface AnalyticsEvent {
 function isAnalyticsEnabled(): boolean {
   if (typeof window === 'undefined') return false;
 
-  const consent = localStorage.getItem('dripl-cookie-consent');
-  if (!consent) return false;
-
   try {
+    const consent = localStorage.getItem('dripl-cookie-consent');
+    if (!consent) return false;
     const parsed = JSON.parse(consent);
     return !!parsed.accepted;
   } catch {
     return false;
   }
 }
-
-/**
- * Route segments whose value is a capability or an opaque id, redacted before
- * the path is ever put on the wire.
- *
- * `/share/<token>` is a public capability link: anyone holding it can read the
- * shared canvas. `/file/<id>` and `/canvas/<roomId>` are the owner's ids. None of
- * them belong in an analytics payload.
- */
-const SENSITIVE_SEGMENTS = /^\/(share|file|canvas|verify-email|reset-password)\/[^/]+/;
 
 /**
  * The one place a location is turned into something sendable.
@@ -58,7 +48,7 @@ const SENSITIVE_SEGMENTS = /^\/(share|file|canvas|verify-email|reset-password)\/
 function safeLocation(): string | undefined {
   if (typeof window === 'undefined') return undefined;
   const { origin, pathname } = window.location;
-  return `${origin}${pathname.replace(SENSITIVE_SEGMENTS, (_match, seg: string) => `/${seg}/:token`)}`;
+  return `${origin}${redactTelemetryPath(pathname)}`;
 }
 
 /**

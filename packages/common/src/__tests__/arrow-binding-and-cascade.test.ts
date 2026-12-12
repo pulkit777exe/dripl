@@ -190,10 +190,6 @@ describe('repairBindings', () => {
   });
 
   it('removes stale and duplicate boundElements entries', () => {
-    // `ghost` is dropped because no such element is in the scene, and the
-    // repeated `a` collapses to one entry. Both the duplicate and the stale
-    // checks read the same `elementsById`, so `a` only survives because the
-    // arrow is actually present below.
     const [r] = repairBindings([
       rect('r', {
         boundElements: [
@@ -202,7 +198,7 @@ describe('repairBindings', () => {
           { id: 'ghost', type: 'text' },
         ],
       }),
-      linear('a'),
+      linear('a', { endBinding: binding('r') }),
     ]);
     expect(r?.boundElements).toEqual([{ id: 'a', type: 'arrow' }]);
   });
@@ -246,12 +242,9 @@ describe('repairBindings', () => {
     expect(twice).toEqual(once);
   });
 
-  it('does not add a back-reference that the arrow claims but the target lacks', () => {
-    // Pinned deliberately: the function removes stale `boundElements` but never
-    // adds missing ones, so the two directions can legitimately disagree after
-    // a repair. Documented here so a future "fix" is a conscious change.
+  it('restores a missing reverse reference from a valid endpoint binding', () => {
     const [r, arrow] = repairBindings([rect('r'), linear('a', { startBinding: binding('r') })]);
     expect(arrow?.startBinding).toBeDefined();
-    expect(r?.boundElements).toBeUndefined();
+    expect(r?.boundElements).toEqual([{ id: 'a', type: 'arrow' }]);
   });
 });

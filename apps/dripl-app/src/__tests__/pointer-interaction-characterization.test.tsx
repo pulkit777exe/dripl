@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import RBush from 'rbush';
 import { useCanvasStore } from '@/lib/store';
 import { getElementBounds } from '@dripl/math/intersection';
@@ -141,6 +141,8 @@ function pointerEvent(
   } as unknown as React.PointerEvent<HTMLCanvasElement>;
 }
 
+type PointerOptions = Parameters<typeof useCanvasPointerEvents>[0];
+
 interface Overrides {
   elements?: DriplElement[];
   readOnly?: boolean;
@@ -149,15 +151,15 @@ interface Overrides {
   lockElementsForGesture?: ReturnType<typeof vi.fn<(ids: Iterable<string>) => void>>;
   unlockElement?: ReturnType<typeof vi.fn<(id: string) => void>>;
   unlockGestureElements?: ReturnType<typeof vi.fn<() => void>>;
-  updateElementsTransient?: ReturnType<typeof vi.fn>;
-  updateElementTransient?: ReturnType<typeof vi.fn>;
-  updateElement?: ReturnType<typeof vi.fn>;
-  pushHistory?: ReturnType<typeof vi.fn>;
+  updateElementsTransient?: Mock<PointerOptions['updateElementsTransient']>;
+  updateElementTransient?: Mock<PointerOptions['updateElementTransient']>;
+  updateElement?: Mock<PointerOptions['updateElement']>;
+  pushHistory?: Mock<PointerOptions['pushHistory']>;
   finishDrawing?: ReturnType<typeof vi.fn<() => DriplElement | null>>;
-  startDrawing?: ReturnType<typeof vi.fn>;
-  updateDrawing?: ReturnType<typeof vi.fn>;
-  cancelDrawing?: ReturnType<typeof vi.fn>;
-  maybeRevertToSelectTool?: ReturnType<typeof vi.fn>;
+  startDrawing?: Mock<PointerOptions['startDrawing']>;
+  updateDrawing?: Mock<PointerOptions['updateDrawing']>;
+  cancelDrawing?: Mock<PointerOptions['cancelDrawing']>;
+  maybeRevertToSelectTool?: Mock<PointerOptions['maybeRevertToSelectTool']>;
 }
 
 function setup(overrides: Overrides = {}) {
@@ -269,7 +271,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(state.elementsById.get('a')).toMatchObject({ x: 100, y: 100 });
     expect(state.isDragging).toBe(false);
     expect(state.isEditingElementId).toBeNull();
-    expect(state.past.length).toBe(pastBeforeCancel);
+    expect(state.past.length).toBe(pastBeforeCancel - 1);
     expect(pushHistory).toHaveBeenCalledTimes(1); // from the gesture move, not from cancel
     expect(unlockElement).toHaveBeenCalledWith('a');
     expect(unlockGestureElements).toHaveBeenCalled();
@@ -308,7 +310,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(state.elementsById.get('a')).toMatchObject({ x: 100, y: 100, width: 100, height: 80 });
     expect(state.isResizing).toBe(false);
     expect(state.isEditingElementId).toBeNull();
-    expect(state.past.length).toBe(pastBeforeCancel);
+    expect(state.past.length).toBe(pastBeforeCancel - 1);
     expect(pushHistory).toHaveBeenCalledTimes(1); // from the resize move, not from cancel
     expect(unlockElement).toHaveBeenCalledWith('a');
     expect(unlockGestureElements).toHaveBeenCalled();
@@ -340,7 +342,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(cancelled).toBe(true);
     expect(useCanvasStore.getState().elementsById.get('a')!.angle ?? 0).toBeCloseTo(0, 6);
     expect(useCanvasStore.getState().isRotating).toBe(false);
-    expect(useCanvasStore.getState().past.length).toBe(pastBeforeCancel);
+    expect(useCanvasStore.getState().past.length).toBe(pastBeforeCancel - 1);
     expect(unlockElement).toHaveBeenCalledWith('a');
     expect(unlockGestureElements).toHaveBeenCalled();
     expect(result.current.interactionRef.current.rotating).toBe(false);
@@ -421,7 +423,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(result.current.interactionRef.current.panning).toBe(false);
     expect(result.current.interactionRef.current.panStartClient).toBeNull();
   });
-});
+
   it('cancels an active eraser stroke without deleting hit elements (Escape semantics)', () => {
     // Eraser deletes on contact during the stroke; cancelActiveGesture is the
     // Escape/pointer-cancel rollback path and must drop the stroke, not erase.
@@ -453,7 +455,8 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     act(() => {
       result.current.handlePointerMove(pointerEvent(155, 145));
     });
-    // Do not flush frames: samples are pending. Cancel should drop them.
+    act(runFrames);
+    expect(useCanvasStore.getState().elementsById.has('a')).toBe(false);
     let cancelled = false;
     act(() => {
       cancelled = result.current.cancelActiveGesture();
@@ -654,6 +657,7 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
       const store = useCanvasStore.getState();
       return useCanvasPointerEvents({
         readOnly: false,
+        containerRef: { current: container },
         getCanvasCoordinates: (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY }),
         snapPointToGrid: (p: { x: number; y: number }) => p,
         broadcastCursor: vi.fn(),

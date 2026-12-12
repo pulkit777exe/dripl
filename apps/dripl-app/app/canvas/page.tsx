@@ -2,7 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { HelpCircle, ShieldCheck } from 'lucide-react';
+import { HelpCircle } from 'lucide-react';
 import { CanvasToolbar } from '@/components/canvas/CanvasToolbar';
 import { CanvasControls } from '@/components/canvas/CanvasControls';
 import { useTheme } from '@/hooks/useTheme';
@@ -13,10 +13,18 @@ import HelpModal from '@/components/canvas/HelpModal';
 import { useCanvasStore } from '@/lib/store';
 import { useAuth } from '@/app/context/AuthContext';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { saveLocalCanvasToStorage, type LocalCanvasState } from '@/utils/localCanvasStorage';
+import { normalizeLegacyArrowBindings } from '@dripl/common/arrow-binding';
 import { DriplElementSchema, MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
 import { z } from 'zod';
 import { LoadingState, WarningBanner, ErrorState } from '@/components/ui/ErrorState';
+import { Button } from '@/components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogTitle,
+} from '@/components/ui/dialog';
 
 const CommandPalette = dynamic(
   () => import('@/components/canvas/CommandPalette').then(m => m.CommandPalette),
@@ -29,37 +37,52 @@ function CanvasContent() {
   const { effectiveTheme } = useTheme();
   const [isHelpOpen, setIsHelpOpen] = useState(false);
   const [showStorageWarning, setShowStorageWarning] = useState(false);
-  const [snapshotPayload, setSnapshotPayload] = useState<string | null>(null);
-  const [snapshotError, setSnapshotError] = useState<string | null>(null);
+  const [canvasReady, setCanvasReady] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ id: string; data?: string; error?: string } | null>(
+    null
+  );
   const snapshotId = searchParams.get('snapshot');
-  const hasResolvedSnapshotRef = useRef(false);
+  const currentSnapshot = snapshot && snapshot.id === snapshotId ? snapshot : null;
+  const anonymousIdRef = useRef<string | null>(null);
   const panX = useCanvasStore(s => s.panX);
   const panY = useCanvasStore(s => s.panY);
   const setPan = useCanvasStore(s => s.setPan);
   const setElements = useCanvasStore(s => s.setElements);
-  const setSelectedIds = useCanvasStore(s => s.setSelectedIds);
   const setUserId = useCanvasStore(s => s.setUserId);
-  const { user, token } = useAuth();
+  const { user } = useAuth();
   const showScrollBack = panX !== 0 || panY !== 0;
 
   useEffect(() => {
     if (user?.id) {
       setUserId(user.id);
-    } else if (token) {
-      setUserId(token);
-    } else {
-      const anonId = localStorage.getItem('dripl_anon_id') || crypto.randomUUID();
-      localStorage.setItem('dripl_anon_id', anonId);
-      setUserId(anonId);
+      return;
     }
-  }, [user, token, setUserId]);
+    let anonymousId =
+      anonymousIdRef.current ??
+      (crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'));
+    try {
+      anonymousId = localStorage.getItem('dripl_anon_id') || anonymousId;
+      localStorage.setItem('dripl_anon_id', anonymousId);
+    } catch {
+      // An in-memory id still lets the local editor open when storage is blocked.
+    }
+    anonymousIdRef.current = anonymousId;
+    setUserId(anonymousId);
+  }, [user?.id, setUserId]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       // Help is `?`; Ctrl+/ belongs to the command palette (TopBar + Menu both
       // advertise it, and CommandPalette opens on that dispatch). Binding Ctrl+/
       // here too opened Help *and* the palette on one chord.
-      if (e.key === '?') {
+      if (
+        e.key === '?' &&
+        !(
+          e.target instanceof HTMLElement &&
+          (e.target.isContentEditable ||
+            e.target.closest('input, textarea, select, [role="dialog"]'))
+        )
+      ) {
         e.preventDefault();
         setIsHelpOpen(true);
       }
@@ -75,47 +98,36 @@ function CanvasContent() {
   }, []);
 
   useEffect(() => {
-    if (hasResolvedSnapshotRef.current) return;
-    if (!snapshotId) {
-      // Deliberately does NOT mark the snapshot as resolved.
-      //
-      // Marking it here meant that mounting on a plain `/canvas` permanently
-      // blocked every later snapshot: the ref was set before any fetch, so a
-      // client-side navigation to `/canvas?snapshot=<id>` -- the shape a shared
-      // link takes when it is followed from inside the app -- returned at the
-      // guard above and silently did nothing. The user got their own canvas and
-      // no error, having followed a link a colleague sent.
-      //
-      // Leaving it unset is safe because this effect's only dependency is
-      // `snapshotId`: with no parameter it cannot re-run, so there is no fetch
-      // loop. A snapshot that *does* arrive is still resolved exactly once,
-      // because the `finally` below sets the ref on the path that fetched.
-      return;
-    }
-    let cancelled = false;
+    if (!snapshotId) return;
+
+    const controller = new AbortController();
     const loadSnapshot = async () => {
       try {
-        const response = await fetch(`/api/canvas/snapshots/${snapshotId}`);
-        if (!response.ok) {
-          if (!cancelled) {
-            setSnapshotError('This shared canvas link is invalid or has expired.');
+        const response = await fetch(`/api/canvas/snapshots/${encodeURIComponent(snapshotId)}`, {
+          signal: controller.signal,
+        });
+        if (response.status === 404 || response.status === 410) {
+          if (!controller.signal.aborted) {
+            setSnapshot({
+              id: snapshotId,
+              error: 'This shared canvas link is invalid or has expired.',
+            });
           }
           return;
         }
-        const payload = (await response.json()) as { data: string };
-        if (!cancelled) setSnapshotPayload(payload.data);
+        if (!response.ok) throw new Error('Snapshot request failed');
+
+        const payload = (await response.json()) as { data?: unknown };
+        if (typeof payload.data !== 'string') throw new Error('Invalid snapshot payload');
+        if (!controller.signal.aborted) setSnapshot({ id: snapshotId, data: payload.data });
       } catch {
-        if (!cancelled) {
-          setSnapshotError('This shared canvas link is invalid or has expired.');
+        if (!controller.signal.aborted) {
+          setSnapshot({ id: snapshotId, error: 'This shared canvas could not be loaded.' });
         }
-      } finally {
-        hasResolvedSnapshotRef.current = true;
       }
     };
     void loadSnapshot();
-    return () => {
-      cancelled = true;
-    };
+    return () => controller.abort();
   }, [snapshotId]);
 
   useEffect(() => {
@@ -134,141 +146,119 @@ function CanvasContent() {
     setPan(0, 0);
   }, [setPan]);
 
+  const dismissSnapshot = () => {
+    setSnapshot(null);
+    router.replace('/canvas');
+  };
+
+  const openSnapshot = () => {
+    if (!canvasReady || currentSnapshot?.data === undefined) return;
+    try {
+      const decoded: unknown = JSON.parse(currentSnapshot.data);
+      const parsed = z
+        .array(DriplElementSchema)
+        .max(MAX_SCENE_ELEMENTS)
+        .parse(Array.isArray(decoded) ? decoded.map(normalizeLegacyArrowBindings) : decoded) as DriplElement[];
+      const state = useCanvasStore.getState();
+      setElements(parsed, { skipHistory: true });
+      state.clearSelection();
+      state.clearHistory();
+      state.setZoom(1);
+      state.setPan(0, 0);
+      dismissSnapshot();
+    } catch {
+      setSnapshot({ id: currentSnapshot.id, error: 'This link contains an invalid canvas.' });
+    }
+  };
+
   return (
     <div className="w-screen h-dvh relative overflow-hidden bg-canvas-bg">
       {showStorageWarning && (
         <WarningBanner
-          message="Canvas won't be saved in this browser session. Local storage is unavailable."
+          message="Local storage is unavailable. Export your canvas to keep a copy."
           onDismiss={() => setShowStorageWarning(false)}
           action={{
             label: 'Learn more',
-            onClick: () => window.open('https://support.google.com/chrome/answer/95647', '_blank'),
+            onClick: () =>
+              window.open(
+                'https://support.google.com/chrome/answer/95647',
+                '_blank',
+                'noopener,noreferrer'
+              ),
           }}
           className="absolute top-4 left-1/2 -translate-x-1/2 z-210 pointer-events-auto"
         />
       )}
-      {snapshotError && (
-        <div className="absolute inset-0 z-220 flex items-center justify-center bg-black/30">
-          <ErrorState
-            title="Unable to load shared canvas"
-            message={snapshotError}
-            onRetry={() => {
-              setSnapshotError(null);
-              window.location.reload();
-            }}
-            onDismiss={() => {
-              setSnapshotError(null);
-              router.replace('/canvas');
-            }}
-            className="w-full max-w-md mx-4"
-          />
-        </div>
-      )}
-      {snapshotPayload && (
-        <div className="absolute inset-0 z-220 flex items-center justify-center bg-black/30">
-          <div className="w-full max-w-md rounded-xl border border-[#E4E0D9] bg-[#FAFAF7] p-5">
-            <h2 className="text-[16px] font-semibold text-[#1A1917]">Load shared canvas?</h2>
-            <p className="mt-2 text-[13px] text-[#6B6860]">
-              Opening this link will replace your current canvas. This cannot be undone.
-            </p>
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                className="rounded-md bg-[#E8462A] px-4 py-2 text-[13px] text-white"
-                onClick={() => {
-                  try {
-                    const parsed = z
-                      .array(DriplElementSchema)
-                      .max(MAX_SCENE_ELEMENTS)
-                      .parse(JSON.parse(snapshotPayload)) as DriplElement[];
-                    const state = useCanvasStore.getState();
-                    const appState: LocalCanvasState = {
-                      theme: effectiveTheme === 'dark' ? 'dark' : 'light',
-                      zoom: state.zoom,
-                      panX: state.panX,
-                      panY: state.panY,
-                      currentStrokeColor: state.currentStrokeColor,
-                      currentBackgroundColor: state.currentBackgroundColor,
-                      currentStrokeWidth: state.currentStrokeWidth,
-                      currentRoughness: state.currentRoughness,
-                      currentStrokeStyle: state.currentStrokeStyle,
-                      currentFillStyle: state.currentFillStyle,
-                      activeTool: state.activeTool,
-                    };
-                    setElements(parsed, { skipHistory: true });
-                    setSelectedIds(new Set<string>());
-                    saveLocalCanvasToStorage(parsed, appState);
-                  } catch {
-                    setSnapshotError('This shared canvas link is invalid or has expired.');
-                  } finally {
-                    setSnapshotPayload(null);
-                    router.replace('/canvas');
-                  }
-                }}
-              >
-                Load
-              </button>
-              <button
-                type="button"
-                className="rounded-md border border-[#D4D0C9] px-4 py-2 text-[13px] text-[#1A1917]"
-                onClick={() => {
-                  // Cancel only dismisses the capability prompt; the current
-                  // local scene and its persistence state must remain intact.
-                  setSnapshotPayload(null);
-                  router.replace('/canvas');
-                }}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <Dialog open={currentSnapshot !== null} onOpenChange={open => !open && dismissSnapshot()}>
+        <DialogContent className="z-410 w-[calc(100%-2rem)] rounded-xl">
+          {currentSnapshot?.error ? (
+            <>
+              <DialogTitle className="sr-only">Unable to load shared canvas</DialogTitle>
+              <DialogDescription className="sr-only">
+                Retry the link or return to your canvas.
+              </DialogDescription>
+              <ErrorState
+                title="Unable to load shared canvas"
+                message={currentSnapshot.error}
+                onRetry={() => window.location.reload()}
+                onDismiss={dismissSnapshot}
+              />
+            </>
+          ) : (
+            <>
+              <DialogTitle>Load shared canvas?</DialogTitle>
+              <DialogDescription>
+                This replaces your canvas in this browser. Cancel to keep your current work.
+              </DialogDescription>
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={dismissSnapshot}>
+                  Cancel
+                </Button>
+                <Button type="button" onClick={openSnapshot} disabled={!canvasReady}>
+                  Load
+                </Button>
+              </DialogFooter>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
       <CanvasErrorBoundary name="TopBar">
         <TopBar />
       </CanvasErrorBoundary>
-      <CanvasBootstrap mode="local" theme={effectiveTheme} />
+      <CanvasBootstrap
+        mode="local"
+        theme={effectiveTheme}
+        onSceneLoaded={() => setCanvasReady(true)}
+      />
 
-      <div className="absolute left-1/2 top-16 z-30 -translate-x-1/2 sm:top-4">
+      <div className="absolute left-1/2 top-16 z-30 -translate-x-1/2 lg:top-4">
         <CanvasErrorBoundary name="CanvasToolbar">
           <CanvasToolbar />
         </CanvasErrorBoundary>
       </div>
 
-      <div className="absolute bottom-6 left-6 z-20">
+      <div className="canvas-bottom-dock">
+        {showScrollBack && (
+          <button
+            type="button"
+            onClick={scrollBackToContent}
+            className="canvas-bottom-dock-return canvas-chrome-btn px-4 py-2 text-sm font-medium"
+            aria-label="Scroll back to content"
+          >
+            Scroll back to content
+          </button>
+        )}
         <CanvasErrorBoundary name="CanvasControls">
           <CanvasControls />
         </CanvasErrorBoundary>
-      </div>
-
-      {showScrollBack && (
-        <button
-          type="button"
-          onClick={scrollBackToContent}
-          className="absolute bottom-6 left-1/2 -translate-x-1/2 z-20 canvas-chrome-btn px-4 py-2 text-sm font-medium pointer-events-auto"
-          aria-label="Scroll back to content"
-        >
-          Scroll back to content
-        </button>
-      )}
-
-      <div className="absolute bottom-6 right-6 z-20 flex items-center gap-2 pointer-events-auto">
         <button
           type="button"
           onClick={() => setIsHelpOpen(true)}
-          className="canvas-chrome-btn size-10"
+          className="canvas-tool-button canvas-chrome-btn size-10"
           aria-label="Help"
         >
           <HelpCircle className="size-5" />
         </button>
-        <span
-          className="canvas-chrome-btn size-10"
-          aria-label="Verification status"
-          title="Verified"
-          role="status"
-        >
-          <ShieldCheck className="size-5" />
-        </span>
       </div>
 
       <CanvasErrorBoundary name="CommandPalette">

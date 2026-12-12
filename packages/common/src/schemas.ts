@@ -94,6 +94,7 @@ export const BaseElementSchema = z.object({
     .optional(),
   seed: z.number().optional(),
   groupId: z.string().max(100).optional(),
+  frameId: z.string().min(1).max(100).optional(),
   zIndex: z.number().int().optional(),
   fractionalIndex: z.string().min(1).max(256).optional(),
   rotation: z.number().finite().min(-360).max(360).optional(),

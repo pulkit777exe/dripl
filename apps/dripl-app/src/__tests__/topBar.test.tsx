@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
@@ -27,25 +28,35 @@ vi.mock('@/components/canvas/Menu', () => ({
 vi.mock('@/components/canvas/ShareModal', () => ({
   ShareModal: ({
     isOpen,
-    onShareCanvas,
+    createSnapshotLink,
     onCollaborate,
     feedbackMessage,
     errorMessage,
   }: {
     isOpen: boolean;
-    onShareCanvas: () => void;
+    createSnapshotLink: () => Promise<string>;
     onCollaborate: () => void;
     feedbackMessage: string | null;
     errorMessage: string | null;
-  }) =>
-    isOpen ? (
+  }) => {
+    const [snapshot, setSnapshot] = useState('');
+    const [error, setError] = useState('');
+    return isOpen ? (
       <div data-testid="share-modal">
-        <button onClick={onShareCanvas}>share</button>
+        <button
+          onClick={() =>
+            void createSnapshotLink().then(setSnapshot, (err: Error) => setError(err.message))
+          }
+        >
+          share
+        </button>
+        <output>{snapshot || error}</output>
         <button onClick={onCollaborate}>collab</button>
         {feedbackMessage ? <p>{feedbackMessage}</p> : null}
         {errorMessage ? <p>{errorMessage}</p> : null}
       </div>
-    ) : null,
+    ) : null;
+  },
 }));
 
 function rect(id: string): DriplElement {
@@ -211,11 +222,11 @@ describe('TopBar sharing', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
     await waitFor(() => {
-      expect(screen.getByText(/Nothing to share yet/)).toBeInTheDocument();
+      expect(screen.getByText(/Draw something before sharing/)).toBeInTheDocument();
     });
   });
 
-  it('creates a snapshot and copies the link', async () => {
+  it('returns a snapshot link without changing the clipboard', async () => {
     seed([rect('a')]);
     const writeText = stubClipboard();
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({
@@ -231,9 +242,11 @@ describe('TopBar sharing', () => {
     });
 
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/canvas?snapshot=snap-1`);
+      expect(
+        screen.getByText(`${window.location.origin}/canvas?snapshot=snap-1`)
+      ).toBeInTheDocument();
     });
-    expect(screen.getByText('Link copied!')).toBeInTheDocument();
+    expect(writeText).not.toHaveBeenCalled();
   });
 
   it('reports a failed snapshot through the logging boundary', async () => {
@@ -248,7 +261,7 @@ describe('TopBar sharing', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/Failed to create share link/)).toBeInTheDocument();
+      expect(screen.getByText(/Could not create the snapshot link/)).toBeInTheDocument();
     });
   });
 
@@ -268,7 +281,7 @@ describe('TopBar sharing', () => {
     });
 
     await waitFor(() => {
-      expect(router.push).toHaveBeenCalledWith('/room/room-7');
+      expect(router.push).toHaveBeenCalledWith('/canvas/room-7');
     });
     // A successful start closes the modal.
     expect(screen.queryByTestId('share-modal')).not.toBeInTheDocument();

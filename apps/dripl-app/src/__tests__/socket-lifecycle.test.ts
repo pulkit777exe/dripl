@@ -72,12 +72,12 @@ describe('handleSocketOpen', () => {
     expect(ctx.setIsStoreConnected).not.toHaveBeenCalled();
   });
 
-  it('joins, resets backoff, and heartbeats with pings', () => {
+  it('joins, preserves backoff until room admission, and heartbeats with pings', () => {
     const ws = fakeSocket();
     const ctx = stubContext();
     ctx.reconnectAttemptRef.current = 3;
     handleSocketOpen(ws, ctx);
-    expect(ctx.reconnectAttemptRef.current).toBe(0);
+    expect(ctx.reconnectAttemptRef.current).toBe(3);
     expect(ctx.setConnectionMessage).toHaveBeenCalledWith('Connected');
     expect(ctx.setIsStoreConnected).toHaveBeenCalledWith(true);
     expect(ctx.sent).toEqual([

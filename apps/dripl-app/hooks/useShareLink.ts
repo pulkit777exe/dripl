@@ -9,6 +9,7 @@ export interface ShareLinkState {
   url: string | null;
   /** ISO timestamp from the server; every share now has a bounded TTL. */
   expiresAt: string | null;
+  permission: SharePermission | null;
   isLoading: boolean;
   copied: boolean;
   error: string | null;
@@ -23,7 +24,11 @@ export interface ShareLinkState {
  * that URL intact preserves its server-issued token and encryption-key
  * fragment.
  */
-export function useShareLink(fileId: string): ShareLinkState {
+export function useShareLink(
+  fileId: string,
+  createSnapshotLink?: () => Promise<string>
+): ShareLinkState {
+  const [permission, setPermission] = useState<SharePermission | null>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -36,7 +41,9 @@ export function useShareLink(fileId: string): ShareLinkState {
       setError(null);
       setCopied(false);
       try {
-        const data = await apiClient.shareFile(fileId, { permission });
+        const data = fileId
+          ? await apiClient.shareFile(fileId, { permission })
+          : { shareUrl: await createSnapshotLink?.(), expiresAt: null, permission: null };
         if (!data.shareUrl) {
           setError('The share service did not return a link.');
           setUrl(null);
@@ -44,6 +51,7 @@ export function useShareLink(fileId: string): ShareLinkState {
           return;
         }
         setUrl(data.shareUrl);
+        setPermission(data.permission);
         setExpiresAt(data.expiresAt);
       } catch (error) {
         setError(
@@ -55,7 +63,7 @@ export function useShareLink(fileId: string): ShareLinkState {
         setIsLoading(false);
       }
     },
-    [fileId]
+    [fileId, createSnapshotLink]
   );
 
   const copy = useCallback(async (): Promise<void> => {
@@ -79,5 +87,5 @@ export function useShareLink(fileId: string): ShareLinkState {
     setError(null);
   }, []);
 
-  return { url, expiresAt, isLoading, copied, error, generate, copy, reset };
+  return { url, expiresAt, permission, isLoading, copied, error, generate, copy, reset };
 }

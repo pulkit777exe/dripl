@@ -9,9 +9,7 @@ import {
 } from '../staticScene';
 
 /**
- * Frame clipping: elements grouped into a frame (`groupId: "frame-<id>"`,
- * assigned by `applyFrameGrouping` for fully-contained elements) must be
- * clipped to the frame rect, so content cannot spill past the border.
+ * Frame clipping applies to explicit frame IDs and legacy synthetic groups.
  *
  * jsdom has no canvas backend, so element bitmaps report `failed` here — but
  * the clip is established before any of that, which is exactly what this
@@ -85,7 +83,7 @@ function rect(id: string, overrides: Partial<DriplElement> = {}): DriplElement {
   } as DriplElement;
 }
 
-function render(elements: DriplElement[]): RecordedCall[] {
+function render(elements: DriplElement[], visibleElements?: DriplElement[]): RecordedCall[] {
   const { ctx, calls } = recordingContext();
   renderStaticScene(hostCanvas(ctx), elements, VIEWPORT, {
     gridEnabled: false,
@@ -94,26 +92,48 @@ function render(elements: DriplElement[]): RecordedCall[] {
     theme: 'light',
     dpr: 1,
     elements,
+    ...(visibleElements === undefined ? {} : { visibleElements }),
   });
   return calls;
 }
 
 const frame = rect('frame-1', { type: 'frame', x: 100, y: 100, width: 200, height: 200 });
 const member = () =>
-  rect('child', { x: 150, y: 150, width: 50, height: 50, groupId: 'frame-frame-1' });
+  rect('child', { x: 150, y: 150, width: 50, height: 50, frameId: frame.id, groupId: 'group' });
 
 beforeEach(() => {
   resetElementBitmapCacheForTest();
 });
 
 describe('frame clipping', () => {
-  it('clips a grouped member to its frame rect', () => {
+  it('clips an explicit member to its frame rect', () => {
     const calls = render([frame, member()]);
     const clips = calls.filter(c => c.method === 'clip');
     expect(clips).toHaveLength(1);
     const rects = calls.filter(c => c.method === 'rect');
     // Stroke width 0: the frame box is exactly 100,100 200x200.
     expect(rects).toContainEqual({ method: 'rect', args: [100, 100, 200, 200] });
+  });
+
+  it('clips a legacy member even when its parent is absent from viewport candidates', () => {
+    const legacyMember = { ...member(), groupId: 'frame-frame-1' };
+    delete legacyMember.frameId;
+    const calls = render([frame, legacyMember], [legacyMember]);
+    expect(calls.filter(c => c.method === 'clip')).toHaveLength(1);
+    expect(calls).toContainEqual({ method: 'rect', args: [100, 100, 200, 200] });
+  });
+
+  it('rotates the clip about the frame center without rotating the child', () => {
+    const angle = Math.PI / 4;
+    const calls = render([{ ...frame, angle }, member()], [member()]);
+    const clipIndex = calls.findIndex(call => call.method === 'clip');
+    expect(calls.slice(clipIndex - 5, clipIndex)).toEqual([
+      { method: 'translate', args: [200, 200] },
+      { method: 'rotate', args: [angle] },
+      { method: 'rect', args: [-100, -100, 200, 200] },
+      { method: 'rotate', args: [-angle] },
+      { method: 'translate', args: [-200, -200] },
+    ]);
   });
 
   it('balances the clip save with a restore', () => {

@@ -1,3 +1,4 @@
+import { normalizeLegacyArrowBindings, repairBindings } from '@dripl/common/arrow-binding';
 import { CanvasContentSchema, MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
 import { isJsonRecord, normalizeImportedElement } from './normalize';
 
@@ -129,7 +130,7 @@ export function parseDriplDocument(raw: string): ParsedDriplDocument {
   if (sourceElements === null) throw new Error('Invalid .dripl file format');
 
   const appState = isJsonRecord(parsed) ? parsed.appState : undefined;
-  const capped = sourceElements.slice(0, MAX_IMPORT_ELEMENTS);
+  const capped = sourceElements.slice(0, MAX_IMPORT_ELEMENTS).map(normalizeLegacyArrowBindings);
   // Elements past the cap are not "partial" — they are a documented limit,
   // and counting them as drops would report a corruption that did not happen.
   const droppedByCap = sourceElements.length - capped.length;
@@ -138,7 +139,7 @@ export function parseDriplDocument(raw: string): ParsedDriplDocument {
   if (strict.success) {
     return {
       appState,
-      elements: strict.data as DriplElement[],
+      elements: repairBindings(strict.data as DriplElement[]),
       partial: false,
       dropped: droppedByCap,
     };

@@ -52,11 +52,10 @@ export interface GroupResizeOptions {
  *
  * The fixed point is the corner opposite the dragged handle (the group's
  * center with Alt, mirroring the single-element from-center path). Scale
- * factors come from the resized union frame; each member's origin maps
- * through the fixed point while its relative linear/freedraw points scale
- * about its own origin — the composition is exactly "scale the world about
- * F", so shafts stay glued to their endpoints. Text scales its font by the
- * mean factor so labels shrink with their containers.
+ * factors come from the resized union frame. A rotated member cannot absorb
+ * non-uniform world scaling without shear, so the whole selection scales
+ * proportionally when any member is rotated. Linear and freehand points
+ * scale relative to their member's origin.
  */
 export function groupResizeMapping(
   snapshot: ReadonlyMap<string, DriplElement>,
@@ -66,55 +65,31 @@ export function groupResizeMapping(
   dy: number,
   options: GroupResizeOptions
 ): Map<string, DriplElement> {
-  const aspect = frame.height !== 0 ? frame.width / frame.height : 1;
   const xSign = handle.includes('e') ? 1 : handle.includes('w') ? -1 : 0;
   const ySign = handle.includes('s') ? 1 : handle.includes('n') ? -1 : 0;
+  const fixedX = frame.x + frame.width * (options.altKey || xSign === 0 ? 0.5 : xSign < 0 ? 1 : 0);
+  const fixedY = frame.y + frame.height * (options.altKey || ySign === 0 ? 0.5 : ySign < 0 ? 1 : 0);
+  const fromCenter = options.altKey ? 2 : 1;
+  const scaleX = xSign !== 0 && frame.width > 0;
+  const scaleY = ySign !== 0 && frame.height > 0;
+  let sx = scaleX ? dimensionScale(frame.width, fromCenter * xSign * dx) : 1;
+  let sy = scaleY ? dimensionScale(frame.height, fromCenter * ySign * dy) : 1;
 
-  let fixedX: number;
-  let fixedY: number;
-  let newWidth: number;
-  let newHeight: number;
-
-  if (options.altKey) {
-    fixedX = frame.x + frame.width / 2;
-    fixedY = frame.y + frame.height / 2;
-    newWidth = xSign === 0 ? frame.width : Math.max(MIN_GROUP_SIZE, frame.width + 2 * xSign * dx);
-    newHeight =
-      ySign === 0 ? frame.height : Math.max(MIN_GROUP_SIZE, frame.height + 2 * ySign * dy);
-  } else {
-    fixedX = handle.includes('e') ? frame.x : frame.x + frame.width;
-    fixedY = handle.includes('s') ? frame.y : frame.y + frame.height;
-    // Direction folded into the sign: 'e' grows with +dx, 'w' with -dx.
-    newWidth =
-      xSign === 0
-        ? frame.width
-        : Math.max(MIN_GROUP_SIZE, frame.width + (handle.includes('e') ? dx : -dx));
-    newHeight =
-      ySign === 0
-        ? frame.height
-        : Math.max(MIN_GROUP_SIZE, frame.height + (handle.includes('s') ? dy : -dy));
+  if (options.shiftKey || containsRotatedElement(snapshot)) {
+    const scale = scaleX && scaleY ? Math.max(sx, sy) : scaleX ? sx : sy;
+    sx = scale;
+    sy = scale;
   }
-
-  if (options.shiftKey) {
-    const base = Math.max(newWidth, newHeight);
-    newWidth = base;
-    newHeight = aspect !== 0 ? base / aspect : base;
-  }
-
-  // A zero-extent axis (a perfectly horizontal arrow's height) cannot scale —
-  // treat it as "do not scale this axis", like the single-linear path does.
-  const sx = frame.width > 0 ? newWidth / frame.width : 1;
-  const sy = frame.height > 0 ? newHeight / frame.height : 1;
 
   const next = new Map<string, DriplElement>();
+  const fontScale = (sx + sy) / 2;
   snapshot.forEach((initial, id) => {
-    const fontScale = (sx + sy) / 2;
     const mapped: DriplElement = {
       ...initial,
       x: fixedX + (initial.x - fixedX) * sx,
       y: fixedY + (initial.y - fixedY) * sy,
-      width: Math.max(MIN_GROUP_SIZE, initial.width * sx),
-      height: Math.max(MIN_GROUP_SIZE, initial.height * sy),
+      width: initial.width * sx,
+      height: initial.height * sy,
     };
     if (initial.type === 'text' && typeof initial.fontSize === 'number') {
       (mapped as DriplElement & { fontSize: number }).fontSize = Math.max(
@@ -134,6 +109,19 @@ export function groupResizeMapping(
     next.set(id, mapped);
   });
   return next;
+}
+
+function containsRotatedElement(elements: ReadonlyMap<string, DriplElement>): boolean {
+  for (const element of elements.values()) {
+    if (element.angle) return true;
+  }
+  return false;
+}
+
+function dimensionScale(size: number, delta: number): number {
+  // Clamp the group footprint, without inflating groups that start below the
+  // usual minimum or changing the proportions of individual elements.
+  return Math.max(Math.min(MIN_GROUP_SIZE, size), size + delta) / size;
 }
 
 /** Normalize a rotation delta to (-PI, PI] so pointer wrap-around cannot spin the group. */

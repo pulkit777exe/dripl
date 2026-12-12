@@ -53,7 +53,7 @@ export interface CanvasSlice {
   eraserPath: Array<{ x: number; y: number }>;
   cursorPosition: { x: number; y: number } | null;
 
-  setElements: (elements: DriplElement[], options?: { skipHistory?: boolean }) => void;
+  setElements: (elements: DriplElement[], options?: { skipHistory?: boolean; preserveRemoteHistory?: boolean }) => void;
   addElement: (element: DriplElement) => void;
   addElements: (elements: DriplElement[]) => void;
   updateElement: (id: string, updates: Partial<DriplElement>) => void;

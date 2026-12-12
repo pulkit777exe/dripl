@@ -72,6 +72,43 @@ test.describe('canvas pointer drawing', () => {
   });
 });
 
+test.describe('canvas touch navigation', () => {
+  test.use({ hasTouch: true });
+
+  test('pinches out of a draft and draws again without leaving a ghost shape', async ({ page }) => {
+    await openFreshCanvas(page);
+    await selectTool(page, 'r', 'Rectangle');
+    const box = await canvasBox(page);
+    const x = Math.round(box.x + box.width / 2);
+    const y = Math.round(box.y + box.height / 2);
+    const touch = await page.context().newCDPSession(page);
+    const first = { id: 1, x: x - 50, y };
+    const second = { id: 2, x: x + 70, y };
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [first] });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ ...first, x: x - 20, y: y - 30 }],
+    });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ ...first, x: x - 20, y: y - 30 }, second],
+    });
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        { ...first, x: x - 95, y: y - 30 },
+        { ...second, x: x + 125 },
+      ],
+    });
+    await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(page.getByLabel('Zoom level')).not.toHaveText('100%');
+
+    await drawRectangle(page);
+    await expectElementCount(page, 1);
+    expect((await persistedElements(page)).map(element => element.type)).toEqual(['rectangle']);
+  });
+});
+
 test.describe('canvas keyboard deletion', () => {
   test('selects all and deletes through the keyboard', async ({ page }) => {
     await openFreshCanvas(page);
@@ -119,5 +156,44 @@ test.describe('canvas modals', () => {
 
     await page.keyboard.press('Escape');
     await expect(palette).toBeHidden();
+  });
+});
+
+test.describe('canvas chrome on a narrow touch viewport', () => {
+  test.use({ viewport: { width: 320, height: 568 }, hasTouch: true });
+
+  test('keeps tool access and Help reachable and restores dialog focus', async ({ page }) => {
+    await openFreshCanvas(page);
+
+    const toolbar = page.getByRole('toolbar', { name: 'Drawing tools' });
+    const rail = toolbar.locator('.canvas-toolbar-rail');
+    const more = toolbar.getByRole('button', { name: 'Frame and library tools' });
+    await expect(toolButton(page, 'Selection')).toBeInViewport({ ratio: 1 });
+    await expect(more).toBeInViewport({ ratio: 1 });
+    expect(await rail.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+
+    await toolButton(page, 'Selection').focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(toolButton(page, 'Rectangle')).toBeFocused();
+    await expect(toolButton(page, 'Selection')).toHaveAttribute('aria-pressed', 'true');
+
+    await more.tap();
+    const menu = page.getByRole('menu', { name: 'More drawing tools' });
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(more).toBeFocused();
+
+    const help = page.getByRole('button', { name: 'Help', exact: true });
+    await expect(help).toBeInViewport({ ratio: 1 });
+    await help.press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Help' });
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Shift+Tab');
+    await expect(dialog.getByRole('link', { name: 'Dripl on GitHub' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: 'Close help' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(help).toBeFocused();
   });
 });

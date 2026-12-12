@@ -276,6 +276,7 @@ describe('PropertiesPanel layers', () => {
         { skipHistory: true }
       );
 
+    useCanvasStore.getState().selectElement('a');
     setup(element('rectangle', { id: 'a', fractionalIndex: 'a0' }));
     fireEvent.click(screen.getByTitle('Bring to front'));
 

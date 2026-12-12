@@ -78,18 +78,23 @@ export function ActionBtn({
   onClick,
   title,
   danger,
+  disabled,
   children,
 }: {
   onClick?: () => void;
   title?: string;
   danger?: boolean;
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <button
+      type="button"
       onClick={onClick}
       title={title}
-      className="flex-1 h-7 rounded flex items-center justify-center t-theme duration-120"
+      aria-label={title}
+      disabled={disabled}
+      className="flex-1 h-7 rounded flex items-center justify-center t-theme duration-120 disabled:pointer-events-none disabled:opacity-50"
       style={{
         backgroundColor: 'var(--color-panel-btn-bg)',
         color: 'var(--color-panel-text)',

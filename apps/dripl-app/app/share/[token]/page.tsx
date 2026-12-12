@@ -27,10 +27,8 @@ interface SharePageProps {
  * - **No session is sent.** The share token is the capability; forwarding a
  *   session cookie would widen what the upstream sees for no benefit. The call is
  *   made with `token: null`.
- * - **No response is cacheable.** The upstream sets `Cache-Control: no-store` on
- *   this body, and the page reads the cookie jar for dynamic rendering, so
- *   Next emits `private, no-cache, no-store` for the HTML too. A shared canvas
- *   is somebody's content; it must not sit in a CDN.
+ * - **No response is cacheable.** The fetch and its upstream are both
+ *   `no-store`. A shared canvas is private to holders of the link.
  */
 export default async function SharedCanvasPage({
   params,
@@ -57,5 +55,5 @@ export default async function SharedCanvasPage({
     throw error;
   }
 
-  return <SharedCanvasRoute token={token} share={share} />;
+  return <SharedCanvasRoute key={token} token={token} share={share} />;
 }

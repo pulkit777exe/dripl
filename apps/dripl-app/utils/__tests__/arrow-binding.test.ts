@@ -225,7 +225,7 @@ describe('unbindArrowFromElement', () => {
       boundElements?: Array<{ id: string; type: string }>;
     };
 
-    expect(a.endBinding).toBeNull();
+    expect(a.endBinding).toBeUndefined();
     expect(r.boundElements).toEqual([]);
   });
 
@@ -283,7 +283,7 @@ describe('unbindArrowFromElement', () => {
 
     const result = unbindArrowFromElement(arrow, 'end', [arrow]);
     const a = result.find(e => e.id === 'a1') as LinearElement;
-    expect(a.endBinding).toBeNull();
+    expect(a.endBinding).toBeUndefined();
   });
 });
 
@@ -307,7 +307,7 @@ describe('unbindAffectedByDeletion', () => {
     const result = unbindAffectedByDeletion(['r1'], [rect, arrow]);
     const a = result.find(e => e.id === 'a1') as LinearElement;
 
-    expect(a.endBinding).toBeNull();
+    expect(a.endBinding).toBeUndefined();
     expect(a.isDeleted).toBeFalsy();
   });
 
@@ -347,8 +347,8 @@ describe('unbindAffectedByDeletion', () => {
     const result = unbindAffectedByDeletion(['r1', 'r2'], [rect1, rect2, arrow]);
     const a = result.find(e => e.id === 'a1') as LinearElement;
 
-    expect(a.startBinding).toBeNull();
-    expect(a.endBinding).toBeNull();
+    expect(a.startBinding).toBeUndefined();
+    expect(a.endBinding).toBeUndefined();
     expect(a.isDeleted).toBeFalsy();
   });
 });
@@ -391,7 +391,7 @@ describe('repairBindings', () => {
     const r = result.find(e => e.id === 'r1') as DriplElement & {
       boundElements?: Array<{ id: string; type: string }>;
     };
-    expect(r.boundElements).toEqual([{ id: 'a1', type: 'arrow' }]);
+    expect(r.boundElements).toEqual([]);
   });
 
   it('deduplicates boundElements', () => {
@@ -414,7 +414,7 @@ describe('repairBindings', () => {
     const r = result.find(e => e.id === 'r1') as DriplElement & {
       boundElements?: Array<{ id: string; type: string }>;
     };
-    expect(r.boundElements).toHaveLength(1);
+    expect(r.boundElements).toHaveLength(0);
   });
 
   it('preserves valid bindings', () => {

@@ -3,8 +3,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DriplElement } from '@dripl/common';
 import { useCanvasStore } from '@/lib/store';
-import { computeSceneDelta } from '@/lib/collab/sceneDelta';
-import { routeCollabMessage } from '@/lib/collab/messageRouter';
+import {
+  computeSceneDelta,
+  rebasePendingScene,
+  takeSceneDeltaBatch,
+} from '@/lib/collab/sceneDelta';
+import { applySceneDelta, routeCollabMessage } from '@/lib/collab/messageRouter';
 import {
   handleSocketClose,
   handleSocketOpen,
@@ -18,6 +22,13 @@ import type {
   UseCollaborationReturn,
 } from '@/lib/collab/protocol';
 import { getWsTicket, safeColor } from '@/lib/collab/connection';
+import {
+  getRoomDraftGeneration,
+  recoverRoomDraft,
+  saveRoomDraft,
+  type RoomDraftScope,
+} from '@/lib/collab/roomDraft';
+import { computeReconnectDelay, shouldGiveUpReconnecting } from '@/lib/collab/reconnect';
 
 // JSON scene deltas are the wire protocol. A previous revision kept a dormant
 // Yjs adapter behind YJS_WIRE_ENABLED=false; it gated only reads while write
@@ -35,6 +46,13 @@ export type {
 } from '@/lib/collab/protocol';
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? 'ws://localhost:3001';
+const SCENE_ACK_TIMEOUT_MS = 10000;
+
+interface InFlightScene {
+  clientMsgId: string;
+  elements: DriplElement[];
+  timer: number;
+}
 
 export function useCollaboration(
   roomId: string | null,
@@ -47,6 +65,14 @@ export function useCollaboration(
   const elementBroadcastTimerRef = useRef<number | null>(null);
   const prevElementsRef = useRef<DriplElement[]>([]);
   const isFirstSyncRef = useRef(true);
+  const hasRoomSnapshotRef = useRef(false);
+  const sceneAckEnabledRef = useRef(false);
+  const oversizedChangeRef = useRef(false);
+  const inFlightSceneRef = useRef<InFlightScene | null>(null);
+  const unreceivedSceneRef = useRef<DriplElement[] | null>(null);
+  const verifiedRoomUserRef = useRef<string | null>(null);
+  const draftScopeRef = useRef<RoomDraftScope | null>(null);
+  const draftGenerationRef = useRef(getRoomDraftGeneration());
   const shouldReconnectRef = useRef(true);
   const reconnectAttemptRef = useRef(0);
   const lastCursorSentAtRef = useRef(0);
@@ -122,46 +148,95 @@ export function useCollaboration(
     wsRef.current.send(JSON.stringify(message));
   }, []);
 
-  const flushElementBroadcast = useCallback(() => {
-    if (elementBroadcastTimerRef.current !== null) {
-      window.clearTimeout(elementBroadcastTimerRef.current);
-      elementBroadcastTimerRef.current = null;
-    }
-    const pending = pendingElementsRef.current;
-    if (!pending || !roomId) return;
-    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+  const clearInFlightScene = useCallback((): InFlightScene | null => {
+    const inFlight = inFlightSceneRef.current;
+    if (inFlight) window.clearTimeout(inFlight.timer);
+    inFlightSceneRef.current = null;
+    return inFlight;
+  }, []);
 
-    if (isFirstSyncRef.current) {
-      // First sync: send full state via JSON (for backward compat)
-      send({
-        type: 'scene-update',
-        subtype: 'init',
-        elements: pending,
-        clientMsgId: crypto.randomUUID(),
-      });
-      isFirstSyncRef.current = false;
-    } else {
-      // Subsequent syncs: compute and send delta via JSON
-      const { added, updated, deleted, moved } = computeSceneDelta(
-        prevElementsRef.current,
-        pending
-      );
+  const persistRoomDraft = useCallback(() => {
+    const scope = draftScopeRef.current;
+    if (!scope || draftGenerationRef.current !== getRoomDraftGeneration()) return;
+    const submitted = inFlightSceneRef.current?.elements ?? unreceivedSceneRef.current;
+    saveRoomDraft(
+      scope,
+      prevElementsRef.current,
+      pendingElementsRef.current ?? submitted,
+      submitted ?? undefined
+    );
+  }, []);
 
-      if (added.length > 0 || updated.length > 0 || deleted.length > 0 || moved.length > 0) {
-        send({
-          type: 'scene-delta',
-          added: added.length > 0 ? added : undefined,
-          updated: updated.length > 0 ? updated : undefined,
-          deleted: deleted.length > 0 ? deleted : undefined,
-          moved: moved.length > 0 ? moved : undefined,
-          clientMsgId: crypto.randomUUID(),
-        });
+  const flushElementBroadcast = useCallback(
+    function flush() {
+      if (elementBroadcastTimerRef.current !== null) {
+        window.clearTimeout(elementBroadcastTimerRef.current);
+        elementBroadcastTimerRef.current = null;
       }
-    }
+      const pending = pendingElementsRef.current;
+      const socket = wsRef.current;
+      if (!pending || !roomId) return;
+      if (
+        !hasRoomSnapshotRef.current ||
+        inFlightSceneRef.current ||
+        socket?.readyState !== WebSocket.OPEN
+      ) {
+        persistRoomDraft();
+        return;
+      }
 
-    prevElementsRef.current = pending;
-    pendingElementsRef.current = null;
-  }, [roomId, send]);
+      const baseline = prevElementsRef.current;
+      const delta = computeSceneDelta(baseline, pending);
+      if (
+        !delta.added.length &&
+        !delta.updated.length &&
+        !delta.deleted.length &&
+        !delta.moved.length
+      ) {
+        pendingElementsRef.current = null;
+        persistRoomDraft();
+        if (oversizedChangeRef.current) setConnectionMessage('Connected');
+        oversizedChangeRef.current = false;
+        return;
+      }
+
+      const clientMsgId = crypto.randomUUID();
+      const batch = takeSceneDeltaBatch(delta, clientMsgId);
+      if (!batch) {
+        if (!oversizedChangeRef.current) {
+          setConnectionMessage('An edit is too large to sync. Reduce it or export a copy.');
+        }
+        oversizedChangeRef.current = true;
+        persistRoomDraft();
+        return;
+      }
+      if (oversizedChangeRef.current) setConnectionMessage('Connected');
+      oversizedChangeRef.current = false;
+
+      // A compact move changes only its transmitted fields. Use the
+      // submitted wire state as a recovery predecessor while the ACK is pending.
+      const sent =
+        batch.hasMore || sceneAckEnabledRef.current
+          ? applySceneDelta(baseline, batch.message)
+          : pending;
+      if (sceneAckEnabledRef.current) {
+        const timer = window.setTimeout(() => {
+          if (wsRef.current === socket && inFlightSceneRef.current?.clientMsgId === clientMsgId) {
+            socket.close();
+          }
+        }, SCENE_ACK_TIMEOUT_MS);
+        inFlightSceneRef.current = { clientMsgId, elements: sent, timer };
+      } else {
+        // Compatibility with servers that do not advertise acknowledgements.
+        prevElementsRef.current = sent;
+        if (batch.hasMore) elementBroadcastTimerRef.current = window.setTimeout(flush, 50);
+      }
+      pendingElementsRef.current = batch.hasMore ? pending : null;
+      persistRoomDraft();
+      send(batch.message);
+    },
+    [persistRoomDraft, roomId, send]
+  );
 
   const broadcastElements = useCallback(
     (nextElements: DriplElement[]) => {
@@ -251,8 +326,14 @@ export function useCollaboration(
     // otherwise a previous room's pending snapshot can delete the new room's
     // elements when its first sync arrives.
     isFirstSyncRef.current = true;
+    hasRoomSnapshotRef.current = false;
+    sceneAckEnabledRef.current = false;
+    oversizedChangeRef.current = false;
     pendingElementsRef.current = null;
     prevElementsRef.current = [];
+    unreceivedSceneRef.current = null;
+    verifiedRoomUserRef.current = null;
+    draftScopeRef.current = null;
   }, [roomId, shareToken]);
 
   useEffect(() => {
@@ -290,8 +371,16 @@ export function useCollaboration(
     const savedColor = localStorage.getItem('dripl_cursor_color');
     if (savedColor) colorRef.current = safeColor(savedColor, colorRef.current);
 
+    const scheduleReconnect = (delay: number) => {
+      if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = window.setTimeout(() => {
+        reconnectTimerRef.current = null;
+        void connect();
+      }, delay);
+    };
+
     const connect = async () => {
-      if (disposed) return;
+      if (disposed || !shouldReconnectRef.current) return;
       ticketAbortController?.abort();
       const controller = new AbortController();
       ticketAbortController = controller;
@@ -300,9 +389,20 @@ export function useCollaboration(
         const ticket = await getWsTicket(shareToken, controller.signal);
         if (disposed || controller.signal.aborted || !shouldReconnectRef.current) return;
         ws = new WebSocket(`${WS_URL}?ticket=${encodeURIComponent(ticket)}`);
-      } catch {
+      } catch (error) {
         if (disposed || controller.signal.aborted || !shouldReconnectRef.current) return;
-        setConnectionMessage('Failed to authenticate — refresh to retry');
+        const status = (error as { status?: number } | null)?.status;
+        if (status === 401 || status === 403 || status === 404 || status === 410) {
+          shouldReconnectRef.current = false;
+          setConnectionMessage(
+            status === 401 && !shareToken ? 'Sign in to join this room' : 'Access denied'
+          );
+        } else if (shouldGiveUpReconnecting(reconnectAttemptRef.current)) {
+          setConnectionMessage('Could not connect. Refresh to retry.');
+        } else {
+          setConnectionMessage('Reconnecting...');
+          scheduleReconnect(computeReconnectDelay(reconnectAttemptRef.current++));
+        }
         return;
       } finally {
         if (ticketAbortController === controller) ticketAbortController = null;
@@ -334,14 +434,10 @@ export function useCollaboration(
         send,
         flushElementBroadcast,
         isCurrentSocket: candidate => !disposed && wsRef.current === candidate,
-        scheduleReconnect: delayMs => {
-          reconnectTimerRef.current = window.setTimeout(connect, delayMs);
-        },
+        scheduleReconnect,
       });
 
       ws.onopen = () => {
-        // Join, backoff reset, and heartbeat live in
-        // lib/collab/socket-lifecycle so they are unit-testable.
         handleSocketOpen(ws, socketCtx());
       };
 
@@ -354,14 +450,88 @@ export function useCollaboration(
         }
 
         // Handle JSON messages
-        let message: ServerMessage | null = null;
+        let parsed: ServerMessage | null;
         try {
-          message = JSON.parse(event.data) as ServerMessage;
+          parsed = JSON.parse(event.data) as ServerMessage | null;
         } catch {
           return;
         }
+        const message = parsed;
         if (!message) return;
+        if (message.type === 'scene-ack') {
+          const inFlight = inFlightSceneRef.current;
+          if (inFlight?.clientMsgId !== message.clientMsgId) return;
+          clearInFlightScene();
+          if (message.delta) {
+            prevElementsRef.current = applySceneDelta(prevElementsRef.current, message.delta);
+          }
+          if (!message.complete) {
+            // The next authoritative snapshot resolves rejected records. Keep
+            // edits made after the rejected batch instead of replaying it.
+            const pending = pendingElementsRef.current;
+            if (pending) {
+              pendingElementsRef.current = rebasePendingScene(
+                inFlight.elements,
+                pending,
+                prevElementsRef.current
+              );
+            }
+            hasRoomSnapshotRef.current = false;
+            persistRoomDraft();
+            ws.close();
+          } else {
+            persistRoomDraft();
+            flushElementBroadcast();
+          }
+          return;
+        }
 
+        const isSnapshot = message.type === 'sync_room_state' || message.type === 'room-state';
+        if (isSnapshot) {
+          if (
+            !Array.isArray(message.elements) ||
+            !Array.isArray(message.users) ||
+            ('roomId' in message && message.roomId !== roomId)
+          )
+            return;
+          const verifiedUser =
+            typeof message.yourUserId === 'string' && message.yourUserId
+              ? message.yourUserId
+              : null;
+          if (verifiedRoomUserRef.current && verifiedRoomUserRef.current !== verifiedUser) {
+            pendingElementsRef.current = null;
+            unreceivedSceneRef.current = null;
+          }
+          verifiedRoomUserRef.current = verifiedUser;
+
+          // A capability/guest identity is transient. Only freshly authorized,
+          // writable rooms with a stable server-confirmed account may restore.
+          const scope =
+            draftGenerationRef.current === getRoomDraftGeneration() &&
+            !shareToken &&
+            verifiedUser &&
+            !verifiedUser.startsWith('guest:') &&
+            message.readOnly === false &&
+            message.sceneAck === true
+              ? { roomId, userId: verifiedUser }
+              : null;
+          draftScopeRef.current = scope;
+          if (scope && !hasRoomSnapshotRef.current) {
+            const recovered = recoverRoomDraft(scope, message.elements);
+            if (recovered !== undefined) {
+              prevElementsRef.current = message.elements;
+              pendingElementsRef.current = recovered;
+            }
+          }
+          unreceivedSceneRef.current = null;
+          reconnectAttemptRef.current = 0;
+          sceneAckEnabledRef.current = message.sceneAck === true;
+          oversizedChangeRef.current = false;
+          hasRoomSnapshotRef.current = true;
+        }
+
+        const previous = prevElementsRef.current;
+        const hadPending = pendingElementsRef.current !== null;
         // Scene/presence dispatch lives in lib/collab/messageRouter so the
         // hook stays a transport lifecycle owner.
         routeCollabMessage(message, {
@@ -382,9 +552,27 @@ export function useCollaboration(
           releaseElementLock,
           flushElementBroadcast,
         });
+        const inFlight = inFlightSceneRef.current;
+        const next = prevElementsRef.current;
+        if (
+          inFlight &&
+          next !== previous &&
+          (message.type === 'scene-delta' || message.type === 'scene-update')
+        ) {
+          inFlight.elements = rebasePendingScene(previous, inFlight.elements, next) ?? next;
+        }
+        if (isSnapshot || (next !== previous && (hadPending || inFlight))) persistRoomDraft();
       };
 
       ws.onclose = event => {
+        if (disposed || wsRef.current !== ws) return;
+        hasRoomSnapshotRef.current = false;
+        const inFlight = clearInFlightScene();
+        if (inFlight && shouldReconnectRef.current) {
+          unreceivedSceneRef.current = inFlight.elements;
+          pendingElementsRef.current ??= inFlight.elements;
+        }
+        persistRoomDraft();
         handleSocketClose(ws, event.code, socketCtx());
       };
     };
@@ -408,12 +596,6 @@ export function useCollaboration(
       });
     }, 5000);
 
-    // `connect` is fire-and-forget by construction — the browser `online`
-    // event below reconnects the same way. It cannot reject: the one `await`
-    // (the ticket fetch) is inside the try/catch that sets the "Failed to
-    // authenticate" message, and everything after it is synchronous. `disposed`
-    // is what stops a late resolution installing a socket for a room this
-    // effect has already left.
     void connect();
 
     // Reconnect immediately when browser comes back online
@@ -430,13 +612,18 @@ export function useCollaboration(
       void connect();
     };
     window.addEventListener('online', handleOnline);
+    window.addEventListener('pagehide', persistRoomDraft);
 
     return () => {
+      persistRoomDraft();
       disposed = true;
       shouldReconnectRef.current = false;
+      hasRoomSnapshotRef.current = false;
+      clearInFlightScene();
       ticketAbortController?.abort();
       ticketAbortController = null;
       window.removeEventListener('online', handleOnline);
+      window.removeEventListener('pagehide', persistRoomDraft);
       window.clearInterval(cursorCleanupTimer);
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
@@ -459,8 +646,10 @@ export function useCollaboration(
     WS_URL,
     addRemoteUser,
     clearElementLocks,
+    clearInFlightScene,
     clearRemoteCursors,
     flushElementBroadcast,
+    persistRoomDraft,
     removeRemoteUser,
     roomId,
     shareToken,
@@ -490,7 +679,11 @@ export function useCollaboration(
   );
 
   const disconnect = useCallback(() => {
+    persistRoomDraft();
+    draftScopeRef.current = null;
     shouldReconnectRef.current = false;
+    hasRoomSnapshotRef.current = false;
+    clearInFlightScene();
     if (reconnectTimerRef.current) {
       window.clearTimeout(reconnectTimerRef.current);
     }
@@ -505,7 +698,14 @@ export function useCollaboration(
     setConnectionMessage('Disconnected');
     setRemoteUsers(new Map());
     clearRemoteCursors();
-  }, [clearRemoteCursors, send, setIsStoreConnected, setRemoteUsers]);
+  }, [
+    clearInFlightScene,
+    clearRemoteCursors,
+    persistRoomDraft,
+    send,
+    setIsStoreConnected,
+    setRemoteUsers,
+  ]);
 
   return {
     isConnected,

@@ -1,6 +1,6 @@
 import type { DriplElement } from '@dripl/common';
 import { generateKeyBetween } from 'fractional-indexing';
-import { compareZOrder, sortElementsByZIndex } from '@/utils/zIndexUtils';
+import { compareZOrder, repairFractionalIndexes, sortElementsByZIndex } from '@/utils/zIndexUtils';
 
 export const MAX_HISTORY = 100;
 export const MAX_HISTORY_BYTES = 10 * 1024 * 1024; // 10 MB budget for undo history
@@ -60,25 +60,7 @@ export function cloneElements(elements: readonly DriplElement[]): DriplElement[]
 }
 
 export function ensureFractionalIndexes(elements: DriplElement[]): DriplElement[] {
-  let needsMigration = false;
-  for (const el of elements) {
-    if (el.fractionalIndex == null) {
-      needsMigration = true;
-      break;
-    }
-  }
-  if (!needsMigration) return elements;
-
-  let lastKey: string | null = null;
-  return sortElementsByZIndex(elements).map(el => {
-    if (el.fractionalIndex != null) {
-      lastKey = el.fractionalIndex;
-      return el;
-    }
-    const newKey = generateKeyBetween(lastKey, null);
-    lastKey = newKey;
-    return { ...el, fractionalIndex: newKey };
-  });
+  return repairFractionalIndexes(elements);
 }
 
 export function generateFractionalIndexBetween(

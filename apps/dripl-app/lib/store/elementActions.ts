@@ -3,7 +3,7 @@ import type { DriplElement, LinearElement, TextElement } from '@dripl/common';
 import { collectCascadeDeleteIds } from '@dripl/common/cascade-delete';
 import { generateKeyBetween } from 'fractional-indexing';
 import { invalidateElementCache } from '@dripl/element/staticScene';
-import { sortElementsByZIndex } from '@/utils/zIndexUtils';
+import { isValidFractionalIndex, sortElementsByZIndex } from '@/utils/zIndexUtils';
 import { mutateElement } from '@dripl/element/mutateElement';
 import { updateArrowLabelPosition } from '@/utils/textBindingUtils';
 import {
@@ -13,6 +13,7 @@ import {
   unbindBindingsForDeletion,
 } from '@/lib/canvas/arrow-binding-coordinator';
 import { projectStyleForElement } from '@/lib/canvas/style-transfer';
+import { rebaseHistory } from './historySlice';
 import type { CanvasStoreState, CanvasSlice } from './types';
 import {
   cloneElements,
@@ -69,16 +70,18 @@ export const createElementActions: StateCreator<
         const withIndexes = ensureFractionalIndexes(elements);
         const sorted = sortElementsByZIndex(withIndexes);
         const next = cloneElements(sorted);
-        const nextIds = new Set(next.map(element => element.id));
+        const elementsById = buildElementsById(next);
         for (const id of state.elementsById.keys()) {
-          if (!nextIds.has(id)) invalidateElementCache(id);
+          if (!elementsById.has(id)) invalidateElementCache(id);
         }
         return {
+          ...(options.preserveRemoteHistory ? rebaseHistory(state, elementsById) : {}),
           elements: next,
-          elementsById: buildElementsById(next),
+          elementsById,
           spatialVersion: state.spatialVersion + 1,
         };
       }
+      if (state.readOnly) return state;
       const history = withHistoryBeforeMutation(
         { past: state.past, future: state.future },
         state.elements
@@ -102,7 +105,7 @@ export const createElementActions: StateCreator<
 
   addElement: element =>
     set(state => {
-      if (state.elementsById.has(element.id)) {
+      if (state.readOnly || state.elementsById.has(element.id)) {
         return state;
       }
       const history = withHistoryBeforeMutation(
@@ -110,12 +113,16 @@ export const createElementActions: StateCreator<
         state.elements
       );
       const withIndex =
-        element.fractionalIndex != null
+        element.fractionalIndex && isValidFractionalIndex(element.fractionalIndex)
           ? element
           : { ...element, fractionalIndex: generateFractionalIndexAfterAll(state.elements) };
-      const nextElements = sortedInsert(state.elements, withIndex);
+      const indexTaken = state.elements.some(item => item.fractionalIndex === withIndex.fractionalIndex);
+      const prepared = indexTaken
+        ? { ...withIndex, fractionalIndex: generateFractionalIndexAfterAll(state.elements) }
+        : withIndex;
+      const nextElements = sortedInsert(state.elements, prepared);
       const nextMap = new Map(state.elementsById);
-      nextMap.set(withIndex.id, withIndex);
+      nextMap.set(prepared.id, prepared);
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
         elements: nextElements,
@@ -128,25 +135,34 @@ export const createElementActions: StateCreator<
 
   addElements: elements =>
     set(state => {
-      if (elements.length === 0) return state;
-      const deduped = elements.filter(element => !state.elementsById.has(element.id));
+      if (state.readOnly || elements.length === 0) return state;
+      const seen = new Set(state.elementsById.keys());
+      const deduped = elements.filter(element => {
+        if (seen.has(element.id)) return false;
+        seen.add(element.id);
+        return true;
+      });
       if (deduped.length === 0) return state;
 
       const history = withHistoryBeforeMutation(
         { past: state.past, future: state.future },
         state.elements
       );
-      let lastKey = state.elements[state.elements.length - 1]?.fractionalIndex ?? null;
+      const indexes = new Set(state.elements.map(element => element.fractionalIndex));
+      let lastKey = state.elements.at(-1)?.fractionalIndex ?? null;
       const prepared = deduped.map(element => {
-        if (element.fractionalIndex != null) return element;
+        const key = element.fractionalIndex;
+        if (key && !indexes.has(key) && isValidFractionalIndex(key)) {
+          indexes.add(key);
+          if (!lastKey || key > lastKey) lastKey = key;
+          return element;
+        }
         lastKey = generateKeyBetween(lastKey, null);
+        indexes.add(lastKey);
         return { ...element, fractionalIndex: lastKey };
       });
-      const currentElements = sortElementsByZIndex([...state.elements, ...prepared]);
-      const nextMap = new Map(state.elementsById);
-      for (const element of prepared) {
-        nextMap.set(element.id, element);
-      }
+      const currentElements = ensureFractionalIndexes([...state.elements, ...prepared]);
+      const nextMap = buildElementsById(currentElements);
       const historyPayload = commitPresentFromHistory(history.past, history.future);
 
       return {
@@ -161,9 +177,10 @@ export const createElementActions: StateCreator<
   updateElement: (id, updates) =>
     set(state => {
       const previous = state.elementsById.get(id);
-      if (!previous) return state;
+      if (state.readOnly || !previous) return state;
+      if (previous.locked && !(updates.locked === false && Object.keys(updates).length === 1)) return state;
 
-      const updated = mutateElement(previous, updates);
+      const updated = mutateElement(previous, updates, { clearUndefined: true });
 
       // No-op guard: if nothing changed, skip history and state update
       if (updated === previous) return state;
@@ -221,9 +238,9 @@ export const createElementActions: StateCreator<
   updateElementTransient: (id, updates) =>
     set(state => {
       const previous = state.elementsById.get(id);
-      if (!previous) return state;
+      if (state.readOnly || !previous) return state;
 
-      const updated = mutateElement(previous, updates);
+      const updated = mutateElement(previous, updates, { clearUndefined: true });
 
       // No-op guard: if nothing changed, skip state update
       if (updated === previous) return state;
@@ -249,7 +266,7 @@ export const createElementActions: StateCreator<
 
   updateElementsTransient: updates =>
     set(state => {
-      if (updates.size === 0) return state;
+      if (state.readOnly || updates.size === 0) return state;
 
       // Single pass over the scene without building an id→index map: the
       // hot path (drag/resize frames) usually carries one changed element,
@@ -263,7 +280,7 @@ export const createElementActions: StateCreator<
         const elementUpdates = updates.get(previous.id);
         if (!elementUpdates) continue;
 
-        const updated = mutateElement(previous, elementUpdates);
+        const updated = mutateElement(previous, elementUpdates, { clearUndefined: true });
         if (updated === previous) continue;
 
         nextElements[index] = updated;
@@ -284,15 +301,23 @@ export const createElementActions: StateCreator<
 
   deleteElements: (ids, options) =>
     set(state => {
-      if (ids.length === 0) return state;
-      const idSet = new Set(ids);
+      if (state.readOnly || ids.length === 0) return state;
+      const idSet = new Set(ids.filter(id => !state.elementsById.get(id)?.locked));
 
       // Detach bindings for deleted shapes/arrows before removing elements.
-      let nextElements = unbindBindingsForDeletion(idSet, state.elements, state.elementsById);
+      const nextElements = unbindBindingsForDeletion(idSet, state.elements, state.elementsById);
 
       // Step 3: Filter out the deleted elements themselves
-      const finalElements = nextElements.filter(el => !idSet.has(el.id));
-      if (finalElements.length === state.elements.length) return state;
+      const remainingElements = nextElements.filter(el => !idSet.has(el.id));
+      if (remainingElements.length === state.elements.length) return state;
+
+      // Surviving elements can lose bindings. Give those edits a new version
+      // for collaboration and keep ID lookups in sync with the scene array.
+      const finalElements = remainingElements.map(element => {
+        const previous = state.elementsById.get(element.id);
+        return previous && previous !== element ? mutateElement(previous, element, { clearUndefined: true }) : element;
+      });
+      const nextMap = buildElementsById(finalElements);
 
       // Step 4: Invalidate caches, push history (unless the caller owns the
       // undo step — the eraser pushes once per stroke and deletes live per
@@ -300,8 +325,6 @@ export const createElementActions: StateCreator<
       idSet.forEach(id => invalidateElementCache(id));
 
       if (options?.skipHistory) {
-        const nextMap = new Map(state.elementsById);
-        idSet.forEach(id => nextMap.delete(id));
         return {
           elements: finalElements,
           elementsById: nextMap,
@@ -316,8 +339,6 @@ export const createElementActions: StateCreator<
         { past: state.past, future: state.future },
         state.elements
       );
-      const nextMap = new Map(state.elementsById);
-      idSet.forEach(id => nextMap.delete(id));
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
         elements: finalElements,
@@ -337,7 +358,7 @@ export const createElementActions: StateCreator<
 
   translateElements: (ids, dx, dy) =>
     set(state => {
-      if (ids.length === 0 || (dx === 0 && dy === 0)) return state;
+      if (state.readOnly || ids.length === 0 || (dx === 0 && dy === 0)) return state;
       if (!Number.isFinite(dx) || !Number.isFinite(dy)) return state;
       const idSet = new Set(ids);
 
@@ -390,7 +411,7 @@ export const createElementActions: StateCreator<
 
   applyStyleToElements: (ids, style) =>
     set(state => {
-      if (ids.length === 0) return state;
+      if (state.readOnly || ids.length === 0) return state;
       const idSet = new Set(ids);
       let changed = false;
       const nextElements = state.elements.map(el => {

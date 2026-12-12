@@ -66,25 +66,19 @@ describe('local canvas persistence limits', () => {
     if (result.ok) {
       expect(loadLocalCanvasFromStorage().elements).toHaveLength(12_000);
     } else {
-      const loaded = loadLocalCanvasFromStorage();
-      expect(loaded.elementsTruncated).toBe(true);
-      expect(loaded.totalElements).toBe(12_000);
-      expect(loaded.elements!.length).toBeLessThan(12_000);
+      expect(loadLocalCanvasFromStorage().elements).toBeNull();
     }
   });
 
-  it('flags a truncated payload instead of passing it off as complete', () => {
-    // Force truncation with elements far larger than the byte budget.
+  it('keeps the last complete save when the next scene exceeds the fallback budget', () => {
+    expect(saveLocalCanvasToStorage([element('last-good')], state).ok).toBe(true);
     const big = 'x'.repeat(4_000);
     const elements = Array.from({ length: 4_000 }, (_, index) => element(`b${index}`, big));
-    const result = saveLocalCanvasToStorage(elements, state);
-    expect(result.ok).toBe(false);
+    expect(saveLocalCanvasToStorage(elements, state).ok).toBe(false);
 
     const loaded = loadLocalCanvasFromStorage();
-    expect(loaded.elementsTruncated).toBe(true);
-    expect(loaded.totalElements).toBe(4_000);
-    expect(loaded.elements!.length).toBeGreaterThan(0);
-    expect(loaded.elements!.length).toBeLessThan(4_000);
+    expect(loaded.elements?.map(item => item.id)).toEqual(['last-good']);
+    expect(loaded.elementsTruncated).toBeUndefined();
   });
 
   it('never reports success while storing fewer elements than given', () => {

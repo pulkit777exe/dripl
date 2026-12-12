@@ -99,6 +99,30 @@ describe('usePointerMoveQueue', () => {
     expect(onPointerMove.mock.calls[0]![0]).toMatchObject({ clientX: 2, clientY: 2 });
   });
 
+  it('keeps the latest position for each finger in the same frame', () => {
+    const onPointerMove = vi.fn();
+    const { result } = renderHook(() => usePointerMoveQueue(onPointerMove, false));
+    const move = (pointerId: number, pointerType: 'touch' | 'pen', x: number) => ({
+      ...pointerEvent(x, 20),
+      pointerId,
+      pointerType,
+    });
+
+    act(() => {
+      result.current.handlePointerMove(move(1, 'touch', 50));
+      result.current.handlePointerMove(move(2, 'touch', 110));
+      result.current.handlePointerMove(move(3, 'pen', 80));
+      result.current.handlePointerMove(move(1, 'touch', 60));
+    });
+    runFrames();
+
+    expect(onPointerMove.mock.calls).toEqual([
+      [expect.objectContaining({ pointerId: 2, clientX: 110 })],
+      [expect.objectContaining({ pointerId: 3, clientX: 80 })],
+      [expect.objectContaining({ pointerId: 1, clientX: 60 })],
+    ]);
+  });
+
   it('preserves coalesced native samples for freehand gestures', () => {
     const onPointerMove = vi.fn();
     const { result } = renderHook(() => usePointerMoveQueue(onPointerMove, true));

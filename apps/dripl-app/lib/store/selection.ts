@@ -1,4 +1,5 @@
 import type { DriplElement } from '@dripl/common';
+import { getLegacyFrameId, getParentFrameId } from '@dripl/common/frame-membership';
 import { getElementBounds } from '@dripl/math/intersection';
 
 /**
@@ -9,7 +10,7 @@ import { getElementBounds } from '@dripl/math/intersection';
  * (pointer events) are untouched. Directly unit-testable.
  */
 
-/** Expand ids with every element sharing their groups. */
+/** Expand groups and include the children of selected frames. */
 export function expandSelectionWithGroups(
   ids: Set<string>,
   sceneElements: DriplElement[]
@@ -17,20 +18,43 @@ export function expandSelectionWithGroups(
   const expanded = new Set(ids);
   if (ids.size === 0) return expanded;
 
+  const frameIds = new Set<string>();
+  for (const element of sceneElements) {
+    if (element.type === 'frame' && !element.isDeleted) frameIds.add(element.id);
+  }
+
+  function getGroupId(element: DriplElement): string | undefined {
+    const legacyFrameId = getLegacyFrameId(element.groupId);
+    return legacyFrameId && frameIds.has(legacyFrameId) ? undefined : element.groupId;
+  }
+
   const groupIds = new Set<string>();
   sceneElements.forEach(element => {
-    if (ids.has(element.id) && element.groupId) {
-      groupIds.add(element.groupId);
-    }
+    const groupId = getGroupId(element);
+    if (ids.has(element.id) && groupId) groupIds.add(groupId);
   });
 
-  if (groupIds.size === 0) return expanded;
+  if (groupIds.size > 0) {
+    sceneElements.forEach(element => {
+      const groupId = getGroupId(element);
+      if (groupId && groupIds.has(groupId)) expanded.add(element.id);
+    });
+  }
 
-  sceneElements.forEach(element => {
-    if (element.groupId && groupIds.has(element.groupId)) {
-      expanded.add(element.id);
+  if ([...frameIds].some(id => expanded.has(id))) {
+    for (const element of sceneElements) {
+      const frameId = getParentFrameId(element);
+      if (
+        frameId &&
+        frameIds.has(frameId) &&
+        expanded.has(frameId) &&
+        !element.isDeleted &&
+        !element.locked
+      ) {
+        expanded.add(element.id);
+      }
     }
-  });
+  }
 
   return expanded;
 }

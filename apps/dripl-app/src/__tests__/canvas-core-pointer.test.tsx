@@ -1039,6 +1039,43 @@ describe('image tool', () => {
 });
 
 describe('frame hand-off', () => {
+  it('drags a selected frame and its children together', () => {
+    const frame = element('frame', { type: 'frame', x: 0, y: 0, width: 400, height: 400 });
+    const child = rect('child', 40, 40, { frameId: frame.id });
+    const { result } = setup(false, { elements: [frame, child], getElementsAtPosition: () => [frame] });
+
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(0, 0));
+      result.current.handlePointerMove(pointerEvent(40, 50));
+      result.current.handlePointerUp();
+    });
+
+    const { elementsById } = useCanvasStore.getState();
+    expect(elementsById.get('frame')).toMatchObject({ x: 40, y: 50 });
+    expect(elementsById.get('child')).toMatchObject({ x: 80, y: 90, frameId: frame.id });
+  });
+
+  it('detaches an independently dragged child on release and restores membership on undo', () => {
+    const frame = element('frame', { type: 'frame', x: 0, y: 0, width: 400, height: 400 });
+    const child = rect('child', 40, 40, { frameId: frame.id, groupId: 'independent' });
+    const { result } = setup(false, { elements: [frame, child], getElementsAtPosition: () => [child] });
+
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(40, 40));
+      result.current.handlePointerMove(pointerEvent(440, 40));
+    });
+    expect(useCanvasStore.getState().elementsById.get('child')?.frameId).toBe(frame.id);
+
+    act(() => result.current.handlePointerUp());
+    const after = useCanvasStore.getState();
+    expect(after.selectedIds).toEqual(new Set([child.id]));
+    expect(after.elementsById.get('frame')?.x).toBe(0);
+    expect(after.elementsById.get('child')).toMatchObject({ x: 440, frameId: undefined, groupId: 'independent' });
+
+    act(() => useCanvasStore.getState().undo());
+    expect(useCanvasStore.getState().elementsById.get('child')).toMatchObject({ x: 40, frameId: frame.id });
+  });
+
   it('hands a finished frame to the grouping pass and nothing else', () => {
     const frame = element('f', { type: 'frame', x: 0, y: 0 });
     const applyFrameGrouping = vi.fn<(f: DriplElement) => void>();

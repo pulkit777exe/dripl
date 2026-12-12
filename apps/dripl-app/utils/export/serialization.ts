@@ -114,16 +114,16 @@ export function importFromJson(
     return { elements: document.elements, dropped: document.dropped, partial: false };
   }
 
-  const ids = new Map<string, string>();
-  const merged = document.elements.map(element => {
-    const id = uuidv4();
-    ids.set(element.id, id);
-    return remapElementReferences({ ...element, id, updated: Date.now() }, ids);
-  });
-
-  // Resolve references after all IDs are known. This keeps arrows, labels,
-  // groups, and bound shapes connected when a file is merged into a scene.
-  const fullyRemapped = merged.map(element => remapElementReferences(element, ids));
+  const ids = new Map(document.elements.map(element => [element.id, uuidv4()]));
+  const groups = new Map(ids);
+  for (const element of document.elements) {
+    if (element.type === 'frame')
+      groups.set(`frame-${element.id}`, `frame-${ids.get(element.id)!}`);
+  }
+  const updated = Date.now();
+  const fullyRemapped = document.elements.map(element =>
+    remapElementReferences({ ...element, id: ids.get(element.id)!, updated }, ids, { groups })
+  );
   if (currentElements.length + fullyRemapped.length > MAX_IMPORT_ELEMENTS) {
     throw new Error('Merged scene would exceed the supported element limit');
   }

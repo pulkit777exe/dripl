@@ -230,6 +230,23 @@ describe('draft lifecycle', () => {
 });
 
 describe('tool-specific commits', () => {
+  it('commits a newly drawn shape into the topmost fully containing frame', () => {
+    const lower = { id: 'lower', type: 'frame' as const, x: 0, y: 0, width: 400, height: 400 };
+    const upper = { ...lower, id: 'upper', x: 25, y: 25 };
+    seed([lower, upper]);
+    const { result } = renderHook(() => useDrawingTools());
+
+    act(() => {
+      result.current.startDrawing({ x: 100, y: 100 }, 'rectangle', { shiftKey: false }, BASE);
+      result.current.updateDrawing({ x: 200, y: 200 }, { shiftKey: false, altKey: false });
+      result.current.finishDrawing();
+    });
+
+    const drawn = useCanvasStore.getState().elements.find(element => element.type === 'rectangle');
+    expect(drawn?.frameId).toBe('upper');
+    expect(DriplElementSchema.parse(drawn).frameId).toBe('upper');
+  });
+
   it.each([
     ['diamond', { x: 0, y: 0, width: 120, height: 60 }],
     ['line', { x: 0, y: 0, width: 120, height: 60 }],

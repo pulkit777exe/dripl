@@ -104,7 +104,12 @@ describe('Google OAuth routes', () => {
     fetchMock.mockImplementation(async (url: string) => {
       if (String(url) === TOKEN_ENDPOINT) return jsonResponse({ id_token: 'google-id-token' });
       if (String(url) === `${API_ORIGIN}/api/auth/google`) {
-        return jsonResponse({ sessionToken: 'dripl-session-token' });
+        const response = jsonResponse({ user: { id: 'u', email: 'e', name: null, image: null } });
+        response.headers.append(
+          'set-cookie',
+          'dripl-session=dripl-session-token; Path=/; HttpOnly; SameSite=Lax'
+        );
+        return response;
       }
       return jsonResponse({ error: `unexpected upstream call: ${String(url)}` }, 500);
     });
@@ -412,19 +417,15 @@ describe('Google OAuth routes', () => {
     expect(setCookie(response, 'dripl-session')).toContain('dripl-session-token');
   });
 
-  it('sets a readable, same-site, 7-day session cookie', async () => {
+  it('sets an HttpOnly, same-site, 7-day session cookie', async () => {
     const response = await callbackRoute.GET(goodCallbackRequest());
 
     const cookie = setCookie(response, 'dripl-session') ?? '';
-    // Regression: `httpOnly: false` is load-bearing — the client reads this token
-    // and sends it as `Authorization` to http-server. `HttpOnly` here silently
-    // signs every cross-origin request out, with no error anywhere.
-    expect(cookie).not.toContain('HttpOnly');
-    // Regression: `SameSite=Lax` on a cookie that is also sent cross-origin as a
-    // header. `Strict` would break the http-server calls the app depends on.
+    expect(cookie).toContain('HttpOnly');
     expect(cookie).toContain('SameSite=lax');
     expect(cookie).toContain('Max-Age=604800');
     expect(cookie).toContain('Path=/');
+    expect(response.headers.get('location')).not.toContain('dripl-session-token');
   });
 
   it('marks the session cookie Secure when the request arrived over https', async () => {

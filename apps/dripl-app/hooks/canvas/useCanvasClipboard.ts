@@ -1,134 +1,211 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useCallback, useEffect } from 'react';
+import { toast } from 'sonner';
 import { v4 as uuidv4 } from 'uuid';
 import { useCanvasStore } from '@/lib/store';
-import type { DriplElement } from '@dripl/common';
+import { CanvasContentSchema, MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
+import { normalizeLegacyArrowBindings } from '@dripl/common/arrow-binding';
 import { loadImage, uploadImageToServer } from '@/utils/tools/image';
-import { generateFractionalIndexAfterAll } from '@/lib/store/helpers';
+import { createTextElement } from '@/utils/tools/text';
+import { remapElementReferences } from '@/utils/export/normalize';
+
+function copyableSelection(): DriplElement[] {
+  const { elements, selectedIds, expandSelectionWithGroups } = useCanvasStore.getState();
+  const selected = expandSelectionWithGroups(selectedIds, elements);
+  const ids = new Set(selected);
+  for (const element of elements) {
+    if (!selected.has(element.id)) continue;
+    if (element.labelId) ids.add(element.labelId);
+    for (const ref of element.boundElements ?? []) {
+      if (ref.type === 'text') ids.add(ref.id);
+    }
+  }
+  return elements.filter(element => ids.has(element.id) && !element.isDeleted);
+}
+
+function insertCopies(elements: DriplElement[], center = false) {
+  const state = useCanvasStore.getState();
+  if (state.readOnly || elements.length === 0) return;
+  if (elements.length > MAX_SCENE_ELEMENTS - state.elements.length) {
+    toast.error('This paste exceeds the canvas element limit.');
+    return;
+  }
+
+  const ids = new Map(elements.map(element => [element.id, uuidv4()]));
+  const groups = new Map<string, string>();
+  for (const element of elements) {
+    if (element.type === 'frame')
+      groups.set(`frame-${element.id}`, `frame-${ids.get(element.id)!}`);
+    if (element.groupId && !groups.has(element.groupId)) groups.set(element.groupId, uuidv4());
+  }
+  let dx = 10;
+  let dy = 10;
+  if (center) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const element of elements) {
+      minX = Math.min(minX, element.x);
+      minY = Math.min(minY, element.y);
+      maxX = Math.max(maxX, element.x + element.width);
+      maxY = Math.max(maxY, element.y + element.height);
+    }
+    dx = (window.innerWidth / 2 - state.panX) / state.zoom - (minX + maxX) / 2;
+    dy = (window.innerHeight / 2 - state.panY) / state.zoom - (minY + maxY) / 2;
+  }
+  const copies = elements.map(element =>
+    remapElementReferences(
+      {
+        ...element,
+        id: ids.get(element.id)!,
+        x: element.x + dx,
+        y: element.y + dy,
+        version: undefined,
+        versionNonce: undefined,
+        updated: undefined,
+        fractionalIndex: undefined,
+      },
+      ids,
+      { dropExternal: true, groups }
+    )
+  );
+
+  state.addElements(copies);
+  state.setSelectedIds(new Set(copies.map(element => element.id)));
+}
+
+function pasteText(text: string) {
+  if (!text.trim()) return;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(text);
+  } catch {
+    // Ordinary text is also a valid clipboard payload.
+  }
+  if (Array.isArray(decoded) && decoded.length === 0) return;
+  if (
+    Array.isArray(decoded) &&
+    decoded.some(item => item && typeof item === 'object' && 'type' in item)
+  ) {
+    const parsed = CanvasContentSchema.safeParse(decoded.map(normalizeLegacyArrowBindings));
+    if (!parsed.success || new Set(parsed.data.map(el => el.id)).size !== parsed.data.length) {
+      toast.error('The clipboard contains an invalid Dripl drawing.');
+      return;
+    }
+    insertCopies(
+      (parsed.data as DriplElement[]).filter(element => !element.isDeleted),
+      true
+    );
+    return;
+  }
+  if (text.length > 10000) {
+    toast.error('Pasted text can contain up to 10,000 characters.');
+    return;
+  }
+
+  const { currentStrokeColor } = useCanvasStore.getState();
+  const element = createTextElement(
+    { position: { x: 0, y: 0 }, text, fontSize: 20, fontFamily: 'sans-serif' },
+    { id: uuidv4(), strokeColor: currentStrokeColor, opacity: 1 }
+  );
+  if (element.width > 50000 || element.height > 50000) {
+    toast.error('The pasted text is too large for a single text box.');
+    return;
+  }
+  insertCopies([element], true);
+}
+
+async function pasteImage(file: File) {
+  const { fileId, roomId, readOnly } = useCanvasStore.getState();
+  if (readOnly) return;
+  try {
+    const src = await uploadImageToServer(file);
+    const image = await loadImage(src);
+    const current = useCanvasStore.getState();
+    if (current.fileId !== fileId || current.roomId !== roomId) return;
+    insertCopies(
+      [
+        {
+          id: uuidv4(),
+          type: 'image',
+          x: 0,
+          y: 0,
+          width: image.displayWidth,
+          height: image.displayHeight,
+          src,
+          opacity: 1,
+        },
+      ],
+      true
+    );
+  } catch {
+    toast.error('Could not paste the image. Try inserting it from a file.');
+  }
+}
 
 export function useCanvasClipboard() {
-  const addElement = useCanvasStore(state => state.addElement);
   const setSelectedIds = useCanvasStore(state => state.setSelectedIds);
 
   const duplicateSelection = useCallback(() => {
-    const state = useCanvasStore.getState();
-    const { selectedIds, elements } = state;
-    if (selectedIds.size === 0) return;
-
-    const selectedElements = elements.filter(element => selectedIds.has(element.id));
-    const currentElements = useCanvasStore.getState().elements;
-    let baseIndex = currentElements.length;
-    const copies = selectedElements.map(element => {
-      const fractionalIndex = generateFractionalIndexAfterAll(currentElements.slice(0, baseIndex));
-      baseIndex++;
-      return {
-        ...element,
-        id: uuidv4(),
-        x: element.x + 10,
-        y: element.y + 10,
-        fractionalIndex,
-      };
-    });
-    useCanvasStore.getState().addElements(copies);
-    setSelectedIds(new Set(copies.map(element => element.id)));
-    return;
-  }, [setSelectedIds]);
+    insertCopies(copyableSelection());
+  }, []);
 
   const copySelectedToClipboard = useCallback(async () => {
-    const state = useCanvasStore.getState();
-    const { selectedIds, elements } = state;
-    if (selectedIds.size === 0) return;
-
-    const selectedElements = elements.filter(element => selectedIds.has(element.id));
+    const elements = copyableSelection();
+    if (!elements.length) return;
     try {
-      await navigator.clipboard.writeText(JSON.stringify(selectedElements));
+      await navigator.clipboard.writeText(JSON.stringify(elements));
     } catch {
-      // Clipboard API not available or denied
+      toast.error('Could not copy to the clipboard. Check your browser permissions.');
     }
   }, []);
 
   const pasteFromClipboard = useCallback(async () => {
-    const state = useCanvasStore.getState();
-    const { selectedIds, elements } = state;
-
-    if (selectedIds.size > 0) {
-      const selectedElements = elements.filter(element => selectedIds.has(element.id));
-      const currentElements = useCanvasStore.getState().elements;
-      let baseIndex = currentElements.length;
-      const copies = selectedElements.map(element => {
-        const fractionalIndex = generateFractionalIndexAfterAll(
-          currentElements.slice(0, baseIndex)
-        );
-        baseIndex++;
-        return {
-          ...element,
-          id: uuidv4(),
-          x: element.x + 10,
-          y: element.y + 10,
-          fractionalIndex,
-        };
-      });
-      useCanvasStore.getState().addElements(copies);
-      setSelectedIds(new Set(copies.map(element => element.id)));
-      return;
-    }
-
-    if (typeof navigator.clipboard.read === 'function') {
-      try {
+    if (useCanvasStore.getState().readOnly) return;
+    try {
+      if (typeof navigator.clipboard?.read === 'function') {
         const items = await navigator.clipboard.read();
-        for (const item of items) {
-          if (item.types.includes('image/png')) {
-            const blob = await item.getType('image/png');
-            const file = new File([blob], 'clipboard-image.png', { type: 'image/png' });
-
-            // Upload to server and get URL
-            const imageUrl = await uploadImageToServer(file);
-            const imageResult = await loadImage(imageUrl);
-
-            const element: DriplElement = {
-              id: uuidv4(),
-              type: 'image',
-              x: 0,
-              y: 0,
-              width: imageResult.displayWidth,
-              height: imageResult.displayHeight,
-              strokeColor: 'transparent',
-              backgroundColor: 'transparent',
-              strokeWidth: 0,
-              opacity: 1,
-              src: imageUrl,
-            };
-            addElement(element);
-            return;
-          }
-
-          if (item.types.includes('text/plain')) {
-            const textBlob = await item.getType('text/plain');
-            const text = await textBlob.text();
-            try {
-              const parsed = JSON.parse(text) as DriplElement[];
-              if (Array.isArray(parsed) && parsed.length > 0) {
-                const copies = parsed.map(el => ({
-                  ...el,
-                  id: uuidv4(),
-                  x: (el.x ?? 0) + 10,
-                  y: (el.y ?? 0) + 10,
-                }));
-                useCanvasStore.getState().addElements(copies);
-                setSelectedIds(new Set(copies.map(el => el.id)));
-                return;
-              }
-            } catch {
-              // Not JSON elements, treat as text element
-            }
-          }
+        const image = items.find(item => item.types.includes('image/png'));
+        if (image) {
+          const blob = await image.getType('image/png');
+          await pasteImage(new File([blob], 'clipboard-image.png', { type: blob.type }));
+          return;
         }
-      } catch {
-        // Clipboard API not available or denied
+        const plain = items.find(item => item.types.includes('text/plain'));
+        if (plain) pasteText(await (await plain.getType('text/plain')).text());
+        return;
       }
+      pasteText(await navigator.clipboard.readText());
+    } catch {
+      toast.error('Clipboard access was blocked. Use your keyboard shortcut to paste.');
     }
-  }, [addElement, setSelectedIds]);
+  }, []);
+
+  useEffect(() => {
+    const onPaste = (event: ClipboardEvent) => {
+      const target = event.target;
+      if (
+        event.defaultPrevented ||
+        useCanvasStore.getState().readOnly ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable || target.closest('input, textarea, select, [role="dialog"]')))
+      ) {
+        return;
+      }
+      const clipboard = event.clipboardData;
+      if (!clipboard) return;
+      const image = Array.from(clipboard.files).find(file => file.type.startsWith('image/'));
+      const text = clipboard.getData('text/plain');
+      if (!image && !text) return;
+      event.preventDefault();
+      if (image) void pasteImage(image);
+      else pasteText(text);
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
 
   const findOnCanvas = useCallback(
     (query: string): number => {

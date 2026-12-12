@@ -194,7 +194,6 @@ function armRotate(
     interaction.rotating = true;
     interaction.historyPushed = false;
     interaction.rotateStartAngle = 0;
-    interaction.rotateInitialAngle = 0;
     interaction.rotateInitialEl = structuredClone(
       useCanvasStore.getState().elementsById.get(elementId)!
     );
@@ -304,14 +303,18 @@ describe('delete coordination (characterization)', () => {
       endBinding: { elementId: 'box', fixedPoint: { x: 0, y: 0.5 }, mode: 'orbit' },
     });
     seed([shape, ar]);
+    const version = useCanvasStore.getState().elementsById.get('ar')?.version ?? 0;
 
     act(() => {
       useCanvasStore.getState().deleteElements(['box']);
     });
 
-    const arrowAfter = useCanvasStore.getState().elementsById.get('ar') as LinearElement;
+    const store = useCanvasStore.getState();
+    const arrowAfter = store.elementsById.get('ar') as LinearElement;
     expect(arrowAfter).toBeDefined();
     expect(arrowAfter.isDeleted).toBeFalsy();
-    expect(arrowAfter.endBinding).toBeNull();
+    expect(arrowAfter.endBinding).toBeUndefined();
+    expect(arrowAfter.version).toBe(version + 1);
+    expect(store.elements.find(element => element.id === 'ar')).toBe(arrowAfter);
   });
 });

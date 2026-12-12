@@ -106,6 +106,30 @@ describe('HelpModal', () => {
     expect(screen.queryByRole('heading', { name: 'Help' })).not.toBeInTheDocument();
   });
 
+  it('loops focus inside the dialog and returns it when dismissed with Escape', () => {
+    const { getByRole } = render(<button type="button">Open help</button>);
+    const opener = getByRole('button', { name: 'Open help' });
+    opener.focus();
+    const { onClose, rerender } = openHelp();
+
+    const close = screen.getByRole('button', { name: 'Close help' });
+    const link = screen.getByRole('link', { name: 'Dripl on GitHub' });
+    fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
+    expect(link).toHaveFocus();
+    fireEvent.keyDown(link, { key: 'Tab' });
+    expect(close).toHaveFocus();
+
+    fireEvent.keyDown(close, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    rerender(<HelpModal isOpen={false} onClose={onClose} />);
+    act(() => {
+      vi.advanceTimersByTime(300);
+    });
+    expect(opener).toHaveFocus();
+  });
+
   it('does not close when the dialog body is clicked', () => {
     const { onClose } = openHelp();
     fireEvent.click(screen.getByRole('heading', { name: 'Keyboard shortcuts' }));
@@ -113,22 +137,6 @@ describe('HelpModal', () => {
   });
 });
 
-/**
- * The help modal is the user-facing documentation for the shortcut table, so a
- * drift between the two is a real defect: the user presses what the modal
- * promises and nothing happens.
- *
- * Four rows are known to be wrong today. They are pinned here rather than
- * fixed, because each has two defensible resolutions (change the binding, or
- * change the documentation) and that is a product call:
- *
- *   "Cut — Ctrl+X"          → no cut binding exists at all (resolve: null)
- *   "Zoom in — Ctrl + +"    → zoom is the bare '+', not Ctrl+'+'
- *   "Zoom out — Ctrl + -"   → zoom is the bare '-', not Ctrl+'-'
- *   "Reset zoom — Ctrl+0"   → Ctrl+0 is fit-to-screen; reset is Ctrl+Shift+H
- *
- * Every other documented shortcut is verified below against the resolver.
- */
 describe('HelpModal shortcut accuracy', () => {
   it('documents shortcuts the resolver actually binds', () => {
     openHelp();
@@ -142,37 +150,19 @@ describe('HelpModal shortcut accuracy', () => {
       ['Undo', 'undo'],
       ['Redo', 'redo'],
       ['Fit to screen', 'fit'],
+      ['Zoom in', 'zoom-in'],
+      ['Zoom out', 'zoom-out'],
+      ['Reset view', 'reset-view'],
       ['Toggle grid', 'toggle-grid'],
     ];
 
     for (const [label, expectedKind] of accurate) {
       // Resolve from the shortcut text rendered next to the label.
       const shortcut = readShortcut(label);
-      expect(resolveHelpShortcut(shortcut)).toBe(expectedKind);
+      for (const key of shortcut.split(' or ')) expect(resolveHelpShortcut(key)).toBe(expectedKind);
     }
   });
 
-  it('lists the four known-inaccurate shortcuts', () => {
-    openHelp();
-    // Pinned so the drift stays visible and is re-checked whenever the
-    // binding table changes.
-    expect(readShortcut('Cut')).toBe('Ctrl+X');
-    expect(resolveHelpShortcut(readShortcut('Cut'))).toBeNull();
-
-    // Documented as Ctrl + +, but the binding is the bare key.
-    expect(readShortcut('Zoom in')).toBe('Ctrl + +');
-    expect(resolveHelpShortcut(readShortcut('Zoom in'))).toBeNull();
-    expect(resolveHelpShortcut('+')).toBe('zoom-in');
-
-    expect(readShortcut('Zoom out')).toBe('Ctrl + -');
-    expect(resolveHelpShortcut(readShortcut('Zoom out'))).toBeNull();
-    expect(resolveHelpShortcut('-')).toBe('zoom-out');
-
-    // Documented as Ctrl+0, but Ctrl+0 is fit-to-screen; reset is Ctrl+Shift+H.
-    expect(readShortcut('Reset zoom')).toBe('Ctrl+0');
-    expect(resolveHelpShortcut(readShortcut('Reset zoom'))).toBe('fit');
-    expect(resolveHelpShortcut('Ctrl+Shift+H')).toBe('reset-view');
-  });
 });
 
 /**

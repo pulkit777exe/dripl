@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, renderHook, act, waitFor } from '@testing-library/react';
+import { DriplElementSchema, type DriplElement } from '@dripl/common';
+import { recoverRoomDraft, saveRoomDraft } from '@/lib/collab/roomDraft';
+import { LOCAL_CANVAS_STORAGE_KEYS } from '@/utils/localCanvasStorage';
 
 /**
  * `AuthContext` is the app's session authority: every protected route and every
@@ -282,6 +285,40 @@ describe('AuthProvider logout', () => {
 
     expect(result.current.user).toBeNull();
     expect(push).toHaveBeenCalledWith('/');
+  });
+
+  it('clears this tab’s room drafts while preserving guest scratch work', async () => {
+    const { result } = await mount();
+    const scope = { roomId: 'room-1', userId: USER.id };
+    const otherScope = { roomId: 'room-2', userId: 'another-user' };
+    const shape = DriplElementSchema.parse({
+      id: 'rectangle',
+      type: 'rectangle',
+      x: 0,
+      y: 0,
+      width: 50,
+      height: 50,
+    }) as DriplElement;
+    saveRoomDraft(scope, [], [shape]);
+    saveRoomDraft(otherScope, [], [shape]);
+    expect(recoverRoomDraft(scope, [])).toHaveLength(1);
+    expect(recoverRoomDraft(otherScope, [])).toHaveLength(1);
+
+    const guestKey = LOCAL_CANVAS_STORAGE_KEYS.STRUCTURED;
+    const guestScene = JSON.stringify({ elements: [shape] });
+    localStorage.setItem(guestKey, guestScene);
+    try {
+      await act(async () => {
+        await result.current.logout();
+      });
+
+      expect(recoverRoomDraft(scope, [])).toBeUndefined();
+      expect(recoverRoomDraft(otherScope, [])).toBeUndefined();
+      expect(localStorage.getItem(guestKey)).toBe(guestScene);
+    } finally {
+      sessionStorage.clear();
+      localStorage.removeItem(guestKey);
+    }
   });
 
   it('still propagates the failure after signing out', async () => {

@@ -424,12 +424,100 @@ html.dark {
   border-color: var(--color-toolbar-border);
   box-shadow: var(--shadow-canvas-chrome);
   backdrop-filter: blur(8px);
-  scrollbar-width: none;
-  -ms-overflow-style: none;
 }
 
-.canvas-toolbar-shell::-webkit-scrollbar {
-  display: none;
+.canvas-toolbar-rail {
+  scrollbar-width: thin;
+  overscroll-behavior-inline: contain;
+  touch-action: pan-x pinch-zoom;
+}
+
+.canvas-tool-button {
+  display: inline-grid;
+  place-items: center;
+}
+
+.canvas-dialog-overlay {
+  padding-block: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-bottom));
+  padding-inline: max(1rem, env(safe-area-inset-left)) max(1rem, env(safe-area-inset-right));
+}
+
+.canvas-dialog-content {
+  min-width: 0;
+  min-height: 0;
+}
+
+@layer components {
+  .canvas-dialog-content {
+    max-height: 100%;
+    overflow-y: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .canvas-tool-button,
+  .canvas-tool-menu [role='menuitem'] {
+    min-height: 44px;
+  }
+
+  .canvas-tool-button {
+    min-width: 44px;
+  }
+}
+
+/* Leave the drawing surface reachable between the separately hit-tested controls. */
+.canvas-bottom-dock {
+  position: absolute;
+  z-index: 20;
+  inset-inline: max(0.5rem, env(safe-area-inset-left)) max(0.5rem, env(safe-area-inset-right));
+  bottom: max(0.5rem, env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.canvas-bottom-dock > * {
+  pointer-events: auto;
+}
+
+.canvas-bottom-dock > [role='group'] {
+  justify-self: start;
+  pointer-events: none;
+}
+
+.canvas-bottom-dock > [role='group'] > * {
+  pointer-events: auto;
+}
+
+.canvas-bottom-dock-return,
+.canvas-bottom-dock-status {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  justify-self: center;
+}
+
+.canvas-bottom-dock-status {
+  justify-self: end;
+}
+
+@media (min-width: 48rem) {
+  .canvas-bottom-dock {
+    inset-inline: max(1.5rem, env(safe-area-inset-left)) max(1.5rem, env(safe-area-inset-right));
+    bottom: max(1.5rem, env(safe-area-inset-bottom));
+  }
+
+  .canvas-bottom-dock-return {
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    transform: translateX(-50%);
+  }
+
+  .canvas-bottom-dock-status {
+    grid-column: 2;
+  }
 }
 
 /* Keep keyboard focus visible without changing the pointer-only canvas chrome. */
@@ -445,7 +533,10 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-.canvas-surface:focus-visible {
+.canvas-surface:focus-visible,
+.canvas-toolbar-shell button:focus-visible,
+.canvas-chrome-group button:focus-visible,
+.canvas-tool-menu button:focus-visible {
   outline-offset: -3px;
 }
 

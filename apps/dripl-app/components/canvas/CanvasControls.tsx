@@ -19,7 +19,7 @@ export function CanvasControls() {
 
   return (
     <div
-      className="flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 z-100"
+      className="flex min-w-0 max-w-full flex-wrap items-center gap-2 z-100"
       role="group"
       aria-label="Canvas controls"
     >
@@ -31,7 +31,7 @@ export function CanvasControls() {
               marqueeSelectionMode === 'intersecting' ? 'contained' : 'intersecting'
             )
           }
-          className="p-2.5 hover:bg-tool-hover-bg transition-colors text-tool-inactive-text hover:text-tool-hover-text"
+          className="canvas-tool-button p-2.5 hover:bg-tool-hover-bg transition-colors text-tool-inactive-text hover:text-tool-hover-text"
           title={`Marquee selection: ${marqueeSelectionMode}`}
           aria-label={`Marquee selection: ${marqueeSelectionMode}`}
           aria-pressed={marqueeSelectionMode === 'contained'}
@@ -44,7 +44,7 @@ export function CanvasControls() {
         <button
           type="button"
           onClick={handleZoomOut}
-          className="p-2.5 hover:bg-tool-hover-bg transition-colors text-tool-inactive-text hover:text-tool-hover-text"
+          className="canvas-tool-button p-2.5 hover:bg-tool-hover-bg transition-colors text-tool-inactive-text hover:text-tool-hover-text"
           title="Zoom Out (-)"
           aria-label="Zoom out"
           aria-keyshortcuts="-"
@@ -62,7 +62,7 @@ export function CanvasControls() {
         <button
           type="button"
           onClick={handleZoomIn}
-          className="p-2.5 hover:bg-tool-hover-bg transition-colors text-tool-inactive-text hover:text-tool-hover-text"
+          className="canvas-tool-button p-2.5 hover:bg-tool-hover-bg transition-colors text-tool-inactive-text hover:text-tool-hover-text"
           title="Zoom In (+)"
           aria-label="Zoom in"
           aria-keyshortcuts="+"
@@ -76,7 +76,7 @@ export function CanvasControls() {
           type="button"
           onClick={undo}
           disabled={readOnly || !canUndo}
-          className="p-2.5 hover:bg-tool-hover-bg transition-colors disabled:opacity-50 text-tool-inactive-text hover:text-tool-hover-text"
+          className="canvas-tool-button p-2.5 hover:bg-tool-hover-bg transition-colors disabled:opacity-50 text-tool-inactive-text hover:text-tool-hover-text"
           title="Undo (Ctrl+Z)"
           aria-label="Undo"
           aria-keyshortcuts="Control+Z Meta+Z"
@@ -88,7 +88,7 @@ export function CanvasControls() {
           type="button"
           onClick={redo}
           disabled={readOnly || !canRedo}
-          className="p-2.5 hover:bg-tool-hover-bg transition-colors disabled:opacity-50 text-tool-inactive-text hover:text-tool-hover-text"
+          className="canvas-tool-button p-2.5 hover:bg-tool-hover-bg transition-colors disabled:opacity-50 text-tool-inactive-text hover:text-tool-hover-text"
           title="Redo (Ctrl+Shift+Z)"
           aria-label="Redo"
           aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z"

@@ -294,8 +294,13 @@ describe('routeCollabMessage — legacy scene-update receiver', () => {
     expect(handled).toBe(true);
     // A merge, not a replacement: everything is reported as *added* and no
     // delete is implied, so nothing local is dropped by an init packet.
-    expect(vi.mocked(ctx.onRemoteElementsRef.current)).toHaveBeenCalledWith([el('remote')], [], []);
-    expect(ctx.prevElementsRef.current).toBe(useCanvasStore.getState().elements);
+    expect(vi.mocked(ctx.onRemoteElementsRef.current)).toHaveBeenCalledWith(
+      [el('remote')],
+      [],
+      [],
+      []
+    );
+    expect(ctx.prevElementsRef.current).toEqual([el('remote')]);
   });
 
   it('merges an update packet the same way', () => {
@@ -313,12 +318,10 @@ describe('routeCollabMessage — legacy scene-update receiver', () => {
     expect(vi.mocked(ctx.onRemoteElementsRef.current)).toHaveBeenCalledWith(
       [el('remote', 2)],
       [],
+      [],
       []
     );
-    // The baseline is *replaced* by the store's scene even though the packet was
-    // treated as a delta, so identity does not survive the hop.
-    expect(ctx.prevElementsRef.current).not.toBe(baseline);
-    expect(ctx.prevElementsRef.current).toBe(useCanvasStore.getState().elements);
+    expect(ctx.prevElementsRef.current).toEqual([el('local'), el('remote', 2)]);
   });
 
   it('treats an empty legacy packet as handled without touching the merge', () => {
@@ -329,7 +332,7 @@ describe('routeCollabMessage — legacy scene-update receiver', () => {
     expect(routeCollabMessage({ type: 'scene-update', subtype: 'update', elements: [] }, ctx)).toBe(
       true
     );
-    // The legacy path always refreshes the baseline, even for an empty batch.
-    expect(ctx.prevElementsRef.current).not.toBe(baseline);
+    expect(ctx.prevElementsRef.current).toBe(baseline);
+    expect(ctx.onRemoteElementsRef.current).not.toHaveBeenCalled();
   });
 });

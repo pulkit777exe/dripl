@@ -11,6 +11,7 @@ import { useGestureLocks } from './useGestureLocks';
 interface UseCanvasSyncOptions {
   roomSlug: string | null;
   shareToken?: string | null;
+  preserveEncryptedBootstrap?: boolean;
   displayName: string | null;
   elements: DriplElement[];
 }
@@ -31,6 +32,7 @@ interface UseCanvasSyncOptions {
 export function useCanvasSync({
   roomSlug,
   shareToken = null,
+  preserveEncryptedBootstrap = false,
   displayName,
   elements,
 }: UseCanvasSyncOptions) {
@@ -38,16 +40,19 @@ export function useCanvasSync({
 
   const suppressRemoteBroadcastRef = useRef(false);
   const hasReceivedInitialSyncRef = useRef(false);
+  const hasReceivedLiveSceneRef = useRef(false);
   // Frontend tombstones: ids are scoped to one room scene. A stale remote
   // add/update for a deleted id is ignored instead of resurrecting it.
   const tombstonesRef = useRef(createTombstoneStore());
-  const knownIdsRef = useRef<Set<string> | null>(null);
+  const knownElementsRef = useRef<Map<string, DriplElement> | null>(null);
 
   useEffect(() => {
     hasReceivedInitialSyncRef.current = false;
+    hasReceivedLiveSceneRef.current = false;
     suppressRemoteBroadcastRef.current = false;
     tombstonesRef.current.clear();
-    knownIdsRef.current = null;
+    knownElementsRef.current = null;
+    if (roomSlug) useCanvasStore.getState().clearHistory();
   }, [roomSlug, shareToken]);
 
   // Gesture-lock guard for remote reconciliation. The collab callbacks are
@@ -68,36 +73,33 @@ export function useCanvasSync({
     displayName,
     shareToken,
     onFullSync: remoteElements => {
+      const preserveRemoteHistory = hasReceivedInitialSyncRef.current;
       hasReceivedInitialSyncRef.current = true;
       suppressRemoteBroadcastRef.current = true;
-      // A share page's scene comes from the capability link, and for an
-      // encrypted share it exists nowhere else: the server stores only the
-      // AES-GCM envelope, so that room's authoritative snapshot is legitimately
-      // empty (ws-server's `parseStoredElements` finds no `elements` array in an
-      // envelope). An empty snapshot there is "this room has no server-side
-      // plaintext scene", not "the owner deleted everything", and adopting it
-      // replaced a decrypted canvas the recipient could already see with a
-      // blank one. The same shape arrives when the join is served by an
-      // instance whose room holds nothing for this id.
-      //
-      // So: keep the link's scene for that one case, and keep the known-id
-      // baseline in step with what is actually on screen — tombstoning the ids
-      // we are holding would make `reconcileScene` discard every later remote
-      // edit to them. Any non-empty snapshot still wins, so live collaboration
-      // and the authoritative-sync contract are unchanged.
       const localElements = useCanvasStore.getState().elements;
+      // Legacy encrypted-only rows can bootstrap from the decrypted scene
+      // until we see live data. A plaintext or established live room can be
+      // intentionally empty, including after deleting every element remotely.
       const keepShareScene =
-        shareToken !== null && remoteElements.length === 0 && localElements.length > 0;
-      const nextIds = new Set((keepShareScene ? localElements : remoteElements).map(el => el.id));
-      const prevIds = knownIdsRef.current;
-      if (prevIds) {
-        for (const id of prevIds) {
-          if (!nextIds.has(id)) tombstonesRef.current.add(id);
-        }
+        preserveEncryptedBootstrap &&
+        !hasReceivedLiveSceneRef.current &&
+        remoteElements.length === 0 &&
+        localElements.length > 0;
+      if (!keepShareScene) hasReceivedLiveSceneRef.current = true;
+      const next = new Map(
+        (keepShareScene ? localElements : remoteElements).map(element => [element.id, element])
+      );
+      const previous = knownElementsRef.current;
+      if (previous) {
+        tombstonesRef.current.add(
+          [...previous.keys()].filter(id => !next.has(id)),
+          previous
+        );
       }
-      knownIdsRef.current = nextIds;
+      tombstonesRef.current.forget(next.keys());
+      knownElementsRef.current = next;
       if (!keepShareScene) {
-        setElements(remoteElements, { skipHistory: true });
+        setElements(remoteElements, { skipHistory: true, preserveRemoteHistory });
       }
     },
     onRemoteElements: (added, updated, deleted, moved) => {
@@ -112,10 +114,14 @@ export function useCanvasSync({
         isLocked: id => isGestureLockedRef.current(id),
         tombstones: tombstonesRef.current,
       });
-      if (appliedDeleted.length > 0) tombstonesRef.current.add(appliedDeleted);
+      if (appliedDeleted.length > 0) tombstonesRef.current.add(appliedDeleted, state.elementsById);
       if (changed) {
+        hasReceivedLiveSceneRef.current = true;
         suppressRemoteBroadcastRef.current = true;
-        state.setElements(Array.from(nextById.values()), { skipHistory: true });
+        state.setElements(Array.from(nextById.values()), {
+          skipHistory: true,
+          preserveRemoteHistory: true,
+        });
       }
     },
   });
@@ -133,19 +139,20 @@ export function useCanvasSync({
       suppressRemoteBroadcastRef.current = false;
       // Remote-applied change: refresh the baseline without tombstoning.
       // Remote deletes are recorded via appliedDeleted in onRemoteElements.
-      knownIdsRef.current = new Set(elements.map(el => el.id));
+      knownElementsRef.current = new Map(elements.map(el => [el.id, el]));
       return;
     }
     // Local change: ids that vanished since the last baseline are local
     // deletes — tombstone them so a racing remote add cannot resurrect them.
-    const prevIds = knownIdsRef.current;
-    const nextIds = new Set(elements.map(el => el.id));
-    if (prevIds) {
-      for (const id of prevIds) {
-        if (!nextIds.has(id)) tombstonesRef.current.add(id);
-      }
+    const previous = knownElementsRef.current;
+    const next = new Map(elements.map(element => [element.id, element]));
+    if (previous) {
+      tombstonesRef.current.add(
+        [...previous.keys()].filter(id => !next.has(id)),
+        previous
+      );
     }
-    knownIdsRef.current = nextIds;
+    knownElementsRef.current = next;
     broadcastElements(elements);
   }, [broadcastElements, elements, roomSlug]);
 

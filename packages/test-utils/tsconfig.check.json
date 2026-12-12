@@ -12,6 +12,7 @@
       "@dripl/common/types/user": ["../common/src/types/user.ts"],
       "@dripl/common/schemas": ["../common/src/schemas.ts"],
       "@dripl/common/arrow-binding": ["../common/src/arrow-binding.ts"],
+      "@dripl/common/frame-membership": ["../common/src/frame-membership.ts"],
       "@dripl/common/cascade-delete": ["../common/src/cascade-delete.ts"],
       "@dripl/common/reconciliation": ["../common/src/reconciliation.ts"]
     },

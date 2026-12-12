@@ -1,8 +1,8 @@
 import type { DriplElement, MovedElement } from '@dripl/common';
+import { repairBindings } from '@dripl/common/arrow-binding';
 import { shouldAcceptElement } from '@dripl/common/reconciliation';
 import { normalizeElement } from '@/utils/canvasUtils';
 import { ensureFractionalIndexes, buildElementsById } from '@/lib/store/helpers';
-import { repairFractionalIndexes, sortElementsByZIndex } from '@/utils/zIndexUtils';
 import type { TombstoneFilter } from '@/lib/collab/tombstones';
 
 /**
@@ -27,8 +27,7 @@ export function restoreElements(raw: unknown): DriplElement[] {
       }
     })
     .filter((el): el is DriplElement => el !== null);
-  const withIndexes = ensureFractionalIndexes(normalized);
-  return sortElementsByZIndex(repairFractionalIndexes(withIndexes));
+  return ensureFractionalIndexes(repairBindings(normalized));
 }
 
 /** Serialize a scene for storage/transport (whole-payload JSON). */
@@ -247,12 +246,13 @@ export interface ReconcileOutput {
 export function reconcileScene(input: ReconcileInput): ReconcileOutput {
   const nextById = new Map(input.localById);
   const isProtected = (id: string) => id === input.draftId || input.isLocked?.(id) === true;
-  const isEntombed = (id: string) => input.tombstones?.has(id) === true;
+  const isEntombed = (element: { id: string; version?: number }) =>
+    input.tombstones?.blocks(element) === true;
   let changed = false;
   const appliedDeleted: string[] = [];
 
   for (const el of input.added) {
-    if (isProtected(el.id) || isEntombed(el.id)) continue;
+    if (isProtected(el.id) || isEntombed(el)) continue;
     const current = nextById.get(el.id);
     if (!current || shouldAcceptElement(el, current)) {
       nextById.set(el.id, el);
@@ -260,7 +260,7 @@ export function reconcileScene(input: ReconcileInput): ReconcileOutput {
     }
   }
   for (const el of input.updated) {
-    if (isProtected(el.id) || isEntombed(el.id)) continue;
+    if (isProtected(el.id) || isEntombed(el)) continue;
     const current = nextById.get(el.id);
     if (!current || shouldAcceptElement(el, current)) {
       nextById.set(el.id, el);
@@ -269,7 +269,7 @@ export function reconcileScene(input: ReconcileInput): ReconcileOutput {
   }
   if (input.moved) {
     for (const move of input.moved) {
-      if (isProtected(move.id) || isEntombed(move.id)) continue;
+      if (isProtected(move.id) || isEntombed(move)) continue;
       const current = nextById.get(move.id);
       if (!current) continue;
       const merged: DriplElement = {

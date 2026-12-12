@@ -1,362 +1,229 @@
-import { act, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCanvasStore } from '@/lib/store';
-import { useCanvasPersistence } from '@/hooks/canvas/useCanvasPersistence';
-import { LOCAL_CANVAS_STORAGE_KEYS } from '@/utils/localCanvasStorage';
 import type { DriplElement } from '@dripl/common';
+import {
+  useCanvasPersistence,
+  type LocalCanvasCheckpoint,
+} from '@/hooks/canvas/useCanvasPersistence';
+import { useCanvasStore } from '@/lib/store';
+import {
+  loadLocalCanvasFromStorage,
+  loadLocalCanvasRecovery,
+  readLocalCanvasStorageValue,
+  saveLocalCanvasToStorage,
+  type LocalCanvasState,
+} from '@/utils/localCanvasStorage';
 
-const IDLE_DELAY = 2500;
-const RETRY_DELAY = 2000;
+const save = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/canvas-db', () => ({ saveLocalCanvasToIndexedDB: save }));
 
-function rect(id: string, x = 0): DriplElement {
+function rect(id: string): DriplElement {
+  return { id, type: 'rectangle', x: 0, y: 0, width: 10, height: 10 };
+}
+
+function write(id: string) {
+  useCanvasStore.getState().setElements([rect(id)], { skipHistory: true });
+}
+
+const appState: LocalCanvasState = {
+  theme: 'light',
+  zoom: 1,
+  panX: 0,
+  panY: 0,
+  currentStrokeColor: '#000',
+  currentBackgroundColor: 'transparent',
+  currentStrokeWidth: 2,
+  currentRoughness: 1,
+  currentStrokeStyle: 'solid',
+  currentFillStyle: 'hachure',
+  activeTool: 'select',
+};
+
+function checkpoint(): LocalCanvasCheckpoint {
   return {
-    id,
-    type: 'rectangle',
-    x,
-    y: 0,
-    width: 100,
-    height: 100,
-    strokeColor: '#000000',
-    backgroundColor: 'transparent',
-    strokeWidth: 2,
-    opacity: 1,
-    roughness: 1,
-    version: 1,
-    versionNonce: 1,
-  } as DriplElement;
-}
-
-function seed(elements: DriplElement[] = []) {
-  useCanvasStore.setState({
-    elements: [],
-    elementsById: new Map(),
-    selectedIds: new Set<string>(),
-    zoom: 2,
-    panX: 30,
-    panY: -40,
-    activeTool: 'rectangle',
-    currentStrokeColor: '#123456',
-    canvasBackground: '#fefefe',
-    past: [],
-    future: [],
-    spatialVersion: 0,
-    spatialChangedIds: [],
-    spatialChangedIdsVersion: 0,
-  });
-  useCanvasStore.getState().setElements(elements, { skipHistory: true });
-}
-
-function readSaved() {
-  const raw = localStorage.getItem(LOCAL_CANVAS_STORAGE_KEYS.STRUCTURED);
-  return raw ? (JSON.parse(raw) as Record<string, never>) : null;
-}
-
-interface Options {
-  isLocalCanvas?: boolean;
-  readOnly?: boolean;
-  theme?: 'light' | 'dark';
-  isDrawingRef?: React.RefObject<boolean>;
-}
-
-function setup(options: Options = {}) {
-  const isDrawingRef = options.isDrawingRef ?? ({ current: false } as React.RefObject<boolean>);
-  return {
-    isDrawingRef,
-    ...renderHook(() =>
-      useCanvasPersistence({
-        isLocalCanvas: options.isLocalCanvas ?? true,
-        theme: options.theme ?? 'dark',
-        isDrawingRef,
-        readOnly: options.readOnly ?? false,
-      })
-    ),
+    indexed: null,
+    fallback: readLocalCanvasStorageValue(),
+    lastModified: 0,
+    recovering: false,
   };
 }
 
+async function idle() {
+  await act(async () => vi.advanceTimersByTimeAsync(501));
+}
+
 beforeEach(() => {
-  localStorage.clear();
-  seed();
   vi.useFakeTimers();
-});
-
-afterEach(() => {
-  vi.useRealTimers();
   localStorage.clear();
+  sessionStorage.clear();
+  save.mockReset().mockResolvedValue('saved');
+  useCanvasStore.setState({
+    isDrawing: false,
+    isDragging: false,
+    isRotating: false,
+    isResizing: false,
+    readOnly: false,
+    selectedIds: new Set(),
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+  });
+  write('loaded');
 });
 
-describe('useCanvasPersistence idle autosave', () => {
-  it('saves the scene and viewport after the idle delay', () => {
-    seed([rect('a')]);
-    setup();
-
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY);
-    });
-
-    const saved = readSaved();
-    expect(saved).not.toBeNull();
-    const payload = saved as unknown as {
-      userPreferences: Record<string, unknown>;
-      elementStates: { elements: DriplElement[] };
-    };
-    expect(payload.userPreferences).toMatchObject({
-      theme: 'dark',
-      zoom: 2,
-      panX: 30,
-      panY: -40,
-      currentStrokeColor: '#123456',
-      activeTool: 'rectangle',
-    });
-    expect(payload.elementStates.elements.map(el => el.id)).toEqual(['a']);
-  });
-
-  it('waits for the whole idle window rather than firing early', () => {
-    seed([rect('a')]);
-    setup();
-
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY - 1);
-    });
-    expect(readSaved()).toBeNull();
-
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(readSaved()).not.toBeNull();
-  });
-
-  it('debounces a burst of edits into a single save', () => {
-    seed([rect('a')]);
-    setup();
-
-    for (let i = 1; i <= 5; i++) {
-      act(() => {
-        useCanvasStore.getState().updateElementTransient('a', { x: i * 10 });
-      });
-      act(() => {
-        vi.advanceTimersByTime(500);
-      });
-    }
-    // 2500ms of quiet time has not elapsed since the last edit.
-    expect(readSaved()).toBeNull();
-
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY);
-    });
-    expect(readSaved()).not.toBeNull();
-  });
-
-  it('defers the save while a gesture is in flight and retries afterwards', () => {
-    seed([rect('a', 10)]);
-    const isDrawingRef = { current: true } as React.RefObject<boolean>;
-    setup({ isDrawingRef });
-
-    // Armed while drawing, so the shorter retry delay applies and it keeps
-    // re-arming until the gesture ends.
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-    expect(readSaved()).toBeNull();
-
-    act(() => {
-      isDrawingRef.current = false;
-      vi.advanceTimersByTime(RETRY_DELAY);
-    });
-    const saved = readSaved() as unknown as { elementStates: { elements: DriplElement[] } };
-    expect(saved.elementStates.elements[0]!.x).toBe(10);
-  });
-
-  it('ignores element changes made mid-gesture until the user goes idle', () => {
-    seed([rect('a', 0)]);
-    const isDrawingRef = { current: true } as React.RefObject<boolean>;
-    setup({ isDrawingRef });
-
-    act(() => {
-      useCanvasStore.getState().updateElementTransient('a', { x: 99 });
-    });
-    // The subscription is gated on the drawing flag, so the mid-gesture edit
-    // does not arm its own save window.
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-    expect(readSaved()).toBeNull();
-
-    act(() => {
-      isDrawingRef.current = false;
-      vi.advanceTimersByTime(RETRY_DELAY);
-    });
-    const saved = readSaved() as unknown as { elementStates: { elements: DriplElement[] } };
-    expect(saved.elementStates.elements[0]!.x).toBe(99);
-  });
-
-  it('persists the selection alongside the scene', () => {
-    seed([rect('a'), rect('b', 300)]);
-    useCanvasStore.getState().setSelectedIds(new Set(['b']));
-    setup();
-
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY);
-    });
-
-    const saved = readSaved() as unknown as { elementStates: { selectedIds?: string[] } };
-    expect(saved.elementStates.selectedIds).toEqual(['b']);
-  });
+afterEach(async () => {
+  cleanup();
+  await vi.advanceTimersByTimeAsync(0);
+  vi.useRealTimers();
 });
 
-describe('useCanvasPersistence gating', () => {
-  it('does not autosave when another mode owns persistence (room or saved file)', () => {
-    seed([rect('a')]);
-    setup({ isLocalCanvas: false });
+describe('local canvas autosave', () => {
+  it('only saves a changed scene and reuses the latest successful checkpoint', async () => {
+    const initial = checkpoint();
+    renderHook(() => useCanvasPersistence(initial, 'dark'));
+    await idle();
+    expect(save).not.toHaveBeenCalled();
 
     act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY * 4);
+      write('first');
+      useCanvasStore.getState().setZoom(2);
     });
-    act(() => {
-      useCanvasStore.getState().updateElementTransient('a', { x: 5 });
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
+    await idle();
 
-    expect(readSaved()).toBeNull();
-  });
-
-  it('does not write a saved file over the local scratch canvas on navigate-away', () => {
-    // Regression: file pages have no room slug, so `roomSlug === null` used to
-    // classify them as local and this flush replaced the scratch canvas.
-    seed([rect('file-scene')]);
-    setup({ isLocalCanvas: false });
-
-    act(() => {
-      window.dispatchEvent(new Event('beforeunload'));
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-
-    expect(readSaved()).toBeNull();
-  });
-
-  it('does not autosave a read-only canvas', () => {
-    seed([rect('a')]);
-    setup({ readOnly: true });
-
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY * 4);
-    });
-    expect(readSaved()).toBeNull();
-  });
-
-  it('starts saving as soon as the canvas becomes local', () => {
-    seed([rect('a')]);
-    const isDrawingRef = { current: false } as React.RefObject<boolean>;
-    const { rerender } = renderHook(
-      (props: { isLocalCanvas: boolean }) =>
-        useCanvasPersistence({
-          isLocalCanvas: props.isLocalCanvas,
-          theme: 'dark',
-          isDrawingRef,
-          readOnly: false,
-        }),
-      { initialProps: { isLocalCanvas: false } }
+    expect(save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        elements: [expect.objectContaining({ id: 'first' })],
+        appState: expect.objectContaining({ zoom: 2, theme: 'dark' }),
+      }),
+      null,
+      expect.any(Function)
     );
+    expect(loadLocalCanvasFromStorage().elements?.map(element => element.id)).toEqual(['first']);
 
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-    expect(readSaved()).toBeNull();
-
-    act(() => {
-      rerender({ isLocalCanvas: true });
-    });
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY);
-    });
-    expect(readSaved()).not.toBeNull();
-  });
-});
-
-describe('useCanvasPersistence flush and cleanup', () => {
-  it('flushes on beforeunload instead of waiting for the idle delay', () => {
-    seed([rect('a', 42)]);
-    setup();
-
-    act(() => {
-      window.dispatchEvent(new Event('beforeunload'));
-    });
-
-    const saved = readSaved() as unknown as { elementStates: { elements: DriplElement[] } };
-    expect(saved.elementStates.elements[0]!.x).toBe(42);
+    act(() => write('second'));
+    await idle();
+    expect(save.mock.calls[1]?.[1]).toBe(save.mock.calls[0]?.[0].revision);
   });
 
-  it('does not flush on beforeunload when another mode owns persistence or while read-only', () => {
-    seed([rect('a')]);
-    setup({ isLocalCanvas: false });
+  it('waits until drawing settles and does not save a nonlocal canvas', async () => {
+    const initial = checkpoint();
+    renderHook(() => useCanvasPersistence(null, 'light'));
+    const local = renderHook(() => useCanvasPersistence(initial, 'light'));
     act(() => {
-      window.dispatchEvent(new Event('beforeunload'));
+      useCanvasStore.setState({ isDrawing: true });
+      write('stroke');
     });
-    expect(readSaved()).toBeNull();
+    await idle();
+    expect(save).not.toHaveBeenCalled();
 
-    localStorage.clear();
-    seed([rect('a')]);
-    setup({ readOnly: true });
-    act(() => {
-      window.dispatchEvent(new Event('beforeunload'));
-    });
-    expect(readSaved()).toBeNull();
+    act(() => useCanvasStore.setState({ isDrawing: false }));
+    await idle();
+    expect(save).toHaveBeenCalledTimes(1);
+    local.unmount();
+    act(() => write('other-canvas'));
+    await idle();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 
-  it('removes the beforeunload listener on unmount', () => {
-    seed([rect('a')]);
-    const { unmount } = setup();
-    unmount();
+  it('keeps both tab copies when another tab changes the fallback before a pending save', async () => {
+    saveLocalCanvasToStorage([rect('loaded')], appState);
+    const initial = checkpoint();
+    const { result } = renderHook(() => useCanvasPersistence(initial, 'light'));
 
-    act(() => {
-      window.dispatchEvent(new Event('beforeunload'));
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-    expect(readSaved()).toBeNull();
+    act(() => write('draft'));
+    saveLocalCanvasToStorage([rect('other-tab')], appState);
+    await idle();
+
+    expect(result.current).toBe('conflict');
+    expect(save).not.toHaveBeenCalled();
+    expect(loadLocalCanvasFromStorage().elements?.map(element => element.id)).toEqual([
+      'other-tab',
+    ]);
+    expect(useCanvasStore.getState().elements.map(element => element.id)).toEqual(['draft']);
+    expect(loadLocalCanvasRecovery()?.elements.map(element => element.id)).toEqual(['draft']);
+
+    act(() => write('improved-draft'));
+    await idle();
+    expect(save).not.toHaveBeenCalled();
+    expect(loadLocalCanvasRecovery()?.elements.map(element => element.id)).toEqual([
+      'improved-draft',
+    ]);
   });
 
-  it('cancels the pending save and unsubscribes on unmount', () => {
-    seed([rect('a')]);
-    const { unmount } = setup();
+  it('pauses on a transactional conflict even when the other tab could not update the fallback', async () => {
+    save.mockResolvedValue('conflict');
+    const initial = checkpoint();
+    const { result } = renderHook(() => useCanvasPersistence(initial, 'light'));
+    act(() => write('unsaved'));
+    await idle();
 
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY - 500);
-    });
-    unmount();
-    act(() => {
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-
-    expect(readSaved()).toBeNull();
+    expect(result.current).toBe('conflict');
+    expect(loadLocalCanvasFromStorage().elements).toBeNull();
+    expect(loadLocalCanvasRecovery()?.elements.map(element => element.id)).toEqual(['unsaved']);
   });
 
-  it('stops reacting to store changes after unmount', () => {
-    seed([rect('a')]);
-    const { unmount } = setup();
-    unmount();
-
-    act(() => {
-      useCanvasStore.getState().updateElementTransient('a', { x: 7 });
-      vi.advanceTimersByTime(IDLE_DELAY * 3);
+  it('continues when the fallback finishes mirroring the revision already loaded', async () => {
+    const baseline = { ...checkpoint(), indexed: 'indexed-revision' };
+    const { result } = renderHook(() => useCanvasPersistence(baseline, 'light'));
+    saveLocalCanvasToStorage([rect('loaded')], appState, [], {
+      expectedValue: null,
+      lastModified: 30,
+      revision: 'indexed-revision',
     });
-    expect(readSaved()).toBeNull();
+    act(() => write('updated'));
+    await idle();
+
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(result.current).toBeNull();
   });
 
-  it('flushes the current state even when the pending timer was never armed', () => {
-    // isLocalCanvas false arms no timer at all; the beforeunload handler must
-    // still be absent rather than writing a half-state.
-    seed([rect('a')]);
-    const { unmount } = setup({ isLocalCanvas: false });
+  it('falls back to browser storage when IndexedDB is unavailable', async () => {
+    save.mockResolvedValue('unavailable');
+    const initial = checkpoint();
+    const { result } = renderHook(() => useCanvasPersistence(initial, 'light'));
+    act(() => write('fallback'));
+    await idle();
 
-    act(() => {
-      useCanvasStore.getState().setElements([rect('a', 500)], { skipHistory: true });
-      vi.advanceTimersByTime(IDLE_DELAY * 2);
-    });
-    expect(readSaved()).toBeNull();
+    expect(result.current).toBeNull();
+    expect(loadLocalCanvasFromStorage().elements?.map(element => element.id)).toEqual(['fallback']);
+  });
 
-    unmount();
-    act(() => {
-      window.dispatchEvent(new Event('beforeunload'));
-    });
-    expect(readSaved()).toBeNull();
+  it('stages pending edits in this tab before navigation and clears them after a successful save', async () => {
+    let complete!: (result: string) => void;
+    save.mockReturnValue(
+      new Promise(resolve => {
+        complete = resolve;
+      })
+    );
+    const initial = checkpoint();
+    const local = renderHook(() => useCanvasPersistence(initial, 'light'));
+    act(() => write('pending'));
+
+    local.unmount();
+    expect(loadLocalCanvasRecovery()?.elements.map(element => element.id)).toEqual(['pending']);
+    expect(loadLocalCanvasFromStorage().elements).toBeNull();
+    await act(async () => complete('saved'));
+
+    expect(loadLocalCanvasRecovery()).toBeNull();
+    expect(loadLocalCanvasFromStorage().elements?.map(element => element.id)).toEqual(['pending']);
+  });
+
+  it('keeps a recovered copy paused until the user chooses a save', async () => {
+    const initial = { ...checkpoint(), recovering: true };
+    const { result, rerender } = renderHook(
+      (current: LocalCanvasCheckpoint) => useCanvasPersistence(current, 'light'),
+      { initialProps: initial }
+    );
+    act(() => write('recovered'));
+    await idle();
+    expect(result.current).toBe('conflict');
+    expect(save).not.toHaveBeenCalled();
+
+    initial.retired = true;
+    rerender(checkpoint());
+    act(() => write('next'));
+    await idle();
+    expect(result.current).toBeNull();
+    expect(save).toHaveBeenCalledTimes(1);
   });
 });

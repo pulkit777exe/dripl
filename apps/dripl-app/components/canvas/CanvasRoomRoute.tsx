@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
-import { HelpCircle, ShieldCheck } from 'lucide-react';
+import { HelpCircle } from 'lucide-react';
 import { CanvasToolbar } from '@/components/canvas/CanvasToolbar';
 import { CanvasControls } from '@/components/canvas/CanvasControls';
 import { useTheme } from '@/hooks/useTheme';
@@ -58,35 +58,24 @@ export function CanvasRoomRoute({ roomId }: { roomId: string }) {
       </CanvasErrorBoundary>
       <CanvasBootstrap mode="room" roomSlug={roomId} theme={effectiveTheme} />
 
-      <div className="absolute left-1/2 top-16 z-30 -translate-x-1/2 sm:top-4">
+      <div className="absolute left-1/2 top-16 z-30 -translate-x-1/2 lg:top-4">
         <CanvasErrorBoundary name="CanvasToolbar">
           <CanvasToolbar />
         </CanvasErrorBoundary>
       </div>
 
-      <div className="absolute bottom-6 left-6 z-20">
+      <div className="canvas-bottom-dock">
         <CanvasErrorBoundary name="CanvasControls">
           <CanvasControls />
         </CanvasErrorBoundary>
-      </div>
-
-      <div className="absolute bottom-6 right-6 z-20 flex items-center gap-2 pointer-events-auto">
         <button
           type="button"
           onClick={() => setIsHelpOpen(true)}
-          className="canvas-chrome-btn size-10"
+          className="canvas-tool-button canvas-chrome-btn size-10"
           aria-label="Help"
         >
           <HelpCircle className="size-5" />
         </button>
-        <span
-          className="canvas-chrome-btn size-10"
-          aria-label="Verification status"
-          title="Verified"
-          role="status"
-        >
-          <ShieldCheck className="size-5" />
-        </span>
       </div>
 
       <CanvasErrorBoundary name="CommandPalette">

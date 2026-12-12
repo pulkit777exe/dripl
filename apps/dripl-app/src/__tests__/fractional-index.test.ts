@@ -1,3 +1,4 @@
+import { useCanvasStore } from '@/lib/store';
 import { describe, it, expect } from 'vitest';
 import { generateKeyBetween } from 'fractional-indexing';
 import type { DriplElement } from '@dripl/common';
@@ -189,5 +190,109 @@ describe('generateKeyBetween', () => {
       expect(mid < b).toBe(true);
       a = mid;
     }
+  });
+});
+
+it('moves selected layers as an ordered group with unique keys', () => {
+  const state = useCanvasStore.getState();
+  const elements: DriplElement[] = ['a', 'b', 'c', 'd'].map((id, i) => ({
+    id,
+    type: 'rectangle',
+    x: 0,
+    y: 0,
+    width: 10,
+    height: 10,
+    fractionalIndex: `a${i}`,
+  }));
+  state.setReadOnly(false);
+  state.setElements(elements, { skipHistory: true });
+  const orderedIds = () => useCanvasStore.getState().elements.map(element => element.id);
+
+  state.bringForward(['a', 'b']);
+  expect(orderedIds()).toEqual(['c', 'a', 'b', 'd']);
+  state.bringToFront(['a', 'b']);
+  expect(orderedIds()).toEqual(['c', 'd', 'a', 'b']);
+  state.sendToBack(['a', 'b']);
+  expect(orderedIds()).toEqual(['a', 'b', 'c', 'd']);
+  const keys = useCanvasStore.getState().elements.map(element => element.fractionalIndex);
+  expect(new Set(keys).size).toBe(keys.length);
+});
+
+describe('canvas layer units', () => {
+  const store = useCanvasStore.getState();
+
+  function seed(layers: Array<[id: string, overrides?: Partial<DriplElement>]>) {
+    store.setReadOnly(false);
+    store.clearElementLocks();
+    store.setElements(
+      layers.map(
+        ([id, overrides], index) => ({ ...el(id, `a${index}`), ...overrides }) as DriplElement
+      ),
+      { skipHistory: true }
+    );
+  }
+
+  const drawOrder = () => useCanvasStore.getState().elements.map(element => element.id);
+
+  it('steps across a complete group and lets an individual group member move the group', () => {
+    seed([['before'], ['a', { groupId: 'group' }], ['b', { groupId: 'group' }], ['after']]);
+    const originallyGrouped = useCanvasStore.getState().elementsById.get('a');
+
+    store.bringForward(['before']);
+    expect(drawOrder()).toEqual(['a', 'b', 'before', 'after']);
+    expect(useCanvasStore.getState().elementsById.get('a')).toBe(originallyGrouped);
+
+    store.bringToFront(['b']);
+    expect(drawOrder()).toEqual(['before', 'after', 'a', 'b']);
+    store.undo();
+    expect(drawOrder()).toEqual(['a', 'b', 'before', 'after']);
+  });
+
+  it('reorders selected children within their own frames and moves a complete frame', () => {
+    seed([
+      ['frame-a', { type: 'frame' }],
+      ['a1', { frameId: 'frame-a' }],
+      ['a2', { frameId: 'frame-a' }],
+      ['outside'],
+      ['frame-b', { type: 'frame' }],
+      ['b1', { groupId: 'frame-frame-b' }],
+      ['b2', { groupId: 'frame-frame-b' }],
+    ]);
+
+    store.bringToFront(['a1', 'b1']);
+    expect(drawOrder()).toEqual(['frame-a', 'a2', 'a1', 'outside', 'frame-b', 'b2', 'b1']);
+
+    store.bringForward(['frame-a', 'a1', 'a2']);
+    expect(drawOrder()).toEqual(['outside', 'frame-a', 'a2', 'a1', 'frame-b', 'b2', 'b1']);
+  });
+
+  it('keeps a bound text label with its container and leaves other layers untouched', () => {
+    seed([
+      ['container', { version: 3 }],
+      ['outside'],
+      ['label', { type: 'text', containerId: 'container', text: 'Label' }],
+      ['top'],
+    ]);
+    const outside = useCanvasStore.getState().elementsById.get('outside');
+
+    store.bringToFront(['label']);
+    expect(drawOrder()).toEqual(['outside', 'top', 'container', 'label']);
+    expect(useCanvasStore.getState().elementsById.get('outside')).toBe(outside);
+    expect(useCanvasStore.getState().elementsById.get('container')?.version).toBe(4);
+  });
+
+  it('leaves a peer-locked group intact and makes no history entry in read-only mode', () => {
+    seed([['a', { groupId: 'group' }], ['b', { groupId: 'group' }], ['outside']]);
+    store.setElementLock('b', 'collaborator');
+    const initial = useCanvasStore.getState();
+    store.bringToFront(['a']);
+    expect(useCanvasStore.getState()).toBe(initial);
+    store.clearElementLocks();
+
+    store.setReadOnly(true);
+    const readOnly = useCanvasStore.getState();
+    store.bringToFront(['a']);
+    expect(useCanvasStore.getState()).toBe(readOnly);
+    store.setReadOnly(false);
   });
 });

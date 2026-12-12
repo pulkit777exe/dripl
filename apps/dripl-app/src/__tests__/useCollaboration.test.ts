@@ -1,4 +1,5 @@
 import { act, renderHook } from '@testing-library/react';
+import { DriplElementSchema, MAX_SCENE_DELTA_RECORDS, type DriplElement } from '@dripl/common';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { getWsTicket, getShareWsTicket } = vi.hoisted(() => ({
@@ -11,6 +12,7 @@ vi.mock('@/lib/api', () => ({
 }));
 
 import { useCollaboration } from '@/hooks/useCollaboration';
+import { clearRoomDrafts } from '@/lib/collab/roomDraft';
 import { useCanvasStore } from '@/lib/store';
 
 class MockWebSocket {
@@ -76,6 +78,7 @@ function syncMessage() {
 
 describe('useCollaboration transport lifecycle', () => {
   beforeEach(() => {
+    sessionStorage.clear();
     vi.useFakeTimers();
     MockWebSocket.instances = [];
     getWsTicket.mockResolvedValue('ticket-user');
@@ -85,10 +88,208 @@ describe('useCollaboration transport lifecycle', () => {
   });
 
   afterEach(() => {
+    sessionStorage.clear();
     vi.useRealTimers();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.clearAllMocks();
+  });
+
+  it('restores an unacknowledged draft only after a fresh writable snapshot', async () => {
+    const first = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const firstSocket = MockWebSocket.instances[0]!;
+    const originalShape = DriplElementSchema.parse(element(1)) as DriplElement;
+    const snapshot = {
+      ...syncMessage(),
+      elements: [originalShape],
+      sceneAck: true,
+      yourUserId: 'signed-in-user',
+    };
+    const local = { ...originalShape, x: 42, version: 2, versionNonce: 2 };
+    act(() => {
+      firstSocket.open();
+      firstSocket.receive(snapshot);
+      first.result.current.broadcastElements([local]);
+      vi.advanceTimersByTime(50);
+    });
+    const original = JSON.parse(firstSocket.sent[1]!);
+    expect(original.moved).toEqual([expect.objectContaining({ id: local.id, x: local.x })]);
+    first.unmount();
+
+    const onFullSync = vi.fn();
+    const reloaded = renderHook(() => useCollaboration('room-1', { onFullSync }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const reloadedSocket = MockWebSocket.instances[1]!;
+    act(() => reloadedSocket.open());
+    expect(reloadedSocket.sent.map(packet => JSON.parse(packet).type)).toEqual(['join']);
+    act(() => reloadedSocket.receive(snapshot));
+    expect(onFullSync).toHaveBeenCalledWith([expect.objectContaining(local)]);
+    const replay = JSON.parse(reloadedSocket.sent[1]!);
+    expect(replay.moved).toEqual(original.moved);
+    expect(replay.clientMsgId).not.toBe(original.clientMsgId);
+
+    act(() =>
+      reloadedSocket.receive({
+        type: 'scene-ack',
+        clientMsgId: replay.clientMsgId,
+        complete: true,
+        delta: { type: 'scene-delta', moved: replay.moved },
+      })
+    );
+    reloaded.unmount();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('keeps recovered edits scoped to their room and server-confirmed editor', async () => {
+    const first = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const snapshot = { ...syncMessage(), sceneAck: true, yourUserId: 'first-user' };
+    act(() => {
+      const socket = MockWebSocket.instances.at(-1)!;
+      socket.open();
+      socket.receive(snapshot);
+      first.result.current.broadcastElements([element(2)]);
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    expect(sessionStorage.length).toBe(1);
+    first.unmount();
+
+    for (const [room, reply, shareToken] of [
+      ['other-room', snapshot, null],
+      ['room-1', { ...snapshot, yourUserId: 'different-user' }, null],
+      ['room-1', { ...snapshot, readOnly: true }, null],
+      ['room-1', snapshot, 'share-token'],
+    ] as const) {
+      const onFullSync = vi.fn();
+      const check = renderHook(() => useCollaboration(room, { onFullSync, shareToken }));
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const socket = MockWebSocket.instances.at(-1)!;
+      act(() => {
+        socket.open();
+        socket.receive(reply);
+      });
+      expect(onFullSync).toHaveBeenCalledWith(snapshot.elements);
+      expect(socket.sent.map(packet => JSON.parse(packet).type)).toEqual(['join']);
+      check.unmount();
+    }
+    expect(sessionStorage.length).toBe(1);
+  });
+
+  it('keeps drafts cleared when an existing room reconnects or unmounts after sign-out', async () => {
+    const room = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const snapshot = { ...syncMessage(), sceneAck: true, yourUserId: 'signed-in-user' };
+    const first = MockWebSocket.instances.at(-1)!;
+    act(() => {
+      first.open();
+      first.receive(snapshot);
+      room.result.current.broadcastElements([element(2)]);
+      vi.advanceTimersByTime(50);
+    });
+    expect(sessionStorage.length).toBe(1);
+
+    act(() => {
+      clearRoomDrafts();
+      window.dispatchEvent(new Event('pagehide'));
+      first.close();
+    });
+    expect(sessionStorage.length).toBe(0);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    const reconnected = MockWebSocket.instances[1]!;
+    act(() => {
+      reconnected.open();
+      reconnected.receive(snapshot);
+      room.result.current.broadcastElements([element(3)]);
+      vi.advanceTimersByTime(50);
+    });
+    room.unmount();
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  it('recovers a queued delete even when an earlier add reached the server before an interrupted ACK', async () => {
+    const first = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const original = { ...syncMessage(), sceneAck: true, yourUserId: 'signed-in-user' };
+    const transient = { ...element(1), id: 'transient' };
+    act(() => {
+      const socket = MockWebSocket.instances.at(-1)!;
+      socket.open();
+      socket.receive(original);
+      first.result.current.broadcastElements([...original.elements, transient]);
+      vi.advanceTimersByTime(50);
+      first.result.current.broadcastElements(original.elements);
+      socket.close();
+    });
+    first.unmount();
+
+    const onFullSync = vi.fn();
+    const reloaded = renderHook(() => useCollaboration('room-1', { onFullSync }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const socket = MockWebSocket.instances.at(-1)!;
+    act(() => {
+      socket.open();
+      socket.receive({ ...original, elements: [...original.elements, transient] });
+    });
+    expect(onFullSync).toHaveBeenCalledWith(original.elements);
+    expect(JSON.parse(socket.sent[1]!).deleted).toEqual([transient.id]);
+    reloaded.unmount();
+  });
+
+  it('uses the wire state of an accepted move as the predecessor for a queued delete', async () => {
+    const first = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const previous = { ...element(1), updated: 10 };
+    const snapshot = {
+      ...syncMessage(),
+      elements: [previous],
+      sceneAck: true,
+      yourUserId: 'server-user',
+    };
+    const moved = { ...previous, x: 20, version: 2, versionNonce: 2 };
+    act(() => {
+      const socket = MockWebSocket.instances.at(-1)!;
+      socket.open();
+      socket.receive(snapshot);
+      first.result.current.broadcastElements([{ ...moved, updated: 20 }]);
+      vi.advanceTimersByTime(50);
+      expect(JSON.parse(socket.sent[1]!).moved).toHaveLength(1);
+      first.result.current.broadcastElements([]);
+    });
+    first.unmount();
+
+    const reloaded = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const socket = MockWebSocket.instances.at(-1)!;
+    act(() => {
+      socket.open();
+      socket.receive({ ...snapshot, roomId: 'other-room', elements: [moved] });
+      expect(socket.sent).toHaveLength(1);
+      socket.receive({ ...snapshot, roomId: 'room-1', elements: [moved] });
+    });
+    expect(JSON.parse(socket.sent[1]!).deleted).toEqual([previous.id]);
+    reloaded.unmount();
   });
 
   it('replays offline scene messages only after the reconnect sync', async () => {
@@ -139,7 +340,7 @@ describe('useCollaboration transport lifecycle', () => {
     act(() => first.close());
     const sentBeforeDisconnect = first.sent.length;
     act(() => {
-      result.current.broadcastElements([element(3)]);
+      result.current.broadcastElements([element(4)]);
       vi.advanceTimersByTime(50);
     });
     expect(first.sent).toHaveLength(sentBeforeDisconnect);
@@ -155,11 +356,154 @@ describe('useCollaboration transport lifecycle', () => {
     act(() => second.open());
     expect(second.sent.map(item => JSON.parse(item).type)).toEqual(['join']);
 
-    act(() => second.receive(syncMessage()));
-    const sentTypes = second.sent.map(item => JSON.parse(item).type);
-    expect(sentTypes).toContain('scene-delta');
+    const peerAddition = { ...element(1), id: 'peer-added' };
+    act(() => second.receive({ ...syncMessage(), elements: [element(2), peerAddition] }));
+    const replay = second.sent
+      .map(item => JSON.parse(item))
+      .find(item => item.type === 'scene-delta');
+    expect(replay.updated).toEqual([element(4)]);
+    expect(replay.deleted).toBeUndefined();
     expect(onFullSync).toHaveBeenCalledTimes(2);
+    expect(onFullSync).toHaveBeenLastCalledWith([element(4), peerAddition]);
     unmount();
+  });
+
+  it('sends the next coalesced edit only after the preceding batch is acknowledged', async () => {
+    const { result } = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const socket = MockWebSocket.instances[0]!;
+    act(() => {
+      socket.open();
+      socket.receive({ ...syncMessage(), sceneAck: true });
+      result.current.broadcastElements([element(2)]);
+      vi.advanceTimersByTime(50);
+    });
+    const first = JSON.parse(socket.sent[1]!);
+    expect(first.updated).toEqual([element(2)]);
+
+    act(() => {
+      result.current.broadcastElements([element(3)]);
+      vi.advanceTimersByTime(50);
+      socket.receive({ type: 'scene-ack', clientMsgId: 'another-id', complete: true });
+    });
+    expect(socket.sent).toHaveLength(2);
+
+    act(() =>
+      socket.receive({
+        type: 'scene-ack',
+        clientMsgId: first.clientMsgId,
+        complete: true,
+        delta: { type: 'scene-delta', updated: [element(2)] },
+      })
+    );
+    const second = JSON.parse(socket.sent[2]!);
+    expect(second.updated).toEqual([element(3)]);
+    expect(second.clientMsgId).not.toBe(first.clientMsgId);
+  });
+
+  it('sends each chunk of a large change after the previous chunk is acknowledged', async () => {
+    const { result } = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const socket = MockWebSocket.instances[0]!;
+    const room = Array.from({ length: MAX_SCENE_DELTA_RECORDS + 1 }, (_, index) => ({
+      ...element(1),
+      id: `shape-${index}`,
+    }));
+    act(() => {
+      socket.open();
+      socket.receive({ ...syncMessage(), sceneAck: true, elements: room });
+      result.current.broadcastElements([]);
+      vi.advanceTimersByTime(50);
+    });
+    const first = JSON.parse(socket.sent[1]!);
+    expect(first.deleted).toHaveLength(MAX_SCENE_DELTA_RECORDS);
+    act(() =>
+      socket.receive({
+        type: 'scene-ack',
+        clientMsgId: first.clientMsgId,
+        complete: true,
+        delta: { type: 'scene-delta', deleted: first.deleted },
+      })
+    );
+    expect(JSON.parse(socket.sent[2]!).deleted).toEqual([`shape-${MAX_SCENE_DELTA_RECORDS}`]);
+  });
+
+  it('replays an unacknowledged edit after a timeout and preserves a peer addition', async () => {
+    const { result } = renderHook(() => useCollaboration('room-1'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const socket = MockWebSocket.instances[0]!;
+    const peer = { ...element(1), id: 'peer' };
+    act(() => {
+      socket.open();
+      socket.receive({ ...syncMessage(), sceneAck: true });
+      result.current.broadcastElements([element(2)]);
+      vi.advanceTimersByTime(50);
+      socket.receive({ type: 'scene-delta', added: [peer] });
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(socket.readyState).toBe(MockWebSocket.CLOSED);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const reconnect = MockWebSocket.instances[1]!;
+    act(() => {
+      reconnect.open();
+      vi.advanceTimersByTime(100);
+    });
+    expect(reconnect.sent.map(message => JSON.parse(message).type)).toEqual(['join']);
+    act(() =>
+      reconnect.receive({
+        ...syncMessage(),
+        sceneAck: true,
+        elements: [element(1), peer],
+      })
+    );
+    const replay = JSON.parse(reconnect.sent[1]!);
+    expect(replay.updated).toEqual([element(2)]);
+    expect(replay.deleted).toBeUndefined();
+  });
+
+  it('uses a fresh snapshot after rejection and keeps edits made after the rejected batch', async () => {
+    const onFullSync = vi.fn();
+    const { result } = renderHook(() => useCollaboration('room-1', { onFullSync }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const socket = MockWebSocket.instances[0]!;
+    const queued = { ...element(1), id: 'queued' };
+    act(() => {
+      socket.open();
+      socket.receive({ ...syncMessage(), sceneAck: true });
+      result.current.broadcastElements([element(2)]);
+      vi.advanceTimersByTime(50);
+      result.current.broadcastElements([element(2), queued]);
+    });
+    const first = JSON.parse(socket.sent[1]!);
+    act(() =>
+      socket.receive({ type: 'scene-ack', clientMsgId: first.clientMsgId, complete: false })
+    );
+    expect(socket.readyState).toBe(MockWebSocket.CLOSED);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const reconnect = MockWebSocket.instances[1]!;
+    const server = { ...element(3), strokeColor: '#000' };
+    act(() => {
+      reconnect.open();
+      reconnect.receive({ ...syncMessage(), sceneAck: true, elements: [server] });
+    });
+    expect(onFullSync).toHaveBeenLastCalledWith([server, queued]);
+    const replay = JSON.parse(reconnect.sent[1]!);
+    expect(replay.added).toEqual([queued]);
+    expect(replay.updated).toBeUndefined();
   });
 
   it('drops a queued update when authoritative sync shows the element was deleted', async () => {
@@ -565,11 +909,11 @@ describe('useCollaboration throttling, locks and teardown', () => {
     expect(name).toMatch(/^A/);
   });
 
-  it('reports an authentication failure instead of retrying silently', async () => {
-    // Regression: a rejected ticket means this browser cannot join at all.
-    // Without the message the user watches a canvas that silently never connects,
-    // with no indication that signing in again would help.
-    getWsTicket.mockRejectedValue(new Error('no ticket'));
+  it('retries a transient ticket failure', async () => {
+    getWsTicket.mockRejectedValueOnce(
+      Object.assign(new Error('service unavailable'), { status: 503 })
+    );
+    getWsTicket.mockResolvedValueOnce('retry-ticket');
     const { result } = renderHook(() => useCollaboration('room-1'));
 
     await act(async () => {
@@ -577,8 +921,12 @@ describe('useCollaboration throttling, locks and teardown', () => {
       await Promise.resolve();
     });
 
-    expect(result.current.connectionMessage).toContain('authenticate');
+    expect(result.current.connectionMessage).toBe('Reconnecting...');
     expect(result.current.isConnected).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
+    expect(getWsTicket).toHaveBeenCalledTimes(2);
   });
 
   it('reconnects immediately when the browser reports it is back online', async () => {

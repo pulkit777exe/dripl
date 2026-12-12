@@ -1,4 +1,11 @@
-import type { DriplElement, MovedElement } from '@dripl/common';
+import {
+  MAX_MESSAGE_BYTES,
+  MAX_SCENE_DELTA_RECORDS,
+  type DriplElement,
+  type MovedElement,
+} from '@dripl/common';
+import type { SceneDeltaMessage } from './protocol';
+import { shouldAcceptElement } from '@dripl/common/reconciliation';
 
 export interface SceneDelta {
   added: DriplElement[];
@@ -102,15 +109,83 @@ export function computeSceneDelta(prev: DriplElement[], pending: DriplElement[])
   return { added, updated, deleted, moved };
 }
 
+/** Take one batch that fits both the WS byte limit and the per-array record limit. */
+export function takeSceneDeltaBatch(
+  delta: SceneDelta,
+  clientMsgId: string
+): { message: SceneDeltaMessage & { clientMsgId: string }; hasMore: boolean } | null {
+  const encoder = new TextEncoder();
+  let remaining =
+    MAX_MESSAGE_BYTES -
+    encoder.encode(
+      JSON.stringify({
+        type: 'scene-delta',
+        clientMsgId,
+        added: [],
+        updated: [],
+        deleted: [],
+        moved: [],
+      })
+    ).length;
+  let hasMore = false;
+
+  function take<T>(records: T[]): T[] | undefined {
+    let length = 0;
+    for (const record of records) {
+      if (length >= MAX_SCENE_DELTA_RECORDS) break;
+      const bytes = encoder.encode(JSON.stringify(record)).length + 1;
+      if (bytes > remaining) break;
+      remaining -= bytes;
+      length += 1;
+    }
+    hasMore ||= length < records.length;
+    return length ? records.slice(0, length) : undefined;
+  }
+
+  const added = take(delta.added);
+  const updated = take(delta.updated);
+  const deleted = take(delta.deleted);
+  const moved = take(delta.moved);
+  if (!added && !updated && !deleted && !moved) return null;
+  return { message: { type: 'scene-delta', clientMsgId, added, updated, deleted, moved }, hasMore };
+}
+
 /**
- * Filter offline-replay candidates after a server sync: drop local elements
- * the server has never seen unless they are still in the server scene, so a
- * stale offline queue cannot resurrect deleted elements.
+ * Replay only local changes relative to the last outbound baseline. Server
+ * additions are retained, and a missing server record cannot be resurrected
+ * by an edit to an element that was already in that baseline.
  */
-export function filterReplayPending(
+export function rebasePendingScene(
+  previous: DriplElement[],
   pending: DriplElement[],
-  previousIds: Set<string>,
-  serverIds: Set<string>
-): DriplElement[] {
-  return pending.filter(element => !previousIds.has(element.id) || serverIds.has(element.id));
+  server: DriplElement[]
+): DriplElement[] | null {
+  const base = new Map(previous.map(element => [element.id, element]));
+  const merged = new Map(server.map(element => [element.id, element]));
+  const pendingIds = new Set<string>();
+  let changed = false;
+
+  for (const element of pending) {
+    pendingIds.add(element.id);
+    const before = base.get(element.id);
+    if (before && (before === element || isSameVersion(before, element))) continue;
+    const current = merged.get(element.id);
+    if ((!current && before) || (current && !shouldAcceptElement(element, current))) continue;
+    merged.set(element.id, element);
+    changed = true;
+  }
+
+  for (const [id, before] of base) {
+    if (pendingIds.has(id)) continue;
+    const current = merged.get(id);
+    if (
+      !current ||
+      !(isSameVersion(before, current) || JSON.stringify(before) === JSON.stringify(current))
+    )
+      continue;
+    merged.delete(id);
+    changed = true;
+  }
+
+  return changed ? [...merged.values()] : null;
 }

@@ -103,6 +103,17 @@ describe('analytics transport and redaction', () => {
       expect(fetchMock).not.toHaveBeenCalled();
     });
 
+    it('handles blocked storage without emitting analytics or interrupting the editor', () => {
+      process.env.NEXT_PUBLIC_ANALYTICS_ENDPOINT = ENDPOINT;
+      localStorageMock.getItem.mockImplementationOnce(() => {
+        throw new Error('storage blocked');
+      });
+
+      expect(() => trackEvent('canvas', 'element-created')).not.toThrow();
+      expect(beaconMock).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
     it('prefers sendBeacon, which survives page unload', () => {
       process.env.NEXT_PUBLIC_ANALYTICS_ENDPOINT = ENDPOINT;
 
@@ -196,17 +207,17 @@ describe('analytics transport and redaction', () => {
       expect(sentBody(fetchMock)).not.toContain('supersecretvalue');
     });
 
-    it('redacts a share capability token from the path', () => {
-      setLocation('https://app.dripl.test/share/AbCdEf0123456789XYZ');
+    it.each(['share', 'board'])('redacts a capability token from /%s', segment => {
+      setLocation(`https://app.dripl.test/${segment}/AbCdEf0123456789XYZ`);
 
       trackEvent('canvas', 'element-created');
 
       const body = sentBody(fetchMock);
       expect(body).not.toContain('AbCdEf0123456789XYZ');
-      expect(JSON.parse(body).path).toBe('https://app.dripl.test/share/:token');
+      expect(JSON.parse(body).path).toBe(`https://app.dripl.test/${segment}/:token`);
     });
 
-    it.each(['file', 'canvas'])('redacts the id from a /%s path', segment => {
+    it.each(['file', 'canvas', 'room', 'teams'])('redacts the id from a /%s path', segment => {
       setLocation(`https://app.dripl.test/${segment}/f0001111-2222-3333`);
 
       trackEvent('canvas', 'element-created');

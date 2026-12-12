@@ -234,8 +234,28 @@ describe('DashboardFiles — search', () => {
     await advance(250);
     await settle();
 
-    expect(screen.getByText(/no canvases yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/no canvases match/i)).toBeInTheDocument();
     expect(screen.queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it('ignores an older result as soon as the user changes the search', async () => {
+    let resolveFirst: (value: ReturnType<typeof pageOf>) => void = () => {};
+    api.listFiles.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveFirst = resolve;
+      })
+    );
+    api.listFiles.mockResolvedValueOnce(pageOf([file(BETA, 'Beta canvas')], 1));
+    renderDashboard();
+
+    fireEvent.change(searchBox(), { target: { value: 'alpha' } });
+    await advance(250);
+    fireEvent.change(searchBox(), { target: { value: 'beta' } });
+    await advance(250);
+    await act(async () => resolveFirst(pageOf([file(ALPHA, 'Alpha canvas')], 1)));
+
+    expect(row('Beta canvas')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /alpha canvas/i })).not.toBeInTheDocument();
   });
 
   /**
@@ -284,6 +304,19 @@ describe('DashboardFiles — search', () => {
 });
 
 describe('DashboardFiles — pagination', () => {
+  it('keeps the current page when loading the next page fails and offers a retry', async () => {
+    api.listFiles.mockRejectedValueOnce(new Error('network'));
+    renderDashboard({ total: 45 });
+
+    fireEvent.click(pagerButton(1));
+    await settle();
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load files');
+    expect(screen.getByText(/page 1 of 3/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading files' }));
+    await settle();
+    expect(api.listFiles).toHaveBeenLastCalledWith({ search: undefined, page: 2, limit: 20 });
+  });
   /**
    * Regression: `handlePageChange` closes over the live `search` value and
    * forwards it. Forwarding `''` instead silently drops the user's query the

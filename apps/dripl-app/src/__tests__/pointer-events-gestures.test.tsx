@@ -769,6 +769,102 @@ describe('touch pinch', () => {
     expect(interaction.pinchStartDistance).toBe(0);
     expect(interaction.pinchStartMid).toBeNull();
   });
+
+  it.each(['rectangle', 'ellipse', 'arrow', 'freedraw', 'frame'] as const)(
+    'rolls back a touch %s before pinch and never commits it on lift or cancel',
+    activeTool => {
+      const { result, props } = setup();
+      useCanvasStore.setState({ activeTool });
+      const touch = (pointerId: number, x: number, y: number) =>
+        pointerEvent(x, y, { pointerId, pointerType: 'touch' });
+
+      act(() => result.current.handlePointerDown(touch(1, 150, 140)));
+      expect(useCanvasStore.getState().isDrawing).toBe(true);
+      act(() => result.current.handlePointerDown(touch(2, 250, 140)));
+      expect(props.startDrawing).toHaveBeenCalledTimes(1);
+      expect(props.cancelDrawing).toHaveBeenCalledTimes(1);
+      expect(useCanvasStore.getState()).toMatchObject({ isDrawing: false, isPanning: true });
+
+      act(() => {
+        result.current.handlePointerMove(touch(2, 300, 140));
+        result.current.handlePointerUp(touch(1, 150, 140));
+      });
+      const { zoom, panX, panY } = useCanvasStore.getState();
+      act(() => result.current.handlePointerMove(touch(2, 320, 150)));
+      expect(useCanvasStore.getState()).toMatchObject({ zoom, panX: panX + 20, panY: panY + 10 });
+
+      act(() => result.current.handlePointerCancel(touch(2, 320, 150)));
+      expect(useCanvasStore.getState()).toMatchObject({ isPanning: false, activeTool });
+      expect(result.current.interactionRef.current.touchPointers.size).toBe(0);
+      expect(props.finishDrawing).not.toHaveBeenCalled();
+      expect(props.updateDrawing).not.toHaveBeenCalled();
+      expect(useCanvasStore.getState().elements).toHaveLength(0);
+    }
+  );
+
+  it('uses the next two fingers without jumping after a third contact leaves', () => {
+    const { result } = setup();
+    const touch = (pointerId: number, x: number, y = 150) =>
+      pointerEvent(x, y, { pointerId, pointerType: 'touch' });
+    act(() => {
+      result.current.handlePointerDown(touch(1, 100));
+      result.current.handlePointerDown(touch(2, 200));
+      result.current.handlePointerMove(touch(2, 250));
+      result.current.handlePointerDown(touch(3, 300));
+      result.current.handlePointerMove(touch(3, 350));
+      result.current.handlePointerCancel(touch(1, 100));
+    });
+    const { zoom, panX, panY } = useCanvasStore.getState();
+    act(() => result.current.handlePointerMove(touch(2, 250)));
+    expect(useCanvasStore.getState()).toMatchObject({ zoom, panX, panY });
+    act(() => result.current.handlePointerMove(touch(3, 450)));
+    expect(useCanvasStore.getState().zoom).toBeCloseTo(zoom * 2);
+  });
+
+});
+
+describe('non-drawing pointer input', () => {
+  it('leaves the right button available for the context menu without drawing', () => {
+    const { result, props } = setup();
+    useCanvasStore.setState({ activeTool: 'rectangle' });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(100, 80, { button: 2, buttons: 2 }));
+      result.current.handlePointerUp(pointerEvent(100, 80, { button: 2, buttons: 0 }));
+    });
+    expect(props.startDrawing).not.toHaveBeenCalled();
+    expect(props.finishDrawing).not.toHaveBeenCalled();
+    expect(useCanvasStore.getState().isDrawing).toBe(false);
+  });
+});
+
+describe('pen drawing', () => {
+  it('ignores palm touches while retaining the pressure and release of the pen', () => {
+    const { result, props } = setup();
+    useCanvasStore.setState({ activeTool: 'freedraw' });
+    const pen = (x: number) => pointerEvent(x, 100, { pointerId: 3, pointerType: 'pen', pressure: 0.8 });
+    const palm = pointerEvent(150, 160, { pointerId: 7, pointerType: 'touch' });
+
+    act(() => {
+      result.current.handlePointerDown(pen(100));
+      result.current.handlePointerDown(palm);
+      result.current.handlePointerMove(palm);
+      result.current.handlePointerUp(palm);
+      result.current.handlePointerCancel(palm);
+      result.current.handlePointerMove(pen(140));
+    });
+    expect(props.startDrawing).toHaveBeenCalledTimes(1);
+    expect(props.cancelDrawing).not.toHaveBeenCalled();
+    expect(props.updateDrawing).toHaveBeenCalledExactlyOnceWith(
+      { x: 140, y: 100 },
+      expect.objectContaining({ pointerType: 'pen', pressure: 0.8, simulatePressure: false }),
+      []
+    );
+    expect(props.finishDrawing).not.toHaveBeenCalled();
+
+    act(() => result.current.handlePointerUp(pen(140)));
+    expect(props.finishDrawing).toHaveBeenCalledTimes(1);
+    expect(useCanvasStore.getState().isDrawing).toBe(false);
+  });
 });
 
 describe('drag and drop', () => {

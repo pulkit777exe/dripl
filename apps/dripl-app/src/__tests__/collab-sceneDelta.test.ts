@@ -1,6 +1,10 @@
 import { describe, it, expect } from 'vitest';
-import type { DriplElement } from '@dripl/common';
-import { computeSceneDelta, filterReplayPending } from '@/lib/collab/sceneDelta';
+import { MAX_MESSAGE_BYTES, MAX_SCENE_DELTA_RECORDS, type DriplElement } from '@dripl/common';
+import {
+  computeSceneDelta,
+  rebasePendingScene,
+  takeSceneDeltaBatch,
+} from '@/lib/collab/sceneDelta';
 
 const el = (id: string, extra: Partial<DriplElement> = {}): DriplElement =>
   ({
@@ -108,16 +112,59 @@ describe('computeSceneDelta', () => {
   });
 });
 
-describe('filterReplayPending', () => {
-  it('drops stale local elements the server never saw', () => {
-    const stale = el('stale');
-    const live = el('live');
-    const out = filterReplayPending([stale, live], new Set(['stale', 'other']), new Set(['live']));
-    expect(out).toEqual([live]);
+describe('rebasePendingScene', () => {
+  it('keeps a peer’s new elements while replaying a pending move', () => {
+    const previous = el('first');
+    const updated = el('first', { version: 2, x: 30 });
+    const peerAddition = el('peer');
+    expect(rebasePendingScene([previous], [updated], [previous, peerAddition])).toEqual([
+      updated,
+      peerAddition,
+    ]);
   });
 
-  it('keeps brand-new elements with no baseline', () => {
-    const fresh = el('fresh');
-    expect(filterReplayPending([fresh], new Set(), new Set())).toEqual([fresh]);
+  it('drops pending updates for a server-deleted element', () => {
+    expect(rebasePendingScene([el('missing')], [el('missing', { version: 2 })], [])).toBeNull();
+  });
+
+  it('replays a local clear while retaining a concurrently updated server element', () => {
+    const untouched = el('unchanged');
+    const before = el('changed');
+    const peerEdit = el('changed', { version: 2, x: 100 });
+    expect(rebasePendingScene([untouched, before], [], [untouched, peerEdit])).toEqual([peerEdit]);
+    expect(rebasePendingScene([untouched], [], [untouched])).toEqual([]);
+  });
+});
+
+describe('takeSceneDeltaBatch', () => {
+  it('caps each category at the server record limit', () => {
+    const ids = Array.from(
+      { length: MAX_SCENE_DELTA_RECORDS + 1 },
+      (_, index) => `deleted-${index}`
+    );
+    const batch = takeSceneDeltaBatch(
+      { added: [], updated: [], deleted: ids, moved: [] },
+      'request'
+    );
+    expect(batch?.message.deleted).toEqual(ids.slice(0, MAX_SCENE_DELTA_RECORDS));
+    expect(batch?.hasMore).toBe(true);
+  });
+
+  it('measures JSON encoded bytes and keeps each remaining element intact', () => {
+    const unicode = '🙂'.repeat(30_000);
+    const added = [el('first', { text: unicode }), el('second', { text: unicode })];
+    const delta = { added, updated: [], deleted: [], moved: [] };
+    const first = takeSceneDeltaBatch(delta, 'request');
+    expect(first?.message.added).toEqual([added[0]]);
+    expect(first?.hasMore).toBe(true);
+    expect(new TextEncoder().encode(JSON.stringify(first?.message)).length).toBeLessThanOrEqual(
+      MAX_MESSAGE_BYTES
+    );
+    expect(
+      takeSceneDeltaBatch(
+        { ...delta, added: [el('oversized', { text: unicode.repeat(2) })] },
+        'request'
+      )
+    ).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import type { DriplElement, LinearElement } from './types/element';
+import type { DriplElement } from './types/element';
 
 const BINDABLE_TYPES = new Set(['rectangle', 'ellipse', 'diamond', 'image', 'frame']);
 
@@ -10,44 +10,64 @@ export function isBindableElement(el: DriplElement): boolean {
   return BINDABLE_TYPES.has(el.type);
 }
 
-/**
- * Validate and repair bindings on load.
- * - Nulls startBinding/endBinding if referenced element doesn't exist
- * - Removes stale boundElements entries
- * - Deduplicates boundElements
- */
+/** Normalize the legacy detached endpoint representation at stored-data boundaries. */
+export function normalizeLegacyArrowBindings<T>(element: T): T {
+  if (!element || typeof element !== 'object') return element;
+  const record = element as Record<string, unknown>;
+  if (record.type !== 'arrow' && record.type !== 'line') return element;
+  if (record.startBinding !== null && record.endBinding !== null) return element;
+  const normalized = { ...record };
+  if (normalized.startBinding === null) delete normalized.startBinding;
+  if (normalized.endBinding === null) delete normalized.endBinding;
+  return normalized as T;
+}
+
+/** Rebuild reverse arrow references from endpoint bindings when restoring a scene. */
 export function repairBindings(elements: DriplElement[]): DriplElement[] {
-  const elementsById = new Map(elements.map(e => [e.id, e]));
+  const live = new Map(
+    elements.filter(element => !element.isDeleted).map(element => [element.id, element])
+  );
+  const arrowsByTarget = new Map<string, Set<string>>();
+  const normalized = elements.map(value => {
+    const element = normalizeLegacyArrowBindings(value);
+    if (element.isDeleted || (element.type !== 'arrow' && element.type !== 'line')) return element;
 
-  return elements.map(el => {
-    let updated = el;
-
-    // Repair arrow bindings
-    if (updated.type === 'arrow' || updated.type === 'line') {
-      const arrow = updated as LinearElement;
-      if (arrow.startBinding && !elementsById.has(arrow.startBinding.elementId)) {
-        updated = { ...updated, startBinding: undefined } as unknown as DriplElement;
+    let arrow = element;
+    for (const key of ['startBinding', 'endBinding'] as const) {
+      const binding = arrow[key];
+      if (!binding) continue;
+      const target = live.get(binding.elementId);
+      if (!target || !isBindableElement(target)) {
+        arrow = { ...arrow, [key]: undefined };
+        continue;
       }
-      const reupdated = updated as LinearElement;
-      if (reupdated.endBinding && !elementsById.has(reupdated.endBinding.elementId)) {
-        updated = { ...updated, endBinding: undefined } as unknown as DriplElement;
-      }
+      const refs = arrowsByTarget.get(target.id) ?? new Set<string>();
+      refs.add(arrow.id);
+      arrowsByTarget.set(target.id, refs);
     }
-
-    // Repair boundElements
-    const elWithBounds = updated as DriplElement & {
-      boundElements?: Array<{ id: string; type: string }>;
-    };
-    if (elWithBounds.boundElements) {
-      const bounds = elWithBounds.boundElements;
-      const deduped = bounds.filter(
-        (b, i) => bounds.findIndex(x => x.id === b.id) === i && elementsById.has(b.id)
-      );
-      if (deduped.length !== bounds.length) {
-        updated = { ...updated, boundElements: deduped } as DriplElement;
-      }
-    }
-
-    return updated;
+    return arrow;
   });
+
+  let changed = false;
+  const repaired = normalized.map((element, index) => {
+    changed ||= element !== elements[index];
+    const arrows = arrowsByTarget.get(element.id);
+    const refs = element.boundElements;
+    if (!refs && !arrows) return element;
+    const seen = new Set<string>();
+    const next = (refs ?? []).filter(ref => {
+      const valid = ref.type === 'arrow' ? arrows?.has(ref.id) : live.get(ref.id)?.type === 'text';
+      if (!valid || seen.has(ref.id)) return false;
+      seen.add(ref.id);
+      return true;
+    });
+    for (const id of [...(arrows ?? [])].sort()) {
+      if (!seen.has(id)) next.push({ id, type: 'arrow' });
+    }
+    if (refs?.length === next.length && refs.every((ref, index) => ref === next[index]))
+      return element;
+    changed = true;
+    return { ...element, boundElements: next };
+  });
+  return changed ? repaired : elements;
 }

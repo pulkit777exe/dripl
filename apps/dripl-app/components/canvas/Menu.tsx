@@ -18,6 +18,7 @@ import {
   Github,
   Twitter,
   UserPlus,
+  Shapes,
 } from 'lucide-react';
 import { useCanvasStore } from '@/lib/store';
 import {
@@ -158,6 +159,7 @@ export function Menu({
   ];
 
   const externalLinks = [
+    { icon: Shapes, label: 'Shape library', href: '/library', opensNewTab: true, onClick: onClose },
     { icon: Github, label: 'GitHub', href: 'https://github.com' },
     { icon: Twitter, label: 'Follow us', href: 'https://twitter.com' },
     { icon: UserPlus, label: 'Sign up', href: '/signup' },
@@ -244,7 +246,9 @@ export function Menu({
         <a
           key={link.label}
           href={link.href}
-          target={link.href.startsWith('http') ? '_blank' : undefined}
+          target={link.opensNewTab || link.href.startsWith('http') ? '_blank' : undefined}
+          aria-label={link.opensNewTab ? `${link.label} (opens in a new tab)` : undefined}
+          onClick={link.onClick}
           rel="noopener noreferrer"
           className="w-full flex items-center gap-3 px-4 py-2 text-sm transition-colors duration-100 cursor-pointer"
           style={{ color: 'var(--color-foreground)' }}

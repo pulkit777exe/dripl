@@ -61,7 +61,7 @@ const trigger = () => screen.getByRole('button', { name: /frame and library tool
 const menu = () => screen.queryByRole('menu', { name: /more drawing tools/i });
 const open = () => fireEvent.click(trigger());
 const frameItem = () => screen.getByRole('menuitem', { name: /^frame tool/i });
-const webItem = () => screen.getByRole('menuitem', { name: /^web embed/i });
+const webItem = () => screen.getByRole('menuitem', { name: /^web link/i });
 const laserItem = () => screen.getByRole('menuitem', { name: /^laser pointer/i });
 const aiItem = () => screen.getByRole('menuitem', { name: /^text to diagram/i });
 const mermaidItem = () => screen.getByRole('menuitem', { name: /^mermaid to dripl/i });
@@ -461,10 +461,10 @@ describe('ExtraToolsDropdown read-only mode', () => {
 });
 
 describe('ExtraToolsDropdown modal hand-off', () => {
-  // Regression: "Web Embed" must hand off to the embed modal and close its own
+  // Regression: "Web link" must hand off to the embed modal and close its own
   // menu. If setShowEmbedModal is dropped the click does nothing; if setIsOpen is
   // dropped the menu stays open on top of the modal.
-  it('opens the embed modal from Web Embed and hands the submitted url to the store', async () => {
+  it('opens the embed modal from Web link and hands the submitted url to the store', async () => {
     render(<ExtraToolsDropdown />);
     open();
 
@@ -559,20 +559,11 @@ describe('ExtraToolsDropdown positioning', () => {
     });
   });
 
-  // Regression: the menu is fixed-positioned and anchored off the trigger rect.
-  // Both clamps are load-bearing on a short/narrow viewport: without the top clamp
-  // the menu renders below the fold on a laptop, and without the right floor it
-  // hangs off the right edge of a narrow window.
-  it('clamps the menu inside the viewport and re-positions on resize', () => {
+  it('opens above a low trigger and caps the scrollable menu when it opens below', () => {
     Object.defineProperty(window, 'innerWidth', { value: 320, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 300, configurable: true });
 
-    // Anchor near the bottom-right corner so both clamps are actually exercised:
-    //   top  = min(innerHeight - 16, rect.bottom + 8) = min(284, 303) = 284
-    //   right= max(8, min(innerWidth - width - 8, innerWidth - rect.right))
-    //        width = min(288, max(220, 304)) = 288
-    //        = max(8, min(24, 5)) = 8
-    let rect = { bottom: 295, right: 315 };
+    let rect = { top: 255, bottom: 295, right: 315 };
     const rectSpy = vi
       .spyOn(Element.prototype, 'getBoundingClientRect')
       .mockImplementation(() => rect as DOMRect);
@@ -581,15 +572,16 @@ describe('ExtraToolsDropdown positioning', () => {
       render(<ExtraToolsDropdown />);
       open();
 
-      expect(menu()).toHaveStyle({ top: '284px', right: '8px' });
+      expect(menu()).toHaveStyle({ bottom: '53px', right: '8px', maxHeight: '239px' });
+      expect(menu()).toHaveAttribute('data-origin', 'bottom-right');
 
-      rect = { bottom: 100, right: 200 };
+      rect = { top: 56, bottom: 100, right: 200 };
       act(() => {
         window.dispatchEvent(new Event('resize'));
       });
 
-      // top = min(284, 108) = 108; right = max(8, min(24, 120)) = 24
-      expect(menu()).toHaveStyle({ top: '108px', right: '24px' });
+      expect(menu()).toHaveStyle({ top: '108px', right: '24px', maxHeight: '184px' });
+      expect(menu()).toHaveAttribute('data-origin', 'top-right');
     } finally {
       rectSpy.mockRestore();
     }

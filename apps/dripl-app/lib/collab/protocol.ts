@@ -1,4 +1,5 @@
 import type { DriplElement, MovedElement } from '@dripl/common';
+import type { SceneDelta } from './sceneDelta';
 
 // JSON scene deltas are the wire protocol. A previous revision kept a dormant
 // Yjs adapter behind YJS_WIRE_ENABLED=false; it gated only reads while write
@@ -28,6 +29,8 @@ export interface UseCollaborationOptions {
   shareToken?: string | null;
 }
 
+export type SceneDeltaMessage = { type: 'scene-delta' } & Partial<SceneDelta>;
+
 export type ServerMessage =
   | {
       type: 'room-state' | 'sync_room_state';
@@ -43,19 +46,15 @@ export type ServerMessage =
       }>;
       yourUserId?: string;
       readOnly?: boolean;
+      sceneAck?: boolean;
     }
   | {
       type: 'scene-update';
       subtype: 'init' | 'update';
       elements: DriplElement[];
     }
-  | {
-      type: 'scene-delta';
-      added?: DriplElement[];
-      updated?: DriplElement[];
-      deleted?: string[];
-      moved?: MovedElement[];
-    }
+  | SceneDeltaMessage
+  | { type: 'scene-ack'; clientMsgId: string; complete: boolean; delta?: SceneDeltaMessage }
   // NOTE: single-element shapes (`add_element` etc.) travel client→server
   // only; the server relays every mutation as `scene-delta` (uniform relay),
   // so they are deliberately absent from the server→client union below.

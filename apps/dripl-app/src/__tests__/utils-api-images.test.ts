@@ -4,10 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  * `utils/api/images.ts` — the one place the app talks to the blob store
  * directly.
  *
- * The upload is a raw binary POST rather than a JSON request, so it cannot go
- * through `lib/api.ts`'s `request` helper and therefore duplicates — and can
- * drift from — the CSRF and error-mapping contract. These tests pin both sides
- * of that contract against the server's actual responses.
+ * Authorization uses the shared JSON client. The raw binary POST goes
+ * directly to the image server using the grant and no session credentials.
  *
  * `utils/tools/image.ts` (the only caller) is tested in
  * `tools-image.test.ts`, which mocks this module; keeping the two files apart
@@ -58,8 +56,8 @@ async function loadImagesModule(apiUrl?: string) {
 }
 
 /** Stub `fetch` and the CSRF token the upload depends on. */
-async function stubServer(response: Response) {
-  const fetchMock = vi.fn().mockResolvedValue(response);
+async function stubServer(response: Response, grantResponse = jsonResponse({ grant: 'grant' })) {
+  const fetchMock = vi.fn().mockResolvedValueOnce(grantResponse).mockResolvedValueOnce(response);
   vi.stubGlobal('fetch', fetchMock);
   const { apiClient } = await import('@/lib/api');
   vi.spyOn(apiClient, 'getCsrfToken').mockResolvedValue('csrf-token');
@@ -67,66 +65,19 @@ async function stubServer(response: Response) {
 }
 
 describe('uploadImage: URL construction', () => {
-  it('defaults to http://localhost:3002/api/images', async () => {
-    const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
-    const { uploadImage } = await loadImagesModule();
-    await expect(uploadImage(PNG())).resolves.toEqual({ id: 'a.png', url: 'u', size: 1 });
-    expect(fetchMock.mock.calls[0]![0]).toBe('http://localhost:3002/api/images');
-  });
-
-  it('does not double the /api segment when the env var already has it', async () => {
-    const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
-    const { uploadImage } = await loadImagesModule('https://api.example.com/api');
-    await uploadImage(PNG());
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/api/images');
-  });
-
-  it('appends /api when the env var omits it', async () => {
-    const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
-    const { uploadImage } = await loadImagesModule('https://api.example.com');
-    await uploadImage(PNG());
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/api/images');
-  });
-
-  it('does not produce a double slash when the env var has a trailing slash', async () => {
-    const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
-    const { uploadImage } = await loadImagesModule('https://api.example.com/');
-    await uploadImage(PNG());
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/api/images');
-  });
-
-  it('handles a trailing slash before /api too', async () => {
-    const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
-    const { uploadImage } = await loadImagesModule('https://api.example.com/api/');
-    await uploadImage(PNG());
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/api/images');
-  });
-
-  /**
-   * The same env var, read two different ways by two modules in one app.
-   *
-   * `utils/api/images.ts` normalises a bare origin to `<origin>/api`; `lib/api.ts`
-   * takes it verbatim. So an operator who sets the variable without the suffix
-   * gets working image URLs and a 404 for everything else. The documented value
-   * includes `/api` (`.env.example`, `docker-compose.yml`), so this is a
-   * divergence rather than a live failure — but it is a real disagreement, and
-   * `apps/http-server/src/routes/images.ts:65` normalises the same way
-   * `images.ts` does, which makes `lib/api.ts` the odd one out of three.
-   */
-  it('DIVERGES from lib/api.ts on a bare origin: /api here, nothing there', async () => {
-    process.env.NEXT_PUBLIC_API_URL = 'https://api.example.com';
-    vi.resetModules();
-    const images = await import('@/utils/api/images');
-    const { apiClient } = await import('@/lib/api');
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ user: null }));
-    vi.stubGlobal('fetch', fetchMock);
-
-    await apiClient.me();
-
-    expect(images.getImageUrl('a.png')).toBe('https://api.example.com/api/images/a.png');
-    // lib/api.ts resolves to the bare origin, so this 404s in production.
-    expect(fetchMock.mock.calls[0]![0]).toBe('https://api.example.com/auth/me');
-  });
+  it.each([
+    [undefined, 'http://localhost:3002/api/images/upload'],
+    ['https://api.example.com/api/', 'https://api.example.com/api/images/upload'],
+  ])(
+    'requests an app-origin grant before sending bytes to public API %s',
+    async (apiUrl, uploadUrl) => {
+      const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
+      const { uploadImage } = await loadImagesModule(apiUrl);
+      await expect(uploadImage(PNG())).resolves.toEqual({ id: 'a.png', url: 'u', size: 1 });
+      expect(fetchMock.mock.calls[0]![0]).toBe('/api/backend/images/upload-grant');
+      expect(fetchMock.mock.calls[1]![0]).toBe(uploadUrl);
+    }
+  );
 });
 
 describe('uploadImage: request shape', () => {
@@ -137,23 +88,30 @@ describe('uploadImage: request shape', () => {
 
     await uploadImage(file);
 
-    const init = fetchMock.mock.calls[0]![1] as RequestInit;
+    const grantRequest = fetchMock.mock.calls[0]![1] as RequestInit;
+    expect(grantRequest.body).toBe(JSON.stringify({ size: file.size, contentType: file.type }));
+    expect(grantRequest.credentials).toBe('include');
+    expect(new Headers(grantRequest.headers).get('x-csrf-token')).toBe('csrf-token');
+
+    const init = fetchMock.mock.calls[1]![1] as RequestInit;
     expect(init.method).toBe('POST');
     expect(init.body).toBe(file);
-    expect(init.credentials).toBe('include');
+    expect(init.credentials).toBe('omit');
+    expect(init.redirect).toBe('error');
     // The server matches on the exact image mime and concatenates the raw
     // request bytes, so the content type is the file's own type.
     const headers = init.headers as Record<string, string>;
     expect(headers['Content-Type']).toBe('image/png');
-    expect(headers['x-csrf-token']).toBe('csrf-token');
+    expect(headers.Authorization).toBe('Bearer grant');
+    expect(headers['x-csrf-token']).toBeUndefined();
   });
 
   it('sends the file mime through verbatim, including a parameterised one', async () => {
     const fetchMock = await stubServer(jsonResponse({ id: 'a.png', url: 'u', size: 1 }));
     const { uploadImage } = await loadImagesModule();
-    await uploadImage(new File(['x'], 'a.png', { type: 'image/svg+xml' }));
-    const headers = fetchMock.mock.calls[0]![1]!.headers as Record<string, string>;
-    expect(headers['Content-Type']).toBe('image/svg+xml');
+    await uploadImage(new File(['x'], 'a.png', { type: 'image/png; charset=binary' }));
+    const headers = fetchMock.mock.calls[1]![1]!.headers as Record<string, string>;
+    expect(headers['Content-Type']).toBe('image/png; charset=binary');
   });
 
   it('fetches the CSRF token through the shared api client, so both agree on it', async () => {
@@ -183,6 +141,16 @@ describe('uploadImage: request shape', () => {
     await stubServer(jsonResponse(payload, { status: 201 }));
     const { uploadImage } = await loadImagesModule();
     await expect(uploadImage(PNG())).resolves.toEqual(payload);
+  });
+
+  it('surfaces a grant rejection before sending any bytes', async () => {
+    const fetchMock = await stubServer(
+      jsonResponse({}),
+      jsonResponse({ message: 'Image too large. Maximum size is 10MB.' }, { status: 413 })
+    );
+    const { uploadImage } = await loadImagesModule();
+    await expect(uploadImage(PNG())).rejects.toThrow('Image too large. Maximum size is 10MB.');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -246,18 +214,13 @@ describe('uploadImage: error mapping', () => {
   });
 
   it('falls back to the status code when the error body is not JSON at all', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({
-        ok: false,
-        status: 502,
-        json: async () => {
-          throw new SyntaxError('Unexpected token < in JSON');
-        },
-      } as unknown as Response)
-    );
-    const { apiClient } = await import('@/lib/api');
-    vi.spyOn(apiClient, 'getCsrfToken').mockResolvedValue('t');
+    await stubServer({
+      ok: false,
+      status: 502,
+      json: async () => {
+        throw new SyntaxError('Unexpected token < in JSON');
+      },
+    } as unknown as Response);
     const { uploadImage } = await loadImagesModule();
     await expect(uploadImage(PNG())).rejects.toThrow('Upload failed: 502');
   });
@@ -292,14 +255,14 @@ describe('getImageUrl', () => {
 });
 
 describe('fetchImageBlob', () => {
-  it('GETs the image with credentials and returns the blob', async () => {
+  it('GETs the image using its public URL and returns the blob', async () => {
     const blob = new Blob(['bytes'], { type: 'image/png' });
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, blob: async () => blob });
     vi.stubGlobal('fetch', fetchMock);
     const { fetchImageBlob } = await loadImagesModule();
     await expect(fetchImageBlob('abc.png')).resolves.toBe(blob);
     expect(fetchMock.mock.calls[0]![0]).toBe('http://localhost:3002/api/images/abc.png');
-    expect(fetchMock.mock.calls[0]![1]).toEqual({ credentials: 'include' });
+    expect(fetchMock.mock.calls[0]![1]).toEqual({ credentials: 'omit' });
   });
 
   it('reports the status code when the download fails', async () => {

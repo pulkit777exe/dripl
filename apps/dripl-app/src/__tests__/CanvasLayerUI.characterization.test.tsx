@@ -343,6 +343,7 @@ describe('CanvasLayerUI prop forwarding', () => {
       <CanvasLayerUI
         {...makeProps({
           scene: { elements: els, visibleElements: els, selectedIds: new Set(['a']) },
+          interaction: { isDrawing: true },
           view: {
             activeTool: 'freedraw',
             viewport: { x: 1, y: 2, width: 300, height: 200, zoom: 1.5 },
@@ -370,7 +371,11 @@ describe('CanvasLayerUI prop forwarding', () => {
     expect(stubs.dualProps!.preservePointerSamples).toBe(false);
 
     cleanup();
-    render(<CanvasLayerUI {...makeProps({ view: { activeTool: 'eraser' } })} />);
+    render(
+      <CanvasLayerUI
+        {...makeProps({ view: { activeTool: 'eraser' }, interaction: { isDrawing: true } })}
+      />
+    );
     expect(stubs.dualProps!.preservePointerSamples).toBe(true);
   });
 

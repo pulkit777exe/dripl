@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/shallow';
 import { selectEraserCursorPosition, useCanvasStore } from '@/lib/store';
 import { getOrCreateCollaboratorName } from '@/utils/username';
@@ -8,7 +8,6 @@ import { useAuth } from '@/app/context/AuthContext';
 import { CanvasLayerUI } from './CanvasLayerUI';
 import { Viewport } from '@/utils/canvas-coordinates';
 import { useDrawingTools } from '@/hooks/useDrawingTools';
-import { useCanvasPersistence } from '@/hooks/canvas/useCanvasPersistence';
 import { perfMark, perfMeasure } from '@/utils/performance';
 import { useCanvasViewport } from '@/hooks/canvas/useCanvasViewport';
 import { useSpatialIndex } from '@/hooks/canvas/useSpatialIndex';
@@ -29,6 +28,7 @@ interface CanvasProps {
   roomSlug: string | null;
   theme: 'light' | 'dark';
   shareToken?: string | null;
+  preserveEncryptedBootstrap?: boolean;
   /**
    * True only for the unscoped scratch canvas at `/canvas`.
    *
@@ -43,6 +43,7 @@ export default function RoughCanvas({
   roomSlug,
   theme,
   shareToken = null,
+  preserveEncryptedBootstrap = false,
   isLocalCanvas = false,
 }: CanvasProps) {
   perfMark('RoughCanvas:render:start');
@@ -54,7 +55,6 @@ export default function RoughCanvas({
   );
 
   const isDrawing = useCanvasStore(s => s.isDrawing);
-  const isDrawingRef = useRef(false);
   const isDragging = useCanvasStore(s => s.isDragging);
   const isResizing = useCanvasStore(s => s.isResizing);
   const textInput = useCanvasStore(s => s.textInput);
@@ -66,7 +66,6 @@ export default function RoughCanvas({
   const marqueeSelection = useCanvasStore(state => state.marqueeSelection);
 
   const setDrawingState = useCallback((next: boolean) => {
-    isDrawingRef.current = next;
     useCanvasStore.getState().setIsDrawing(next);
   }, []);
 
@@ -110,10 +109,15 @@ export default function RoughCanvas({
     unlockElement,
     isConnected,
     connectionMessage,
-  } = useCanvasSync({ roomSlug, shareToken, displayName: userName, elements });
+  } = useCanvasSync({
+    roomSlug,
+    shareToken,
+    preserveEncryptedBootstrap,
+    displayName: userName,
+    elements,
+  });
 
   // ── Persist local canvas ─────────────────────────────────────────────────
-  useCanvasPersistence({ isLocalCanvas, theme, isDrawingRef, readOnly });
 
   useEffect(() => {
     const stored = getOrCreateCollaboratorName();
@@ -188,6 +192,7 @@ export default function RoughCanvas({
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
+    handlePointerCancel,
     cancelActiveGesture,
     controller: interactionController,
   } = useCanvasPointerEvents({
@@ -247,7 +252,6 @@ export default function RoughCanvas({
     cancelDrawing,
     collectCascadeDeleteIds: collectCascadeDeleteIdsCallback,
     copySelectedToClipboard,
-    pasteFromClipboard,
     duplicateSelection,
     findOnCanvas,
     fitAllToScreen,
@@ -346,7 +350,7 @@ export default function RoughCanvas({
         onPointerDown: handlePointerDown,
         onPointerMove: handlePointerMove,
         onPointerUp: handlePointerUp,
-        onPointerCancel: cancelActiveGesture,
+        onPointerCancel: handlePointerCancel,
         onResizeStart: handleResizeStart,
         onRotateStart: handleRotateStart,
         onTextSubmit: handleTextSubmit,

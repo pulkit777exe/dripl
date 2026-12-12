@@ -8,6 +8,7 @@ import {
 } from '@dripl/math/intersection';
 import type { DriplElement } from '@dripl/common';
 import { useCanvasStore } from '@/lib/store';
+import { isPointVisibleInParentFrame } from '@/lib/canvas/frame-membership';
 import type { SpatialIndexState } from './useSpatialIndex';
 
 export interface HitBounds {
@@ -57,7 +58,8 @@ export function useHitTesting(spatialIndex: SpatialIndexState) {
           continue;
         }
         // Skip individually locked elements — they should not be selectable
-        if (element.locked) continue;
+        if (element.locked || !isPointVisibleInParentFrame({ x, y }, element, state.elementsById))
+          continue;
         // Per-element zoom-aware tolerance: thin elements get extra slack at low zoom
         const elThreshold = Math.max((element.strokeWidth ?? 2) / 2 + 0.1, 8 / state.zoom);
         // For unfilled shapes, only test the stroke outline; for filled shapes, test inside + outline
@@ -110,7 +112,8 @@ export function useHitTesting(spatialIndex: SpatialIndexState) {
         ) {
           continue;
         }
-        if (element.locked) continue;
+        if (element.locked || !isPointVisibleInParentFrame({ x, y }, element, state.elementsById))
+          continue;
         const elThreshold = Math.max((element.strokeWidth ?? 2) / 2 + 0.1, 8 / state.zoom);
         const hit = shouldTestInside(element)
           ? isPointNearElement({ x, y }, element, elThreshold)

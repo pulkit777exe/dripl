@@ -32,6 +32,8 @@ interface FileBrowserProps {
   total?: number;
   page?: number;
   pageSize?: number;
+  search?: string;
+  isLoading?: boolean;
   onPageChange?: (page: number) => void;
   onStartNewCanvas?: () => void;
   isCreatingCanvas?: boolean;
@@ -54,6 +56,8 @@ export function FileBrowser({
   total = 0,
   page = 1,
   pageSize = 20,
+  search,
+  isLoading = false,
   onPageChange,
   onStartNewCanvas,
   isCreatingCanvas,
@@ -155,14 +159,14 @@ export function FileBrowser({
     deleteAnimState === 'open' ? 'is-open' : deleteAnimState === 'closing' ? 'is-closing' : '';
 
   return (
-    <div className="flex-1 p-6 overflow-auto bg-[#F0EDE6]">
-      <div className="flex items-center justify-between mb-6">
+    <div className="flex-1 overflow-auto bg-[#F0EDE6] p-4 sm:p-6">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <h2 className="text-[15px] font-semibold text-[#1A1917]">All Files</h2>
           <span className="text-[12px] text-[#9B9890]">({files.length})</span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-0.5 rounded-md border border-[#D4D0C9] bg-white p-0.5">
             <button
               type="button"
@@ -214,7 +218,17 @@ export function FileBrowser({
         </div>
       </div>
 
-      {files.length === 0 ? (
+      {isLoading && (
+        <p role="status" className="mb-3 text-sm text-[#6B6860]">
+          Loading files…
+        </p>
+      )}
+
+      {files.length === 0 && search ? (
+        <p className="py-10 text-center text-sm text-[#6B6860]">
+          No canvases match “{search}”. Try a different search.
+        </p>
+      ) : files.length === 0 ? (
         <EmptyFilesState onCreateCanvas={onStartNewCanvas} isCreating={isCreatingCanvas} />
       ) : viewMode === 'grid' ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
@@ -425,7 +439,9 @@ export function FileBrowser({
         <div className="flex items-center justify-center gap-2 py-6 border-t border-[#E4E0D9]">
           <button
             onClick={() => onPageChange?.(page - 1)}
-            disabled={page <= 1}
+            type="button"
+            aria-label="Previous page"
+            disabled={isLoading || page <= 1}
             className="p-2 rounded-lg border border-[#D4D0C9] hover:bg-[#E8E5DE] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <ChevronLeft className="h-4 w-4" />
@@ -435,7 +451,9 @@ export function FileBrowser({
           </span>
           <button
             onClick={() => onPageChange?.(page + 1)}
-            disabled={page >= Math.ceil(total / pageSize)}
+            type="button"
+            aria-label="Next page"
+            disabled={isLoading || page >= Math.ceil(total / pageSize)}
             className="p-2 rounded-lg border border-[#D4D0C9] hover:bg-[#E8E5DE] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
           >
             <ChevronRight className="h-4 w-4" />

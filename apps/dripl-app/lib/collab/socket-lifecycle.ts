@@ -80,13 +80,12 @@ function startHeartbeat(ws: WebSocket, ctx: SocketLifecycleContext): void {
   }, HEARTBEAT_INTERVAL_MS);
 }
 
-/** Wire a freshly opened socket: join, reset backoff, start heartbeat. */
+/** Wire a freshly opened socket: request admission and start heartbeat. */
 export function handleSocketOpen(ws: WebSocket, ctx: SocketLifecycleContext): void {
   if (!ctx.isCurrentSocket(ws)) {
     ws.close();
     return;
   }
-  ctx.reconnectAttemptRef.current = 0;
   ctx.setConnectionMessage('Connected');
   ctx.setIsStoreConnected(true);
   ctx.send({

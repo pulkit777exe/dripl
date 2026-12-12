@@ -103,7 +103,20 @@ export interface DriplLegacyState {
 export interface LocalStoragePayload {
   userPreferences: UserPreferences;
   elementStates: ElementStates;
+  lastModified?: number;
+  revision?: string;
 }
+
+type LocalCanvasRecovery = {
+  elements: DriplElement[];
+  selectedIds: string[];
+  appState: LocalCanvasState;
+  indexedRevision?: string | number | null;
+  fallbackRevision?: string | null;
+  pendingRevision?: string;
+};
+
+const RECOVERY_KEY = `${STORAGE_KEY}:recovery`;
 
 /**
  * Size budget for the localStorage copy, in serialized characters.
@@ -115,29 +128,11 @@ export interface LocalStoragePayload {
  */
 const LOCAL_STORAGE_BYTE_BUDGET = 4 * 1024 * 1024;
 
-/**
- * Average serialized size of one element, estimated from a sample.
- *
- * Sampling keeps the autosave path O(sample) instead of O(scene); the caller
- * verifies the real payload length afterwards, so an optimistic estimate is
- * detected rather than silently truncating.
- */
-function estimateBytesPerElement(elements: DriplElement[]): number {
-  const SAMPLE_SIZE = 64;
-  const step = Math.max(1, Math.floor(elements.length / SAMPLE_SIZE));
-  const sample: DriplElement[] = [];
-  for (let index = 0; index < elements.length && sample.length < SAMPLE_SIZE; index += step) {
-    sample.push(elements[index] as DriplElement);
-  }
-  if (sample.length === 0) return 1;
-  // +2 for the separating comma between elements.
-  return Math.max(1, JSON.stringify(sample).length / sample.length + 2);
-}
-
 export const saveLocalCanvasToStorage = (
   elements: DriplElement[],
   state: LocalCanvasState,
-  selectedIds?: Set<string> | string[]
+  selectedIds?: Set<string> | string[],
+  checkpoint?: { expectedValue: string | null | undefined; lastModified: number; revision?: string }
 ) => {
   try {
     const userPreferences: UserPreferences = {
@@ -152,67 +147,111 @@ export const saveLocalCanvasToStorage = (
       currentStrokeStyle: state.currentStrokeStyle,
       currentFillStyle: state.currentFillStyle,
       activeTool: state.activeTool,
+      canvasBackground: state.canvasBackground,
     };
 
-    // Fit as many elements into the byte budget as we can, then record that the
-    // stored copy is partial instead of letting a truncated scene pass as a
-    // complete one.
-    //
-    // The per-element cost is estimated from a small sample rather than by
-    // serializing the whole scene: this runs on the autosave path, and
-    // serializing a 10k-element scene twice per save is exactly the kind of
-    // main-thread work this budget is supposed to avoid.
-    let kept = elements;
-    if (elements.length > 1) {
-      const perElement = estimateBytesPerElement(elements);
-      const affordable = Math.floor(LOCAL_STORAGE_BYTE_BUDGET / perElement);
-      if (affordable < elements.length) {
-        kept = elements.slice(0, Math.max(1, affordable));
-      }
-    }
-
-    const truncated = kept.length < elements.length;
-    const elementStates: ElementStates = {
-      elements: kept,
-      selectedIds: selectedIds ? [...selectedIds].slice(0, 5_000) : undefined,
-      ...(truncated ? { truncated: true, totalElements: elements.length } : {}),
-    };
     const payload: LocalStoragePayload = {
       userPreferences,
-      elementStates,
+      elementStates: {
+        elements,
+        selectedIds: selectedIds ? [...selectedIds].slice(0, 5_000) : undefined,
+      },
+      lastModified: checkpoint?.lastModified ?? Date.now(),
+      revision: checkpoint?.revision,
     };
     const serialized = JSON.stringify(payload);
-    localStorage.setItem(STORAGE_KEY, serialized);
-    // The sample-based estimate can be optimistic. If the real payload still
-    // overran the budget, say so rather than reporting a partial save as
-    // complete.
-    const overBudget = serialized.length > LOCAL_STORAGE_BYTE_BUDGET;
-    if (truncated || overBudget) {
+    if (serialized.length > LOCAL_STORAGE_BYTE_BUDGET) {
       return {
         ok: false as const,
         error: new Error('scene_too_large_for_local_storage'),
       };
     }
-    return { ok: true as const };
+    // localStorage writes are all-or-nothing. Keep the previous complete save
+    // when this scene exceeds the budget or the browser quota.
+    if (checkpoint && localStorage.getItem(STORAGE_KEY) !== (checkpoint.expectedValue ?? null)) {
+      return {
+        ok: false as const,
+        conflict: true as const,
+        error: new Error('local_canvas_conflict'),
+      };
+    }
+    localStorage.setItem(STORAGE_KEY, serialized);
+    return { ok: true as const, value: serialized };
   } catch (error) {
     return { ok: false as const, error };
   }
 };
 
-export const loadLocalCanvasFromStorage = (): {
+export function saveLocalCanvasRecovery(scene: LocalCanvasRecovery): string | undefined {
+  try {
+    const value = JSON.stringify(scene);
+    sessionStorage.setItem(RECOVERY_KEY, value);
+    return value;
+  } catch {
+    return undefined;
+  }
+}
+
+export function loadLocalCanvasRecovery(): LocalCanvasRecovery | null {
+  try {
+    const value = sessionStorage.getItem(RECOVERY_KEY);
+    const scene = value ? (JSON.parse(value) as LocalCanvasRecovery) : null;
+    return scene &&
+      Array.isArray(scene.elements) &&
+      Array.isArray(scene.selectedIds) &&
+      scene.appState
+      ? scene
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearLocalCanvasRecovery(expectedValue?: string): void {
+  try {
+    if (expectedValue === undefined || sessionStorage.getItem(RECOVERY_KEY) === expectedValue) {
+      sessionStorage.removeItem(RECOVERY_KEY);
+    }
+  } catch {
+    // Recovery is best-effort when storage is disabled.
+  }
+}
+
+export function readLocalCanvasStorageValue(): string | null | undefined {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return undefined;
+  }
+}
+
+export function readLocalCanvasStorageRevision(value: string | null): string | undefined {
+  try {
+    const payload = value ? (JSON.parse(value) as LocalStoragePayload) : null;
+    return typeof payload?.revision === 'string' ? payload.revision : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export const loadLocalCanvasFromStorage = (
+  value?: string | null
+): {
   elements: DriplElement[] | null;
   appState: LocalCanvasState | null;
   selectedIds?: string[];
   storageUnavailable?: boolean;
   elementsTruncated?: boolean;
   totalElements?: number;
+  lastModified?: number;
 } => {
+  let structured: string | null | undefined;
   try {
-    const structured = localStorage.getItem(STORAGE_KEY);
+    structured = value === undefined ? localStorage.getItem(STORAGE_KEY) : value;
     if (!structured) return { elements: null, appState: null };
     const payload = JSON.parse(structured) as LocalStoragePayload;
     if (!payload?.userPreferences || !payload?.elementStates) {
-      localStorage.removeItem(STORAGE_KEY);
+      if (localStorage.getItem(STORAGE_KEY) === structured) localStorage.removeItem(STORAGE_KEY);
       logWarn('Invalid local canvas payload. Clearing stored canvas.');
       return { elements: null, appState: null };
     }
@@ -224,6 +263,7 @@ export const loadLocalCanvasFromStorage = (): {
       elements,
       appState: payload.userPreferences as LocalCanvasState,
       selectedIds: payload.elementStates.selectedIds,
+      lastModified: Number.isFinite(payload.lastModified) ? payload.lastModified : undefined,
       ...(payload.elementStates.truncated
         ? {
             elementsTruncated: true,
@@ -233,7 +273,7 @@ export const loadLocalCanvasFromStorage = (): {
     };
   } catch (error) {
     try {
-      localStorage.removeItem(STORAGE_KEY);
+      if (localStorage.getItem(STORAGE_KEY) === structured) localStorage.removeItem(STORAGE_KEY);
     } catch {
       return { elements: null, appState: null, storageUnavailable: true };
     }

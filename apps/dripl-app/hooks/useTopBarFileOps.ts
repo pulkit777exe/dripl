@@ -42,7 +42,8 @@ export function useTopBarFileOps({ onActionDone }: { onActionDone: () => void })
   const setFileMetadata = useCanvasStore(state => state.setFileMetadata);
 
   const handleResetCanvas = useCallback(() => {
-    if (confirm('Are you sure you want to reset the canvas? This cannot be undone.')) {
+    if (useCanvasStore.getState().readOnly) return;
+    if (confirm('Clear this canvas? You can undo this.')) {
       useCanvasStore.getState().setElements([]);
     }
     onActionDone();
@@ -66,6 +67,7 @@ export function useTopBarFileOps({ onActionDone }: { onActionDone: () => void })
   }, [zoom, panX, panY, gridEnabled, gridSize, canvasBackground, theme, fileName, onActionDone]);
 
   const handleOpenFile = useCallback(() => {
+    if (useCanvasStore.getState().readOnly) return;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.dripl,application/json';
@@ -74,14 +76,15 @@ export function useTopBarFileOps({ onActionDone }: { onActionDone: () => void })
       if (!file) return;
       try {
         const raw = await file.text();
+        const current = useCanvasStore.getState();
+        if (current.readOnly || current.fileId !== fileId) return;
         const document = parseDriplDocument(raw);
         // Opening replaces the canvas wholesale, so a file we could only
         // partly understand must not be loaded as if it were whole. The
         // modal's merge path is the one allowed to salvage, and it reports it.
         if (document.partial) {
           throw new Error(
-            `${document.dropped} element(s) in this file could not be read; ` +
-              'refusing to replace the canvas with a partial scene'
+            `${document.dropped} element(s) in this file could not be read.`
           );
         }
 
@@ -105,6 +108,7 @@ export function useTopBarFileOps({ onActionDone }: { onActionDone: () => void })
     onActionDone();
   }, [
     fileId,
+    onActionDone,
     setElements,
     setSelectedIds,
     setZoom,

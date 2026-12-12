@@ -1,3 +1,4 @@
+import { toast } from 'sonner';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/shallow';
 import { useCanvasStore, type ActiveTool } from '@/lib/store';
@@ -13,7 +14,6 @@ import {
   createInteractionState,
   type CanvasInteractionControllerDeps,
   type CanvasInteractionSnapshot,
-  type CanvasInteractionViewState,
   type InteractionState,
 } from '@/lib/canvas/interaction-controller';
 
@@ -204,6 +204,28 @@ export function useCanvasPointerEvents({
         collectCascadeDeleteIds,
         deleteElements,
         pushHistory,
+        pushGestureHistory: () => {
+          const { past, future } = useCanvasStore.getState();
+          pushHistory();
+          const checkpoint = useCanvasStore.getState().past;
+          return () => {
+            if (useCanvasStore.getState().past === checkpoint) useCanvasStore.setState({ past, future });
+          };
+        },
+        restoreErased: originals => {
+          const state = useCanvasStore.getState();
+          if (state.readOnly || originals.size === 0) return;
+          const scene = new Map(state.elementsById);
+          for (const [id, original] of originals) {
+            scene.set(id, {
+              ...original,
+              version: Math.max(original.version ?? 0, scene.get(id)?.version ?? 0) + 2,
+              versionNonce: Math.floor(Math.random() * 2_147_483_647),
+              updated: Date.now(),
+            });
+          }
+          state.setElements([...scene.values()], { skipHistory: true });
+        },
         clearPendingEmbed,
       },
       drawing: { startDrawing, updateDrawing, finishDrawing, cancelDrawing },
@@ -215,6 +237,7 @@ export function useCanvasPointerEvents({
       },
       env: {
         now: () => Date.now(),
+        reportImageError: () => toast.error('Could not add the image. Try again or choose another file.'),
         requestFrame: (cb) => requestAnimationFrame(cb),
         cancelFrame: (id) => cancelAnimationFrame(id),
         hasAnimationFrame: () => typeof requestAnimationFrame !== 'undefined',
@@ -304,6 +327,7 @@ export function useCanvasPointerEvents({
     handlePointerDown: controllerRef.current.handlers.handlePointerDown,
     handlePointerMove: controllerRef.current.handlers.handlePointerMove,
     handlePointerUp: controllerRef.current.handlers.handlePointerUp,
+    handlePointerCancel: controllerRef.current.handlers.handlePointerCancel,
     cancelActiveGesture: controllerRef.current.cancelActiveGesture,
     controller: controllerRef.current,
   };

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import {
   ChevronLeft,
@@ -71,6 +71,12 @@ function ProfileSettings() {
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!success) return;
+    const timeout = setTimeout(() => setSuccess(false), 1800);
+    return () => clearTimeout(timeout);
+  }, [success]);
+
   const handleSave = async () => {
     setLoading(true);
     setSuccess(false);
@@ -82,7 +88,6 @@ function ProfileSettings() {
       await updateProfile(name || undefined);
       await refreshUser();
       setSuccess(true);
-      setTimeout(() => setSuccess(false), 1800);
     } catch (err) {
       // This had no `catch` at all: a rejected `updateProfile` became an unhandled
       // promise rejection, `success` stayed false, and the card rendered neither an

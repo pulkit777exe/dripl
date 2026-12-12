@@ -1,7 +1,38 @@
 import { withSentryConfig } from '@sentry/nextjs/config';
 
+const sensitiveLinkHeaders = [
+  { key: 'Referrer-Policy', value: 'no-referrer' },
+  { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
+];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [
+      {
+        source: '/:path*',
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: "base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+          },
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          { key: 'Referrer-Policy', value: 'strict-origin' },
+        ],
+      },
+      ...['share', 'board', 'reset-password', 'verify-email', 'api/auth/google'].map(path => ({
+        source: `/${path}/:path*`,
+        headers: sensitiveLinkHeaders,
+      })),
+      {
+        source: '/canvas',
+        has: [{ type: 'query', key: 'snapshot' }],
+        headers: sensitiveLinkHeaders,
+      },
+    ];
+  },
   // The Playwright base URL uses 127.0.0.1. Next 16 blocks dev-only resources
   // (HMR, RSC payloads) for origins it does not recognize, which stops client
   // hydration without surfacing an error in the page. Allow the loopback alias.

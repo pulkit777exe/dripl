@@ -137,6 +137,16 @@ describe('CanvasToolbar tool selection', () => {
   // does not, and asserting that here keeps the "which controls prevent the
   // default" contract from drifting silently -- a blanket `preventDefault` on the
   // toolbar would block the lock toggle's own click in some engines.
+  it.each(['touch', 'pen'])('lets %s pointer presses start a native scroll gesture', pointerType => {
+    renderToolbar();
+
+    const event = new MouseEvent('pointerdown', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'pointerType', { value: pointerType });
+    toolButton('ellipse').dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(false);
+  });
+
   it('leaves the lock button pointer-down unprevented', () => {
     renderToolbar();
 
@@ -144,6 +154,45 @@ describe('CanvasToolbar tool selection', () => {
     screen.getByRole('button', { name: /lock current tool/i }).dispatchEvent(event);
 
     expect(event.defaultPrevented).toBe(false);
+  });
+});
+
+describe('CanvasToolbar keyboard navigation', () => {
+  it('keeps one tab stop and moves focus without changing the active tool', () => {
+    renderToolbar();
+    const select = toolButton('select');
+    const rectangle = toolButton('rectangle');
+    const toolbar = screen.getByRole('toolbar', { name: 'Drawing tools' });
+
+    expect(toolbar.querySelectorAll('button[tabindex="0"]')).toHaveLength(1);
+    expect(select.tabIndex).toBe(0);
+    select.focus();
+
+    fireEvent.keyDown(select, { key: 'ArrowRight' });
+    expect(rectangle).toHaveFocus();
+    expect(rectangle.tabIndex).toBe(0);
+    expect(select.tabIndex).toBe(-1);
+    expect(useCanvasStore.getState().activeTool).toBe('select');
+
+    fireEvent.keyDown(rectangle, { key: 'End' });
+    const more = screen.getByRole('button', { name: /frame and library tools/i });
+    expect(more).toHaveFocus();
+    fireEvent.keyDown(more, { key: 'ArrowRight' });
+    expect(screen.getByRole('button', { name: 'Lock current tool' })).toHaveFocus();
+  });
+
+  it('skips disabled buttons and keeps a tab stop when the active tool is disabled', () => {
+    seed({ activeTool: 'rectangle', readOnly: true });
+    renderToolbar();
+
+    const select = toolButton('select');
+    expect(select.tabIndex).toBe(0);
+    select.focus();
+    fireEvent.keyDown(select, { key: 'ArrowRight' });
+    expect(toolButton('hand')).toHaveFocus();
+
+    fireEvent.keyDown(toolButton('hand'), { key: 'End' });
+    expect(select).toHaveFocus();
   });
 });
 

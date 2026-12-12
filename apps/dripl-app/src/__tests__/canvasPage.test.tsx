@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
 import type { DriplElement } from '@dripl/common';
@@ -47,7 +48,15 @@ vi.mock('@/components/canvas/HelpModal', () => ({
       </div>
     ) : null,
 }));
-vi.mock('@/components/canvas/CanvasBootstrap', () => ({ CanvasBootstrap: () => null }));
+let sceneReady = true;
+vi.mock('@/components/canvas/CanvasBootstrap', () => ({
+  CanvasBootstrap: ({ onSceneLoaded }: { onSceneLoaded: () => void }) => {
+    useEffect(() => {
+      if (sceneReady) onSceneLoaded();
+    }, [onSceneLoaded]);
+    return null;
+  },
+}));
 vi.mock('@/components/canvas/CanvasErrorBoundary', () => ({
   CanvasErrorBoundary: ({ children }: { children: React.ReactNode }) => children,
 }));
@@ -140,6 +149,7 @@ beforeEach(() => {
   mockUser = null;
   mockToken = null;
   mockTheme = 'light';
+  sceneReady = true;
   fetchMock.mockReset();
   vi.stubGlobal('fetch', fetchMock);
   localStorage.clear();
@@ -168,13 +178,13 @@ describe('/canvas identity', () => {
     await waitFor(() => expect(useCanvasStore.getState().userId).toBe('user-1'));
   });
 
-  it('falls back to the token when there is no user object', async () => {
-    // Regression: a session restored from a token has no `user` yet. Falling
-    // straight to anonymous would give a signed-in visitor a throwaway identity.
+  it('uses a local anonymous id while the user profile is unavailable', async () => {
     mockToken = 'tok-abc';
     render(<CanvasPage />);
 
-    await waitFor(() => expect(useCanvasStore.getState().userId).toBe('tok-abc'));
+    await waitFor(() => expect(useCanvasStore.getState().userId).toBeTruthy());
+    expect(useCanvasStore.getState().userId).toBe(localStorage.getItem('dripl_anon_id'));
+    expect(useCanvasStore.getState().userId).not.toBe(mockToken);
   });
 
   it('reuses a stored anonymous id rather than minting a new one', async () => {
@@ -365,7 +375,7 @@ describe('/canvas storage probe', () => {
     try {
       render(<CanvasPage />);
       await waitFor(() => expect(screen.getByTestId('warning')).toBeInTheDocument());
-      expect(screen.getByText(/won't be saved in this browser session/)).toBeInTheDocument();
+      expect(screen.getByText(/Local storage is unavailable/)).toBeInTheDocument();
     } finally {
       setItem.mockRestore();
     }
@@ -419,7 +429,11 @@ describe('/canvas storage probe', () => {
         fireEvent.click(screen.getByText('Learn more'));
       });
 
-      expect(open).toHaveBeenCalledWith('https://support.google.com/chrome/answer/95647', '_blank');
+      expect(open).toHaveBeenCalledWith(
+        'https://support.google.com/chrome/answer/95647',
+        '_blank',
+        'noopener,noreferrer'
+      );
     } finally {
       setItem.mockRestore();
     }
@@ -469,12 +483,14 @@ describe('/canvas snapshot link', () => {
     render(<CanvasPage />);
     await screen.findByText('Load shared canvas?');
 
-    expect(fetchMock).toHaveBeenCalledWith('/api/canvas/snapshots/snap-1');
+    expect(fetchMock).toHaveBeenCalledWith('/api/canvas/snapshots/snap-1', {
+      signal: expect.any(AbortSignal),
+    });
     // Nothing applied yet.
     expect(useCanvasStore.getState().elements).toEqual([]);
   });
 
-  it('replaces the canvas, clears the selection, and persists on confirm', async () => {
+  it('replaces the canvas and clears the selection on confirm', async () => {
     // Regression: `setSelectedIds(new Set())` is part of this. Carrying the old
     // selection across a wholesale replace leaves ids selected that no longer
     // exist, and the next delete or group operation acts on them.
@@ -502,15 +518,8 @@ describe('/canvas snapshot link', () => {
     // that both remote elements are present, not the order they arrive in.
     expect(store.elements.map(e => e.id).sort()).toEqual(['also-theirs', 'theirs']);
     expect(store.selectedIds).toEqual(new Set());
-    // Persisted, so the replaced scene survives a reload rather than existing
-    // only in the tab that loaded the link.
-    expect(saveLocalCanvasToStorage).toHaveBeenCalledTimes(1);
-    // Asserted as a sorted id list: `restoreElements` runs the scene through the
-    // same z-index sort the editor uses, so array order is not preserved and
-    // pinning it would pin a detail of the pipeline rather than the behaviour.
-    expect(
-      saveLocalCanvasToStorage.mock.calls[0]![0].map((e: DriplElement) => e.id).sort()
-    ).toEqual(['also-theirs', 'theirs']);
+    // The page must leave persistence to the revision-checked autosave.
+    expect(saveLocalCanvasToStorage).not.toHaveBeenCalled();
     expect(router.replace).toHaveBeenCalledWith('/canvas');
   });
 
@@ -631,15 +640,14 @@ describe('/canvas snapshot link', () => {
   });
 
   it('reports a snapshot request that fails outright', async () => {
-    // The control for the test above: a thrown fetch is the same user-visible
-    // outcome as a 404, and must not leave the user on a blank canvas.
+    // A network failure gives the user a way to retry the request.
     withSnapshot();
     fetchMock.mockRejectedValue(new Error('network down'));
 
     render(<CanvasPage />);
 
     await waitFor(() => expect(screen.getByTestId('error-state')).toBeInTheDocument());
-    expect(screen.getByText(/invalid or has expired/)).toBeInTheDocument();
+    expect(screen.getByText(/shared canvas could not be loaded/)).toBeInTheDocument();
   });
 
   it('lets the user dismiss a failed snapshot, returning to a clean canvas URL', async () => {
@@ -730,7 +738,9 @@ describe('/canvas snapshot link', () => {
 
     // The prompt appears, which is the thing that was silently missing.
     await screen.findByText('Load shared canvas?');
-    expect(fetchMock).toHaveBeenCalledWith('/api/canvas/snapshots/late');
+    expect(fetchMock).toHaveBeenCalledWith('/api/canvas/snapshots/late', {
+      signal: expect.any(AbortSignal),
+    });
   });
 
   it('does not refetch on a re-render with no snapshot parameter', async () => {
@@ -747,31 +757,42 @@ describe('/canvas snapshot link', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('does not load a second snapshot when the parameter changes mid-session', async () => {
-    // Regression, and the case the resolve-once guard actually exists for. A plain
-    // re-render never re-runs the effect anyway, because its only dependency is
-    // `snapshotId` — so the guard looks redundant until the parameter itself
-    // changes. Without it, navigating from `?snapshot=a` to `?snapshot=b` fetches
-    // the second document and puts a second "replace your canvas?" prompt on screen
-    // for a link the user never clicked.
+  it('loads a new snapshot and ignores a stale response after navigation', async () => {
     withSnapshot('first');
-    fetchMock.mockResolvedValue({
+    let resolveFirst: (value: unknown) => void = () => {};
+    fetchMock.mockReturnValueOnce(
+      new Promise(resolve => {
+        resolveFirst = resolve;
+      })
+    );
+    fetchMock.mockResolvedValueOnce({
       ok: true,
-      json: async () => ({ data: payloadOf([element('theirs')]) }),
+      json: async () => ({ data: payloadOf([element('second')]) }),
     });
-
     const { rerender } = render(<CanvasPage />);
-    await screen.findByText('Load shared canvas?');
-    expect(fetchMock).toHaveBeenCalledWith('/api/canvas/snapshots/first');
 
-    mockSearchParams = new URLSearchParams('snapshot=second');
+    withSnapshot('second');
     rerender(<CanvasPage />);
+    await screen.findByText('Load shared canvas?');
     await act(async () => {
-      await Promise.resolve();
+      resolveFirst({ ok: true, json: async () => ({ data: payloadOf([element('first')]) }) });
     });
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).not.toHaveBeenCalledWith('/api/canvas/snapshots/second');
+    expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['second']);
+  });
+
+  it('waits for local restore before allowing a snapshot to replace the scene', async () => {
+    withSnapshot();
+    sceneReady = false;
+    fetchMock.mockResolvedValue({ ok: true, json: async () => ({ data: '[]' }) });
+    const { rerender } = render(<CanvasPage />);
+    await screen.findByRole('dialog', { name: 'Load shared canvas?' });
+    expect(screen.getByRole('button', { name: 'Load' })).toBeDisabled();
+
+    sceneReady = true;
+    rerender(<CanvasPage />);
+    expect(screen.getByRole('button', { name: 'Load' })).toBeEnabled();
   });
 
   it('does not set state after unmounting mid-fetch', async () => {

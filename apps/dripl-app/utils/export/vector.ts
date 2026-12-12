@@ -1,4 +1,5 @@
 import type { DriplElement, Point } from '@dripl/common';
+import { getParentFrameId } from '@dripl/common/frame-membership';
 import { canvasFontFamily } from '@dripl/element/text';
 import { getFreedrawOutline } from '@dripl/element/freedraw';
 import { applyDarkModeFilter } from '@dripl/element/theme';
@@ -64,34 +65,35 @@ export function exportToSvg(
 
   const defs: string[] = [];
 
-  // Frame clipping: members (groupId `frame-<id>`, assigned by
-  // applyFrameGrouping) are clipped to their frame, mirroring the static
-  // bitmap pass. Regular groups use bare ids and never match.
+  /** Rotation wrapper: canvas angles are radians about the element center. */
+  const rotationAttr = (element: DriplElement): string => {
+    const angle = element.angle ?? 0;
+    if (!angle) return '';
+    const cx = element.x + element.width / 2;
+    const cy = element.y + element.height / 2;
+    return ` transform="rotate(${(angle * 180) / Math.PI} ${cx} ${cy})"`;
+  };
+
+  // Frame clips live in scene coordinates, independently of child rotation.
   const clipDefs: string[] = [];
-  const clipIdByGroup = new Map<string, string>();
+  const clipIdByFrame = new Map<string, string>();
   for (const element of elements) {
     if (element.type !== 'frame' || element.isDeleted) continue;
     const dims = [element.x, element.y, element.width, element.height];
     if (!dims.every(Number.isFinite)) continue;
     const clipId = `dripl-clip-${element.id}`;
-    clipIdByGroup.set(`frame-${element.id}`, clipId);
+    clipIdByFrame.set(element.id, clipId);
     clipDefs.push(
-      `<clipPath id="${escapeXml(clipId)}"><rect x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" /></clipPath>`
+      `<clipPath id="${escapeXml(clipId)}"><rect x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}"${rotationAttr(element)} /></clipPath>`
     );
   }
-  const clipAttr = (element: DriplElement): string => {
-    if (element.type === 'frame' || typeof element.groupId !== 'string') return '';
-    const clipId = clipIdByGroup.get(element.groupId);
-    return clipId ? ` clip-path="url(#${escapeXml(clipId)})"` : '';
-  };
 
-  /** Rotation wrapper: canvas angles are radians about the element center. */
   const rotateWrap = (element: DriplElement, inner: string): string => {
-    const angle = element.angle ?? 0;
-    if (!angle) return inner;
-    const cx = element.x + element.width / 2;
-    const cy = element.y + element.height / 2;
-    return `<g transform="rotate(${(angle * 180) / Math.PI} ${cx} ${cy})">${inner}</g>`;
+    const rotation = rotationAttr(element);
+    const contents = rotation ? `<g${rotation}>${inner}</g>` : inner;
+    const frameId = getParentFrameId(element);
+    const clipId = frameId ? clipIdByFrame.get(frameId) : undefined;
+    return clipId ? `<g clip-path="url(#${escapeXml(clipId)})">${contents}</g>` : contents;
   };
 
   /** Dash pattern matching the Rough.js strokeLineDash for the style. */
@@ -190,13 +192,13 @@ export function exportToSvg(
       if (type === 'rectangle') {
         return rotateWrap(
           element,
-          `<rect x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)}${clipAttr(element)} opacity="${opacity}" />`
+          `<rect x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)} opacity="${opacity}" />`
         );
       }
       if (type === 'ellipse') {
         return rotateWrap(
           element,
-          `<ellipse cx="${element.x + element.width / 2}" cy="${element.y + element.height / 2}" rx="${element.width / 2}" ry="${element.height / 2}" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)}${clipAttr(element)} opacity="${opacity}" />`
+          `<ellipse cx="${element.x + element.width / 2}" cy="${element.y + element.height / 2}" rx="${element.width / 2}" ry="${element.height / 2}" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)} opacity="${opacity}" />`
         );
       }
       if (type === 'diamond') {
@@ -210,7 +212,7 @@ export function exportToSvg(
         ].join(' ');
         return rotateWrap(
           element,
-          `<polygon points="${points}" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)}${clipAttr(element)} opacity="${opacity}" />`
+          `<polygon points="${points}" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)} opacity="${opacity}" />`
         );
       }
       if (type === 'freedraw') {
@@ -221,7 +223,7 @@ export function exportToSvg(
         const points = outline.map(p => `${p.x},${p.y}`).join(' ');
         return rotateWrap(
           element,
-          `<polygon points="${points}" fill="${stroke}"${clipAttr(element)} opacity="${opacity}" />`
+          `<polygon points="${points}" fill="${stroke}" opacity="${opacity}" />`
         );
       }
       if (type === 'text' && 'text' in element) {
@@ -269,7 +271,7 @@ export function exportToSvg(
           .join('');
         return rotateWrap(
           element,
-          `<text fill="${stroke}" font-size="${fontSize}" font-family="${fontFamily}" text-anchor="${anchor}"${clipAttr(element)} opacity="${opacity}">${tspans}</text>`
+          `<text fill="${stroke}" font-size="${fontSize}" font-family="${fontFamily}" text-anchor="${anchor}" opacity="${opacity}">${tspans}</text>`
         );
       }
       if (
@@ -304,7 +306,7 @@ export function exportToSvg(
           element,
           `<path d="${pathData}" stroke="${stroke}" fill="${
             type === 'line' ? 'none' : fill
-          }" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)}${markers}${clipAttr(element)} opacity="${opacity}" />`
+          }" stroke-width="${strokeWidth}"${dashAttr(element, strokeWidth)}${markers} opacity="${opacity}" />`
         );
       }
       if (type === 'image' && 'src' in element && element.src) {
@@ -312,7 +314,7 @@ export function exportToSvg(
         return href
           ? rotateWrap(
               element,
-              `<image x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" href="${href}"${clipAttr(element)} opacity="${opacity}" />`
+              `<image x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" href="${href}" opacity="${opacity}" />`
             )
           : '';
       }
@@ -348,7 +350,7 @@ export function exportToSvg(
         return href
           ? rotateWrap(
               element,
-              `<image x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" href="${href}"${clipAttr(element)} opacity="${opacity}" />`
+              `<image x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" href="${href}" opacity="${opacity}" />`
             )
           : '';
       }

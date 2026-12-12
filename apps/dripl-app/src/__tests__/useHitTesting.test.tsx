@@ -89,6 +89,16 @@ describe('useHitTesting.getOrderedSpatialCandidates', () => {
 });
 
 describe('useHitTesting.getElementAtPosition', () => {
+  it('hits the visible part of a framed child and skips its clipped portion', () => {
+    const frame = rect('frame', 0, 0, { type: 'frame', backgroundColor: 'transparent' });
+    const child = rect('child', 60, 25, { frameId: frame.id });
+    const { result } = setup([frame, child], WHOLE_SCENE);
+
+    expect(result.current.getElementAtPosition(75, 50)?.id).toBe('child');
+    expect(result.current.getElementAtPosition(125, 50)).toBeNull();
+    expect(result.current.getElementsAtPosition(125, 50)).toEqual([]);
+  });
+
   it('returns the topmost element containing the point', () => {
     // `over` is offset far enough that the 8px hit threshold at zoom 1 does
     // not reach back to a point inside `under` alone.

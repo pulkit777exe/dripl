@@ -16,10 +16,8 @@ import type { DriplElement } from '@dripl/common';
  * type" gating plus one align click taken from the first of two grids. This file
  * renders the sections directly and covers what the panel cannot isolate:
  *
- *   - `LayersSection`'s four ordering actions. All four funnel through the same
- *     `selectedElement && …` shape, so a guard dropped from any one of them is
- *     indistinguishable from the panel -- the buttons simply stop working. Each is
- *     asserted against the *store outcome*, not just the click.
+ *   - `LayersSection`'s four ordering actions and multi-selection. Each is
+ *     asserted against the store's paint order.
  *   - `OpacitySection`'s "no selection" arm. With no element the slider renders at
  *     full opacity and its `onChange` is a no-op, which is a different code path
  *     from the one the panel exercises (it always has an element).
@@ -119,7 +117,7 @@ describe('LayersSection ordering', () => {
     seedElements([a, b, c], ['b']);
     expect(drawOrder()).toEqual(['a', 'b', 'c']);
 
-    const { unmount } = render(<LayersSection selectedElement={b} updateProp={vi.fn()} />);
+    const { unmount } = render(<LayersSection />);
     fireEvent.click(screen.getByRole('button', { name: 'Send to back' }));
     expect(drawOrder()).toEqual(['b', 'a', 'c']);
 
@@ -146,7 +144,7 @@ describe('LayersSection ordering', () => {
     ];
     seedElements([a, b, c, d], ['c']);
 
-    const { unmount } = render(<LayersSection selectedElement={c} updateProp={vi.fn()} />);
+    const { unmount } = render(<LayersSection />);
 
     // One step back: `c` swaps with `b` and stops in the middle.
     fireEvent.click(screen.getByRole('button', { name: 'Send backward' }));
@@ -164,44 +162,27 @@ describe('LayersSection ordering', () => {
     unmount();
   });
 
-  // Regression: every layer action passes *only the selected element's id*, not
-  // the whole selection. `Bring to front` on a multi-selection is wrong -- it
-  // would lift every selected element above the unselected ones. Asserted by
-  // pressing the action with two ids selected and checking the third stays put.
-  it('moves only the one selected element, even when more are selected', () => {
-    const [a, b, c] = [
-      ordered('a', 'a0'),
-      ordered('b', 'a1', { x: 200 }),
-      ordered('c', 'a2', { x: 400 }),
-    ];
+  it('moves the entire selection together', () => {
+    const a = ordered('a', 'a0');
+    const b = ordered('b', 'a1');
+    const c = ordered('c', 'a2');
     seedElements([a, b, c], ['b', 'c']);
 
-    // `selectedElement` is `b`, and the section forwards only `[b.id]`.
-    const { unmount } = render(<LayersSection selectedElement={b} updateProp={vi.fn()} />);
+    render(<LayersSection />);
     fireEvent.click(screen.getByRole('button', { name: 'Send to back' }));
-
-    // `a` is unselected and stays put; only `b` moves, in front of it.
-    expect(drawOrder()).toEqual(['b', 'a', 'c']);
-    unmount();
+    expect(drawOrder()).toEqual(['b', 'c', 'a']);
   });
 
-  // Regression: the `selectedElement && …` guard. With nothing selected the four
-  // buttons render but do nothing -- and, critically, do not throw. A bare
-  // `selectedElement.id` would throw a TypeError inside the click handler, which
-  // React surfaces as an unhandled error rather than a silent no-op.
-  //
-  // Asserted as an unchanged draw order, and the buttons themselves are asserted
-  // present so this is not vacuously "nothing happened because nothing rendered".
   it('does nothing when no element is selected', () => {
     const [a, b] = [ordered('a', 'a0'), ordered('b', 'a1', { x: 200 })];
     seedElements([a, b], []);
 
-    const { unmount } = render(<LayersSection selectedElement={null} updateProp={vi.fn()} />);
+    const { unmount } = render(<LayersSection />);
 
     for (const name of ['Send to back', 'Send backward', 'Bring forward', 'Bring to front']) {
       const button = screen.getByRole('button', { name });
-      expect(button).toBeInTheDocument();
-      expect(() => fireEvent.click(button)).not.toThrow();
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
     }
     expect(drawOrder()).toEqual(['a', 'b']);
     unmount();

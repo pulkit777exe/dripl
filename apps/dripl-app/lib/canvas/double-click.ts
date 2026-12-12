@@ -2,6 +2,7 @@ import { v4 as uuidv4 } from 'uuid';
 import type { DriplElement, LinearElement, TextElement } from '@dripl/common';
 import type { CanvasTextInput } from '@/lib/store/types';
 import { createArrowLabel } from '@/utils/tools/arrow';
+import { isSafeHttpUrl } from '@/utils/export/normalize';
 
 export interface DoubleClickDeps {
   getElementAtPosition: (x: number, y: number) => DriplElement | null | undefined;
@@ -23,6 +24,11 @@ export function handleDoubleClick(
   deps: DoubleClickDeps
 ): boolean {
   const doubleClicked = deps.getElementAtPosition(point.x, point.y);
+  if (doubleClicked?.type === 'embed') {
+    if (isSafeHttpUrl(doubleClicked.url)) window.open(doubleClicked.url, '_blank', 'noopener,noreferrer');
+    return true;
+  }
+  if (doubleClicked?.locked) return false;
   if (doubleClicked?.type === 'text') {
     const existingText =
       'text' in doubleClicked && typeof doubleClicked.text === 'string' ? doubleClicked.text : '';

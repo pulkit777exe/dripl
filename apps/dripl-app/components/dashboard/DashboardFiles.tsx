@@ -33,7 +33,7 @@ type DashboardFilesProps = {
  * `/files`. Worse, the initial page was fetched **twice** — once from the
  * "load page 1" effect and again from the search-debounce effect, which fired
  * on mount with an empty query because it depends on `user` rather than on the
- * query having changed. `seededRef` below is that second request, deleted.
+ * query having changed. The client now requests a list after a user interaction.
  *
  * Search and pagination still fetch, because the server only ever rendered page
  * one; but they are now the only things that fetch, they skip the query the
@@ -49,46 +49,62 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
   // One banner for every action this page can fail at (create, delete,
   // rename), so a rejected mutation is never silent.
   const [actionError, setActionError] = useState<string | null>(null);
+  const [failedQuery, setFailedQuery] = useState<{ search: string; page: number } | null>(null);
+  const [isLoadingFiles, setIsLoadingFiles] = useState(false);
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [isCreatingCanvas, setIsCreatingCanvas] = useState(false);
   // The button's `disabled` state only lands after React re-renders, so the
   // same tick could still deliver a second click. This latch closes that
   // window; `handleCreateFile` releases it in `finally`.
   const createInFlightRef = useRef(false);
-  // True once a client-side query has replaced the server's page one. Before
-  // that, the props *are* the current result and re-fetching them would be the
-  // duplicate request described above.
-  const seededRef = useRef(false);
+  const requestVersion = useRef(0);
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const loadData = useCallback(async (searchValue: string, pageNum: number) => {
-    const filesResponse = await apiClient.listFiles({
-      search: searchValue || undefined,
-      page: pageNum,
-      limit: PAGE_SIZE,
-    });
-    setFiles(filesResponse.files);
-    setTotal(filesResponse.total);
-    setPage(filesResponse.page);
+    const version = ++requestVersion.current;
+    setIsLoadingFiles(true);
+    setFailedQuery(null);
+    try {
+      const filesResponse = await apiClient.listFiles({
+        search: searchValue || undefined,
+        page: pageNum,
+        limit: PAGE_SIZE,
+      });
+      if (version !== requestVersion.current) return;
+      setFiles(filesResponse.files);
+      setTotal(filesResponse.total);
+      setPage(filesResponse.page);
+      setAppliedSearch(searchValue);
+    } catch {
+      if (version === requestVersion.current) {
+        setFailedQuery({ search: searchValue, page: pageNum });
+      }
+    } finally {
+      if (version === requestVersion.current) setIsLoadingFiles(false);
+    }
   }, []);
 
-  // Search only. Unlike the original this does not depend on `user`, so it does
-  // not fire once for "the user arrived" and again for "the user typed".
   useEffect(() => {
-    if (!seededRef.current) {
-      seededRef.current = true;
-      return;
-    }
-    const timeout = window.setTimeout(() => {
-      void loadData(search.trim(), 1);
-    }, 250);
-    return () => window.clearTimeout(timeout);
-  }, [loadData, search]);
+    return () => {
+      clearTimeout(searchTimer.current);
+      requestVersion.current += 1;
+    };
+  }, []);
+
+  const handleSearch = (value: string) => {
+    setSearch(value);
+    setIsLoadingFiles(true);
+    setFailedQuery(null);
+    requestVersion.current += 1;
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => void loadData(value.trim(), 1), 250);
+  };
 
   const handlePageChange = useCallback(
     (newPage: number) => {
-      setPage(newPage);
-      void loadData(search.trim(), newPage);
+      void loadData(appliedSearch, newPage);
     },
-    [loadData, search]
+    [appliedSearch, loadData]
   );
 
   const handleCreateFile = useCallback(async () => {
@@ -156,18 +172,20 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
   );
 
   return (
-    <div className="flex h-dvh w-full bg-[#F0EDE6]">
+    <div className="flex h-full w-full bg-[#F0EDE6]">
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar */}
-        <header className="flex items-center justify-between border-b border-[#E4E0D9] bg-[#FAFAF7] px-6 py-3">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E0D9] bg-[#FAFAF7] px-4 py-3 sm:px-6">
           <div className="flex items-center gap-3">
             <h1 className="text-[15px] font-semibold text-[#1A1917]">Your Files</h1>
           </div>
           <div className="flex items-center gap-3">
             <div className="relative">
               <input
+                type="search"
+                aria-label="Search files"
                 value={search}
-                onChange={event => setSearch(event.target.value)}
+                onChange={event => handleSearch(event.target.value)}
                 placeholder="Search files..."
                 className="w-56 h-8 rounded-md border border-[#D4D0C9] bg-white px-3 py-1.5 pl-8 text-[13px] text-[#1A1917] placeholder:text-[#9B9890] focus:outline-none focus:border-[#E8462A] transition-colors"
               />
@@ -187,9 +205,24 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
             </div>
           </div>
         </header>
-        {actionError && (
-          <div className="mx-6 mt-4 rounded-md border border-[#F5C2B8] bg-[#FDF2F0] px-3 py-2 text-[13px] text-[#8B2A1A]">
-            {actionError}
+        {(actionError || failedQuery) && (
+          <div
+            role="alert"
+            className="mx-4 mt-4 rounded-md border border-[#F5C2B8] bg-[#FDF2F0] px-3 py-2 text-[13px] text-[#8B2A1A] sm:mx-6"
+          >
+            {actionError && <p>{actionError}</p>}
+            {failedQuery && (
+              <>
+                <p>Could not load files. Try again.</p>
+                <button
+                  type="button"
+                  className="mt-1 underline"
+                  onClick={() => void loadData(failedQuery.search, failedQuery.page)}
+                >
+                  Retry loading files
+                </button>
+              </>
+            )}
           </div>
         )}
         <FileBrowser
@@ -197,6 +230,8 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
           total={total}
           page={page}
           pageSize={PAGE_SIZE}
+          search={appliedSearch}
+          isLoading={isLoadingFiles}
           onPageChange={handlePageChange}
           onStartNewCanvas={handleCreateFile}
           isCreatingCanvas={isCreatingCanvas}

@@ -228,6 +228,17 @@ describe('mutateElement no-op guard', () => {
     expect(updated.strokeColor).toBeUndefined();
   });
 
+  it('clears a field only when explicitly requested', () => {
+    const original = { ...arrow(), labelId: 'label' };
+    const updated = mutateElement(original, { labelId: undefined }, { clearUndefined: true });
+    expect(updated.labelId).toBeUndefined();
+    expect(updated.version).toBeGreaterThan(original.version!);
+
+    const moved = mutateElement(original, { labelId: undefined, x: 100 });
+    expect(moved.labelId).toBe('label');
+    expect(moved.x).toBe(100);
+  });
+
   it('commits when only one of several fields changes', () => {
     const updated = mutateElement(arrow(), { x: 0, y: 0, width: 250 });
     expect(updated).not.toBe(arrow());

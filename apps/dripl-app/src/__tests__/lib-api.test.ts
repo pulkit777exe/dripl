@@ -68,16 +68,15 @@ function res(body: unknown, init: { status?: number; text?: string } = {}): Resp
 }
 
 /** A fresh, isolated `apiClient`. */
-async function loadClient(apiUrl = 'http://api.test/api') {
+async function loadClient() {
   vi.resetModules();
-  process.env.NEXT_PUBLIC_API_URL = apiUrl;
   const apiModule = await import('@/lib/api');
   return apiModule.apiClient;
 }
 
 type Client = Awaited<ReturnType<typeof loadClient>>;
 
-const CSRF_URL = 'http://api.test/csrf-token';
+const CSRF_URL = '/api/backend/csrf-token';
 const csrf = (token = 'tok-1') => res({ token });
 
 /** A client whose CSRF token is already warm, so tests exercise one request. */
@@ -137,25 +136,11 @@ async function rejection(promise: Promise<unknown>): Promise<Error & { status?: 
 }
 
 describe('URL composition', () => {
-  it('prefixes every path with the configured base, including the /api segment', async () => {
-    const client = await loadClient('https://api.example.com/api');
-    stubFetch(res({ user: null }));
+  it('requests the current session through the app origin', async () => {
+    const client = await loadClient();
+    const { mock } = stubFetch(res({ user: null }));
     await client.me();
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'https://api.example.com/api/auth/me'
-    );
-  });
-
-  it('takes the env var verbatim, so a bare origin loses the /api segment', async () => {
-    // Documented divergence from `utils/api/images.ts`, which normalises. Pinned
-    // rather than fixed: `.env.example` and `docker-compose.yml` both document
-    // the value WITH `/api`, so no deployment is affected today.
-    const client = await loadClient('https://api.example.com');
-    stubFetch(res({ user: null }));
-    await client.me();
-    expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'https://api.example.com/auth/me'
-    );
+    expect(mock.mock.calls[0]?.[0]).toBe('/api/backend/auth/me');
   });
 
   it('interpolates a file id into the path', async () => {
@@ -163,7 +148,7 @@ describe('URL composition', () => {
     stubFetch(res({ file: {} }));
     await client.getFile('file-123');
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/files/file-123'
+      '/api/backend/files/file-123'
     );
   });
 
@@ -172,7 +157,7 @@ describe('URL composition', () => {
     stubFetch(res({ ticket: 't' }));
     await client.getShareWsTicket('a b/c?d');
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/share/a%20b%2Fc%3Fd/ws-ticket'
+      '/api/backend/share/a%20b%2Fc%3Fd/ws-ticket'
     );
   });
 
@@ -181,7 +166,7 @@ describe('URL composition', () => {
     stubFetch(res({ room: {}, permission: 'VIEW', expiresAt: '' }));
     await client.getSharedRoom('a b/c');
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/rooms/share/a%20b%2Fc'
+      '/api/backend/rooms/share/a%20b%2Fc'
     );
   });
 
@@ -196,12 +181,12 @@ describe('URL composition', () => {
    * change to the alphabet, would break the route. Pinned as-is so a fix is
    * noticed.
    */
-  it('DIVERGES: getSharedFile does not encode its token, unlike the other two', async () => {
+  it('encodes file share tokens as a single path segment', async () => {
     const client = await loadClient();
     stubFetch(res({ file: {}, permission: 'view', encryptedPayload: null, elements: null }));
     await client.getSharedFile('a b/c');
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/share/a b/c'
+      '/api/backend/share/a%20b%2Fc'
     );
   });
 
@@ -217,9 +202,9 @@ describe('URL composition', () => {
     await client.getShareWsTicket(token);
     await client.getSharedRoom(token);
     expect(mock.mock.calls.map(c => c[0])).toEqual([
-      `http://api.test/api/share/${token}`,
-      `http://api.test/api/share/${token}/ws-ticket`,
-      `http://api.test/api/rooms/share/${token}`,
+      `/api/backend/share/${token}`,
+      `/api/backend/share/${token}/ws-ticket`,
+      `/api/backend/rooms/share/${token}`,
     ]);
   });
 });
@@ -268,21 +253,13 @@ describe('credentials and headers', () => {
     expect(calls.at(-1)!.headers['content-type']).toBe('text/plain');
   });
 
-  it('sends the session cookie as a bearer token when the app domain holds one', async () => {
+  it('never copies a readable app-domain session cookie into Authorization', async () => {
     document.cookie = 'dripl-session=sess-abc; path=/';
     const client = await loadClient();
     const { calls } = stubFetch(res({ user: null }));
     await client.me();
-    expect(calls[0]!.headers.authorization).toBe('Bearer sess-abc');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
-  });
-
-  it('percent-decodes the session cookie value', async () => {
-    document.cookie = `dripl-session=${encodeURIComponent('a b/c')}; path=/`;
-    const client = await loadClient();
-    const { calls } = stubFetch(res({ user: null }));
-    await client.me();
-    expect(calls[0]!.headers.authorization).toBe('Bearer a b/c');
+    expect(calls[0]!.headers.authorization).toBeUndefined();
+    expect(calls[0]!.init.credentials).toBe('include');
     document.cookie = 'dripl-session=; path=/; max-age=0';
   });
 
@@ -313,9 +290,7 @@ describe('credentials and headers', () => {
 });
 
 describe('CSRF token handling', () => {
-  it('fetches the token from the ORIGIN root, not from under /api', async () => {
-    // `new URL('/csrf-token', '.../api')` resolves against the origin, and the
-    // server mounts `app.get('/csrf-token')` at the root — NOT under /api.
+  it('fetches the token through the same-origin API', async () => {
     const client = await loadClient();
     stubFetch(csrf('abc'));
     await expect(client.getCsrfToken()).resolves.toBe('abc');
@@ -427,9 +402,9 @@ describe('CSRF recovery on 403', () => {
 
     expect(calls.map(c => c.url)).toEqual([
       CSRF_URL,
-      'http://api.test/api/auth/register',
+      '/api/backend/auth/register',
       CSRF_URL,
-      'http://api.test/api/auth/register',
+      '/api/backend/auth/register',
     ]);
     expect(calls[1]!.headers['x-csrf-token']).toBe('stale');
     expect(calls[3]!.headers['x-csrf-token']).toBe('fresh');
@@ -770,15 +745,13 @@ describe('success envelope unwrapping', () => {
     await expect(client.getWsTicket()).resolves.toBe('ws-9');
   });
 
-  it('stores the session token from an enveloped login', async () => {
+  it('returns user from enveloped login without exposing a session token', async () => {
     const client = await loadClient();
-    stubFetch(
-      csrf('t'),
-      res({ data: { user: { id: 'u', email: 'e', name: null, image: null }, sessionToken: 's-1' } })
-    );
-    await client.login({ email: 'a@b.c', password: 'p' });
-    expect(document.cookie).toContain('dripl-session=s-1');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    stubFetch(csrf('t'), res({ data: { user: { id: 'u', email: 'e', name: null, image: null } } }));
+    const result = await client.login({ email: 'a@b.c', password: 'p' });
+    expect(result).toEqual({ user: { id: 'u', email: 'e', name: null, image: null } });
+    expect(result).not.toHaveProperty('sessionToken');
+    expect(document.cookie).not.toContain('dripl-session=');
   });
 });
 
@@ -786,9 +759,9 @@ describe('method and path table', () => {
   it('maps every public method to the documented verb and path', async () => {
     const cases: Array<[string, (c: Client) => Promise<unknown>, string, string]> = [
       ['register', c => c.register({ email: 'a@b.c', password: 'p' }), 'POST', '/auth/register'],
-      ['login', c => c.login({ email: 'a@b.c', password: 'p' }), 'POST', '/auth/login'],
-      ['logout', c => c.logout(), 'POST', '/auth/logout'],
-      ['googleLogin', c => c.googleLogin({ token: 'g' }), 'POST', '/auth/google'],
+      ['login', c => c.login({ email: 'a@b.c', password: 'p' }), 'POST', 'app:/api/auth/login'],
+      ['logout', c => c.logout(), 'POST', 'app:/api/auth/logout'],
+      ['googleLogin', c => c.googleLogin({ token: 'g' }), 'POST', 'app:/api/auth/google-login'],
       [
         'forgotPassword',
         c => c.forgotPassword({ email: 'a@b.c' }),
@@ -842,7 +815,9 @@ describe('method and path table', () => {
       const { calls } = stubFetch(csrf('t'), res({ ok: true, room: { slug: 's' } }));
       await call(client).catch(() => undefined);
       const request = calls.find(c => c.url !== CSRF_URL)!;
-      expect(request.url, name).toBe(`http://api.test/api${path}`);
+      expect(request.url, name).toBe(
+        path.startsWith('app:') ? path.slice(4) : `/api/backend${path}`
+      );
       // Safe methods are sent with no `method` at all, which `fetch` defaults
       // to GET; the table records the verb the server will see.
       expect(request.init.method ?? 'GET', name).toBe(method);
@@ -854,7 +829,7 @@ describe('method and path table', () => {
     stubFetch(res({ files: [], total: 0, page: 1, limit: 20 }));
     await client.listFiles();
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/files'
+      '/api/backend/files'
     );
   });
 
@@ -863,7 +838,7 @@ describe('method and path table', () => {
     stubFetch(res({ files: [], total: 0, page: 1, limit: 20 }));
     await client.listFiles({ search: 'my board', folderId: 'f1', page: 2, limit: 50 });
     const url = String((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]);
-    expect(url).toBe('http://api.test/api/files?search=my+board&folderId=f1&page=2&limit=50');
+    expect(url).toBe('/api/backend/files?search=my+board&folderId=f1&page=2&limit=50');
   });
 
   it('omits falsy params, so a page of 0 or an empty search is not sent', async () => {
@@ -871,7 +846,7 @@ describe('method and path table', () => {
     stubFetch(res({ files: [], total: 0, page: 1, limit: 20 }));
     await client.listFiles({ search: '', folderId: undefined, page: 0, limit: 0 });
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/files'
+      '/api/backend/files'
     );
   });
 
@@ -880,7 +855,7 @@ describe('method and path table', () => {
     stubFetch(res({ files: [], total: 0, page: 1, limit: 20 }));
     await client.listSharedFiles({ search: 'x', page: 3, limit: 5 });
     expect((globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls[0]![0]).toBe(
-      'http://api.test/api/files/shared?search=x&page=3&limit=5'
+      '/api/backend/files/shared?search=x&page=3&limit=5'
     );
   });
 
@@ -933,40 +908,28 @@ describe('websocket tickets', () => {
 describe('session cookie lifecycle', () => {
   const LOGIN_BODY = {
     user: { id: 'u', email: 'e', name: null, image: null },
-    sessionToken: 'sess-1',
   };
 
-  it('stores the login session token on the app domain for later bearer use', async () => {
+  it('leaves session transport to HttpOnly Set-Cookie, never JS cookie/Bearer injection', async () => {
     const client = await loadClient();
     const { calls } = stubFetch(csrf('t'), res(LOGIN_BODY), res({ user: null }));
     await client.login({ email: 'a@b.c', password: 'p' });
 
-    expect(document.cookie).toContain('dripl-session=sess-1');
-    // The next request carries it as a bearer header, which is what makes a
-    // cross-origin call to the API authentic at all.
+    expect(cookieWrites.some(cookie => cookie.startsWith('dripl-session='))).toBe(false);
     await client.me();
-    expect(calls[2]!.headers.authorization).toBe('Bearer sess-1');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    expect(calls[2]!.headers.authorization).toBeUndefined();
+    expect(calls[2]!.init.credentials).toBe('include');
   });
 
-  it('writes a week-long, Lax, path=/ cookie with the token percent-encoded', async () => {
+  it('does not let browser JS set session cookie attributes or value', async () => {
     const client = await loadClient();
     stubFetch(csrf('t'), res({ user: null, sessionToken: 'a b/c' }));
     await client.login({ email: 'a@b.c', password: 'p' });
-    expect(cookieWrites).toHaveLength(1);
-    const written = cookieWrites[0]!;
-    expect(written).toContain('dripl-session=a%20b%2Fc');
-    expect(written).toContain('path=/');
-    // 7 * 24 * 60 * 60 seconds.
-    expect(written).toContain('max-age=604800');
-    expect(written).toContain('SameSite=Lax');
-    // jsdom serves http, so the cookie must NOT be marked Secure or the
-    // browser would drop it entirely.
-    expect(written).not.toContain('Secure');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    expect(cookieWrites.some(cookie => cookie.startsWith('dripl-session='))).toBe(false);
+    expect(document.cookie).not.toContain('dripl-session=a%20b%2Fc');
   });
 
-  it('percent-encodes on the way out so the header carries the raw token', async () => {
+  it('does not forward sessionToken response data as Authorization', async () => {
     const client = await loadClient();
     const { calls } = stubFetch(
       csrf('t'),
@@ -975,58 +938,52 @@ describe('session cookie lifecycle', () => {
     );
     await client.login({ email: 'a@b.c', password: 'p' });
     await client.me();
-    expect(calls[2]!.headers.authorization).toBe('Bearer a b/c');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    expect(calls[2]!.headers.authorization).toBeUndefined();
   });
 
-  it('stores the google session token too', async () => {
+  it('does not expose Google session token response data', async () => {
     const client = await loadClient();
     stubFetch(csrf('t'), res({ user: null, sessionToken: 'g-1' }));
     await client.googleLogin({ token: 'g' });
-    expect(document.cookie).toContain('dripl-session=g-1');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    expect(cookieWrites.some(cookie => cookie.startsWith('dripl-session='))).toBe(false);
+    expect(document.cookie).not.toContain('dripl-session=g-1');
   });
 
-  it('stores no cookie when the server returns no session token', async () => {
+  it('accepts login when no session token is returned in JSON', async () => {
     const client = await loadClient();
-    stubFetch(csrf('t'), res({ user: null }));
-    await client.login({ email: 'a@b.c', password: 'p' });
-    expect(cookieWrites).toHaveLength(0);
-    expect(document.cookie).not.toContain('dripl-session=');
+    stubFetch(csrf('t'), res({ user: { id: 'u', email: 'e', name: null, image: null } }));
+    await expect(client.login({ email: 'a@b.c', password: 'p' })).resolves.toEqual({
+      user: { id: 'u', email: 'e', name: null, image: null },
+    });
+    expect(cookieWrites.some(cookie => cookie.startsWith('dripl-session='))).toBe(false);
   });
 
-  it('returns the whole login payload, session token included', async () => {
+  it('returns login payload without session token', async () => {
     const client = await loadClient();
-    stubFetch(csrf('t'), res(LOGIN_BODY));
-    await expect(client.login({ email: 'a@b.c', password: 'p' })).resolves.toEqual(LOGIN_BODY);
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    const payload = {
+      user: { id: 'u', email: 'e', name: null, image: null },
+    };
+    stubFetch(csrf('t'), res(payload));
+    await expect(client.login({ email: 'a@b.c', password: 'p' })).resolves.toEqual(payload);
   });
 
-  it('clears the client cookie on logout by expiring it immediately', async () => {
+  it('routes logout through BFF and never manipulates session cookie in JS', async () => {
     const client = await loadClient();
-    stubFetch(csrf('t'), res(LOGIN_BODY), res({ ok: true }));
-    await client.login({ email: 'a@b.c', password: 'p' });
-    expect(document.cookie).toContain('dripl-session=sess-1');
+    stubFetch(csrf('t'), res({ ok: true }));
     cookieWrites.length = 0;
 
     await client.logout();
 
-    expect(cookieWrites.at(-1)).toBe('dripl-session=; path=/; max-age=0');
-    expect(document.cookie).not.toContain('dripl-session=sess-1');
+    expect(cookieWrites.some(cookie => cookie.startsWith('dripl-session='))).toBe(false);
   });
 
-  it('keeps the cookie when logout fails, so a failed logout is visible', async () => {
+  it('surfaces logout failure without JS session-cookie manipulation', async () => {
     const client = await loadClient();
-    stubFetch(csrf('t'), res(LOGIN_BODY), res({ message: 'Session expired' }, { status: 401 }));
-    await client.login({ email: 'a@b.c', password: 'p' });
+    stubFetch(csrf('t'), res({ message: 'Session expired' }, { status: 401 }));
     cookieWrites.length = 0;
 
     await expect(client.logout()).rejects.toThrow('Session expired');
-    // Nothing was expired: the user is still signed in, and silently clearing
-    // the cookie would hide a server-side session that is still alive.
-    expect(cookieWrites).toHaveLength(0);
-    expect(document.cookie).toContain('dripl-session=sess-1');
-    document.cookie = 'dripl-session=; path=/; max-age=0';
+    expect(cookieWrites.some(cookie => cookie.startsWith('dripl-session='))).toBe(false);
   });
 
   it('does not forget the cached CSRF token on logout', async () => {
@@ -1112,15 +1069,15 @@ describe('warm-client smoke path', () => {
     expect(mock).toHaveBeenCalledTimes(3);
   });
 
-  it('falls back to a relative CSRF URL when the base URL is unusable', async () => {
-    // `new URL('/csrf-token', base)` throws for a non-absolute base, and the
-    // catch returns a root-relative path that the browser resolves against the
-    // page. Reachable in production if NEXT_PUBLIC_API_URL is misconfigured.
-    const client = await loadClient('not-a-url');
-    const { mock } = stubFetch(csrf('t'), res({ ok: true }), res({ ok: true }));
-    await client.getCsrfToken();
-    expect(String(mock.mock.calls[0]![0])).toBe('/csrf-token');
+  it('uses a same-origin API even when the public asset API is on another host', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://api.example.test/api');
+    const client = await loadClient();
+    const { mock } = stubFetch(csrf('t'), res({ ok: true }));
     await client.register({ email: 'a@b.c', password: 'p' });
-    expect(String(mock.mock.calls.at(-1)![0])).toBe('not-a-url/auth/register');
+    expect(mock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/backend/csrf-token',
+      '/api/backend/auth/register',
+    ]);
+    vi.unstubAllEnvs();
   });
 });

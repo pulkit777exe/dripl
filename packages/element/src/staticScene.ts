@@ -1,4 +1,5 @@
 import type { DriplElement } from '@dripl/common';
+import { getParentFrameId } from '@dripl/common/frame-membership';
 import { createRoughCanvas, renderRoughElement } from './rough-renderer';
 import { imageCache } from './image-cache';
 import { getElementBounds } from '@dripl/math/intersection';
@@ -418,6 +419,32 @@ export function resetInvalidateCallCount(): void {
 
 // ─── Public API ──────────────────────────────────────────────────────────────
 
+/** Clip to the frame's border in world space. Caller owns the saved context. */
+export function clipToFrame(ctx: CanvasRenderingContext2D, frame: DriplElement): void {
+  const angle = frame.angle ?? 0;
+  const cx = frame.x + frame.width / 2;
+  const cy = frame.y + frame.height / 2;
+  ctx.beginPath();
+  if (angle) {
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.rect(-frame.width / 2, -frame.height / 2, frame.width, frame.height);
+    ctx.rotate(-angle);
+    ctx.translate(-cx, -cy);
+  } else {
+    ctx.rect(frame.x, frame.y, frame.width, frame.height);
+  }
+  ctx.clip();
+}
+
+function mapLiveFrames(elements: readonly DriplElement[]): Map<string, DriplElement> {
+  const frames = new Map<string, DriplElement>();
+  for (const element of elements) {
+    if (element.type === 'frame' && !element.isDeleted) frames.set(element.id, element);
+  }
+  return frames;
+}
+
 export function renderStaticScene(
   canvas: HTMLCanvasElement,
   elements: DriplElement[],
@@ -480,16 +507,8 @@ export function renderStaticScene(
   // per frame, against two calls per element.
   const entryAlpha = ctx.globalAlpha;
 
-  // Frame membership: `applyFrameGrouping` tags fully-contained elements with
-  // groupId `frame-<frameId>` at creation. Members are clipped to their
-  // frame so content cannot spill past the border (Excalidraw `frameClip`
-  // parity). Regular groups use bare ids, so the prefix keeps them apart.
-  const framesByGroup = new Map<string, DriplElement>();
-  for (const element of drawableElements) {
-    if (element.type === 'frame' && !element.isDeleted) {
-      framesByGroup.set(`frame-${element.id}`, element);
-    }
-  }
+  let visibleFramesById: Map<string, DriplElement> | undefined;
+  let allFramesById: Map<string, DriplElement> | undefined;
 
   for (const element of drawableElements) {
     if (element.isDeleted) continue;
@@ -500,14 +519,19 @@ export function renderStaticScene(
     if (!hasSpatialCandidates && !isElementVisible(element, viewport, config.zoom)) continue;
 
     let clipped = false;
-    if (element.type !== 'frame' && typeof element.groupId === 'string') {
-      const frame = framesByGroup.get(element.groupId);
+    const frameId = getParentFrameId(element);
+    if (frameId) {
+      // A child can extend beyond a culled frame. Search the complete scene
+      // only if the parent is missing from the viewport candidates.
+      visibleFramesById ??= mapLiveFrames(drawableElements);
+      let frame = visibleFramesById.get(frameId);
+      if (!frame && hasSpatialCandidates) {
+        allFramesById ??= mapLiveFrames(elements);
+        frame = allFramesById.get(frameId);
+      }
       if (frame) {
-        const frameBounds = getElementBounds(frame);
         ctx.save();
-        ctx.beginPath();
-        ctx.rect(frameBounds.x, frameBounds.y, frameBounds.width, frameBounds.height);
-        ctx.clip();
+        clipToFrame(ctx, frame);
         clipped = true;
       }
     }
