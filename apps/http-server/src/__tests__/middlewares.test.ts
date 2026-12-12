@@ -44,6 +44,7 @@ describe('authMiddleware', () => {
     vi.spyOn(jwt, 'verify').mockImplementation(() => ({
       userId: 'user-123',
       iat: 1700000000,
+      exp: Math.floor(Date.now() / 1000) + 3600,
     }));
   });
 

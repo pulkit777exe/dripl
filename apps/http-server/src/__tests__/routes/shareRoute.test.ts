@@ -75,7 +75,7 @@ function createPublicShareApp(): Express {
 }
 
 function tokenFor(userId: string): string {
-  return jwt.sign({ userId }, JWT_SECRET);
+  return jwt.sign({ userId }, JWT_SECRET, { expiresIn: '1h' });
 }
 
 // `POST /api/share` delegates to `ShareService.upsertShareToken`, so the row

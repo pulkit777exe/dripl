@@ -50,7 +50,7 @@ const app = buildApp();
 function authHeader(): string {
   const secret = process.env.JWT_SECRET;
   expect(secret).toBeTruthy();
-  return `Bearer ${jwt.sign({ userId: 'user-1', ver: 0 }, secret as string)}`;
+  return `Bearer ${jwt.sign({ userId: 'user-1', ver: 0 }, secret as string, { expiresIn: '1h' })}`;
 }
 
 function mockAddMemberFlow(): void {
@@ -127,6 +127,9 @@ describe('room member role wire vocabulary', () => {
     const res = await request(app).get('/api/rooms/some-room').set('Authorization', authHeader());
 
     expect(res.status).toBe(200);
-    expect(res.body.data.room.members.map((m: { role: string }) => m.role)).toEqual(['edit', 'view']);
+    expect(res.body.data.room.members.map((m: { role: string }) => m.role)).toEqual([
+      'edit',
+      'view',
+    ]);
   });
 });

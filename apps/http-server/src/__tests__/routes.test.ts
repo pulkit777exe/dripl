@@ -188,7 +188,9 @@ describe('HTTP Server Routes', () => {
     });
 
     it('returns 413 PAYLOAD_TOO_LARGE for content over the byte limit', async () => {
-      const token = jwt.sign({ userId: 'user-1', ver: TOKEN_VERSION }, JWT_SECRET);
+      const token = jwt.sign({ userId: 'user-1', ver: TOKEN_VERSION }, JWT_SECRET, {
+        expiresIn: '1h',
+      });
       const res = await request(app)
         .post('/api/rooms')
         .set('Authorization', `Bearer ${token}`)
@@ -202,7 +204,9 @@ describe('HTTP Server Routes', () => {
 
   describe('PUT /api/rooms/:slug', () => {
     it('returns 413 PAYLOAD_TOO_LARGE for content over the byte limit', async () => {
-      const token = jwt.sign({ userId: 'user-1', ver: TOKEN_VERSION }, JWT_SECRET);
+      const token = jwt.sign({ userId: 'user-1', ver: TOKEN_VERSION }, JWT_SECRET, {
+        expiresIn: '1h',
+      });
       const res = await request(app)
         .put('/api/rooms/test-room')
         .set('Authorization', `Bearer ${token}`)
