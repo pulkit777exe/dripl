@@ -13,7 +13,7 @@ export interface HistoryState {
 
 export interface CanvasSlice {
   elements: DriplElement[];
-  elementsById: Map<string, DriplElement>;
+  elementsById: ReadonlyMap<string, DriplElement>;
   selectedIds: Set<string>;
   activeTool: ActiveTool;
   toolLocked: boolean;

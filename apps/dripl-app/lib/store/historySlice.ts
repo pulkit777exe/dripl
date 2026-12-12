@@ -6,12 +6,12 @@ import { invalidateElementCache } from '@dripl/element/staticScene';
 import type { CanvasStoreState, HistorySlice } from './types';
 import {
   cloneElements,
-  buildElementsById,
   pushPast,
   withHistoryBeforeMutation,
   commitPresentFromHistory,
   MAX_HISTORY,
 } from './helpers';
+import { sceneChange } from './sceneState';
 
 const freshnessFields = new Set(['version', 'versionNonce', 'updated']);
 
@@ -132,9 +132,7 @@ export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistoryS
       const historyPayload = commitPresentFromHistory(past, future);
 
       return {
-        elements,
-        elementsById: buildElementsById(elements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, elements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -156,9 +154,7 @@ export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistoryS
       const historyPayload = commitPresentFromHistory(past, future);
 
       return {
-        elements,
-        elementsById: buildElementsById(elements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, elements),
         past: historyPayload.past,
         future: historyPayload.future,
       };

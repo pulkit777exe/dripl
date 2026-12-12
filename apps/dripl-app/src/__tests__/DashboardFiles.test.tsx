@@ -43,7 +43,7 @@ function file(id: string, name: string): FileSummary {
 }
 
 function pageOf(files: FileSummary[], total: number, pageNumber = 1) {
-  return { files, total, page: pageNumber, limit: 20 };
+  return { files, total, page: pageNumber, limit: 20, nextCursor: null };
 }
 
 function renderDashboard(initial: Partial<DashboardInitialFiles> = {}) {

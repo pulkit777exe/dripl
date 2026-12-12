@@ -13,7 +13,6 @@ import {
   clickDragThresholdWorld,
   createInteractionState,
   type CanvasInteractionControllerDeps,
-  type CanvasInteractionSnapshot,
   type InteractionState,
 } from '@/lib/canvas/interaction-controller';
 
@@ -74,35 +73,6 @@ interface CanvasPointerEventsProps {
       }) => Array<{ id: string }>;
     };
     byId: Map<string, DriplElement>;
-  };
-}
-
-function snapshotFromStore(): CanvasInteractionSnapshot {
-  const s = useCanvasStore.getState();
-  return {
-    elements: s.elements,
-    elementsById: s.elementsById,
-    selectedIds: s.selectedIds,
-    activeTool: s.activeTool,
-    isDrawing: s.isDrawing,
-    zoom: s.zoom,
-    panX: s.panX,
-    panY: s.panY,
-    marqueeSelection: s.marqueeSelection,
-    marqueeSelectionMode: s.marqueeSelectionMode,
-    elementLocks: s.elementLocks,
-    userId: s.userId,
-    gridEnabled: s.gridEnabled,
-    gridSize: s.gridSize,
-    isEditingElementId: s.isEditingElementId,
-    draftElement: s.draftElement,
-    currentStrokeColor: s.currentStrokeColor,
-    currentBackgroundColor: s.currentBackgroundColor,
-    currentStrokeWidth: s.currentStrokeWidth,
-    currentRoughness: s.currentRoughness,
-    currentStrokeStyle: s.currentStrokeStyle,
-    currentFillStyle: s.currentFillStyle,
-    currentArrowStyle: s.currentArrowStyle,
   };
 }
 
@@ -183,7 +153,7 @@ export function useCanvasPointerEvents({
       getCanvasCoordinates,
       snapPointToGrid,
       store: {
-        getSnapshot: snapshotFromStore,
+        getSnapshot: useCanvasStore.getState,
         setSelectedIds,
         clearSelection,
         setIsDragging,

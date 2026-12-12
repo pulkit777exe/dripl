@@ -173,6 +173,29 @@ describe('GET /api/files', () => {
     expect(response.body.data.nextCursor).toBe('2026-01-02T00:00:00.000Z');
   });
 
+  it('continues across a tied timestamp without skipping a file', async () => {
+    seedFile({ id: 'file-9', updatedAt: new Date('2026-01-02T00:00:00.000Z') });
+
+    const first = await get(app, '/api/files?limit=1', OWNER_ID);
+    expect(first.status).toBe(200);
+    expect(first.body.data.files.map((file: { id: string }) => file.id)).toEqual(['file-9']);
+    const second = await get(
+      app,
+      `/api/files?limit=1&cursor=${encodeURIComponent(first.body.data.nextCursor)}`,
+      OWNER_ID
+    );
+    expect(second.status).toBe(200);
+    expect(second.body.data.files.map((file: { id: string }) => file.id)).toEqual(['file-2']);
+    expect(second.body.data.total).toBe(3);
+    const third = await get(
+      app,
+      `/api/files?limit=1&cursor=${encodeURIComponent(second.body.data.nextCursor)}`,
+      OWNER_ID
+    );
+    expect(third.status).toBe(200);
+    expect(third.body.data.files.map((file: { id: string }) => file.id)).toEqual([FILE_ID]);
+  });
+
   it('filters by search, case-insensitively', async () => {
     const response = await get(app, '/api/files?search=SECOND', OWNER_ID);
 
@@ -194,6 +217,14 @@ describe('GET /api/files', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.error).toBe('INVALID_QUERY');
+  });
+
+  it('answers 400 INVALID_QUERY with details for a malformed cursor', async () => {
+    const response = await get(app, '/api/files?cursor=not-a-date', OWNER_ID);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe('INVALID_QUERY');
+    expect(response.body.details.fieldErrors.cursor).toBeDefined();
   });
 
   it('answers 304 with no body when the ETag matches', async () => {
@@ -246,11 +277,41 @@ describe('GET /api/files/shared', () => {
     });
   });
 
-  it('answers 400 INVALID_QUERY for a malformed cursor', async () => {
+  it('continues across a tied timestamp using the share row ID', async () => {
+    seedFile({ id: 'file-0' });
+    fakeDb().seed('sharedFile', {
+      id: 'shared-2',
+      fileId: 'file-0',
+      userId: OWNER_ID,
+      createdAt: new Date('2026-01-05T00:00:00.000Z'),
+    });
+
+    const first = await get(app, '/api/files/shared?limit=1', OWNER_ID);
+    expect(first.status).toBe(200);
+    expect(first.body.data.files.map((file: { id: string }) => file.id)).toEqual(['file-0']);
+    const second = await get(
+      app,
+      `/api/files/shared?limit=1&cursor=${encodeURIComponent(first.body.data.nextCursor)}`,
+      OWNER_ID
+    );
+    expect(second.status).toBe(200);
+    expect(second.body.data.files.map((file: { id: string }) => file.id)).toEqual([FILE_ID]);
+    expect(second.body.data.total).toBe(2);
+  });
+
+  it('answers 400 INVALID_QUERY for an invalid limit', async () => {
     const response = await get(app, '/api/files/shared?limit=0', OWNER_ID);
 
     expect(response.status).toBe(400);
     expect(response.body.error).toBe('INVALID_QUERY');
+  });
+
+  it('answers 400 INVALID_QUERY with details for a malformed cursor', async () => {
+    const response = await get(app, '/api/files/shared?cursor=not-a-date', OWNER_ID);
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toBe('INVALID_QUERY');
+    expect(response.body.details.fieldErrors.cursor).toBeDefined();
   });
 
   it('answers 500 INTERNAL_ERROR when the service throws', async () => {

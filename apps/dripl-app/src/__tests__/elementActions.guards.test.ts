@@ -103,6 +103,68 @@ beforeEach(() => {
   seed([rect('a')]);
 });
 
+describe('ordered scene and ID lookup agree', () => {
+  it('uses the freshest record for a repeated ID when replacing a scene', () => {
+    state().setElements(
+      [rect('a', { version: 2, x: 24 }), rect('a', { version: 1, x: 10 }), rect('b')],
+      { skipHistory: true }
+    );
+    const next = state();
+    expect(next.elements.map(element => element.id)).toEqual(['a', 'b']);
+    expect(next.elementsById.get('a')).toBe(next.elements[0]);
+    expect(next.elements[0]?.x).toBe(24);
+  });
+
+  it('does not add the same ID twice from one batch', () => {
+    state().addElements([rect('b'), rect('b', { x: 100 })]);
+    const next = state();
+    expect([...next.elementsById.values()]).toEqual(next.elements);
+    expect(next.elements.map(element => element.id)).toEqual(['a', 'b']);
+    expect(next.elementsById.get('b')?.x).toBe(0);
+  });
+
+  it('keeps the previous lookup stable during a transient edit', () => {
+    const before = state();
+    before.updateElementTransient('a', { x: 20 });
+    const after = state();
+    expect(before.elementsById.get('a')).toBe(before.elements[0]);
+    expect(before.elementsById.get('a')?.x).toBe(0);
+    expect(after.elementsById.get('a')).toBe(after.elements[0]);
+    expect(after.elementsById.get('a')?.x).toBe(20);
+  });
+
+  it('removes a selected ID when undo removes its only element', () => {
+    state().addElement(rect('b'));
+    state().setSelectedIds(new Set(['a', 'b']));
+    state().undo();
+
+    expect(state().selectedIds).toEqual(new Set(['a']));
+    expect(state().elementsById.has('b')).toBe(false);
+  });
+
+  it.each([false, true])(
+    'publishes detached bindings in both views (skipHistory=%s)',
+    skipHistory => {
+      seed([
+        rect('anchor'),
+        arrow('arrow', {
+          startBinding: { elementId: 'anchor', fixedPoint: { x: 0.5, y: 0.5 }, mode: 'orbit' },
+        }),
+      ]);
+      const before = state();
+      before.deleteElements(['anchor'], { skipHistory });
+
+      const after = state();
+      expect(after.elementsById.has('anchor')).toBe(false);
+      expect(after.elementsById.get('arrow')).toBe(after.elements[0]);
+      expect((after.elementsById.get('arrow') as LinearElement).startBinding ?? null).toBeNull();
+      expect((before.elementsById.get('arrow') as LinearElement).startBinding?.elementId).toBe(
+        'anchor'
+      );
+    }
+  );
+});
+
 describe('addElement — refuses a duplicate id', () => {
   it('leaves the scene, the history stack and the spatial revision untouched', () => {
     seed([rect('a', { version: 7 })]);
@@ -356,12 +418,7 @@ describe('updateElementsTransient — per-entry skips and the all-skipped bail',
     expect(after.elements.map(e => e.x)).toEqual([0, 100, 300]);
     // One revision for the whole batch, not one per applied entry.
     expect(after.spatialVersion).toBe(before.spatialVersion + 1);
-    // The hint is built from `updates.keys()`, not from the ids actually written, so it
-    // names every id in the batch -- including the ghost and the no-op. That is
-    // over-inclusive rather than wrong: the spatial index re-keys by id, so a hint for an
-    // unchanged element costs a re-key, not a correctness problem. Recorded as observed, so
-    // a future narrowing of the hint does not read as a regression here.
-    expect([...after.spatialChangedIds].sort()).toEqual(['b', 'c', 'ghost']);
+    expect([...after.spatialChangedIds].sort()).toEqual(['c']);
     expect(after.past).toHaveLength(0);
   });
 

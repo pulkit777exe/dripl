@@ -34,12 +34,26 @@ describe('paginatedQuery', () => {
     expect(result.data?.cursor).toBe('2026-01-01T00:00:00.000Z');
   });
 
+  it('rejects an unparseable timestamp but preserves an empty cursor', () => {
+    const schema = paginatedQuery();
+    expect(schema.safeParse({ cursor: 'not-a-date' }).success).toBe(false);
+    expect(schema.parse({ cursor: '' })).toMatchObject({ cursor: '', page: 1, limit: 20 });
+  });
+
+  it('accepts a timestamp with a row tiebreaker and rejects a missing ID', () => {
+    const schema = paginatedQuery();
+    const timestamp = '2026-01-01T00:00:00.000Z';
+    expect(schema.parse({ cursor: `${timestamp}~file-1` }).cursor).toBe(`${timestamp}~file-1`);
+    expect(schema.safeParse({ cursor: `${timestamp}~` }).success).toBe(false);
+  });
+
   it('merges route-specific extra fields', () => {
     const schema = paginatedQuery({
       folderId: z.string().trim().min(1).max(100).optional(),
     });
     const ok = schema.safeParse({ folderId: 'f1', limit: '10' });
     expect(ok.success).toBe(true);
+    expect(ok.data?.folderId).toBe('f1');
     expect(ok.data).toMatchObject({ folderId: 'f1', limit: 10, page: 1 });
     expect(schema.safeParse({ folderId: '' }).success).toBe(false);
   });

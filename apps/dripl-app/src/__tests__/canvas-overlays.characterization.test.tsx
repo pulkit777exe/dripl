@@ -57,7 +57,7 @@ describe('ConnectionStatusBanner', () => {
 
 describe('TextInputOverlay', () => {
   beforeEach(() => {
-    useCanvasStore.setState({ textInput: { id: 't1', x: 0, y: 0 } } as never);
+    useCanvasStore.setState({ textInput: { id: 't1', x: 0, y: 0, value: '' } });
   });
 
   it('renders nothing when textInput is null', () => {

@@ -1,10 +1,18 @@
-import type { FileSummary, FolderSummary, Page, RoomSummary } from '@dripl/common';
+import type {
+  FileListPage,
+  FileSummary,
+  FolderSummary,
+  Page,
+  PaginatedQuery,
+  RoomSummary,
+  SharedFileSummary,
+} from '@dripl/common';
 
 // Shared contract DTOs — single source of truth in @dripl/common/contract.ts.
 // Re-exported here so existing `@/lib/api` type imports keep working.
 // Page is the forward-path pagination envelope (uniform envelope adoption is
 // a follow-up; current list methods keep their wire shapes below).
-export type { FileSummary, FolderSummary, Page, RoomSummary };
+export type { FileSummary, FolderSummary, Page, RoomSummary, SharedFileSummary };
 
 export const BROWSER_API_BASE = '/api/backend';
 
@@ -20,6 +28,7 @@ export interface FileDetails extends FileSummary {
   sharePermission: 'view' | 'edit' | null;
   shareExpiresAt: string | null;
   content: unknown[];
+  appState?: Record<string, unknown> | null;
   encryptedPayload: { iv: string; data: string } | null;
 }
 
@@ -41,20 +50,15 @@ export interface SharedFileResponse {
   elements: unknown[] | null;
 }
 
-export interface SharedFileSummary {
-  id: string;
-  name: string;
-  preview: string | null;
-  createdAt: string;
-  updatedAt: string;
-  userId: string | null;
-  sharedAt: string;
-  sharedBy: {
-    id: string;
-    name: string | null;
-    email: string | null;
-    image: string | null;
-  } | null;
+function fileListQuery(params?: Partial<PaginatedQuery>, folderId?: string): string {
+  const searchParams = new URLSearchParams();
+  if (params?.search) searchParams.set('search', params.search);
+  if (folderId) searchParams.set('folderId', folderId);
+  if (params?.page) searchParams.set('page', String(params.page));
+  if (params?.limit) searchParams.set('limit', String(params.limit));
+  if (params?.cursor) searchParams.set('cursor', params.cursor);
+  const query = searchParams.toString();
+  return query ? `?${query}` : '';
 }
 
 async function parseError(response: Response): Promise<string> {
@@ -271,42 +275,16 @@ class ApiClient {
     return this.request('/auth/me');
   }
 
-  async listFiles(params?: {
-    search?: string;
-    folderId?: string;
-    page?: number;
-    limit?: number;
-  }): Promise<{
-    files: FileSummary[];
-    total: number;
-    page: number;
-    limit: number;
-    /** Primary forward-paging cursor; null when the page is not full. */
-    nextCursor?: string | null;
-  }> {
-    const searchParams = new URLSearchParams();
-    if (params?.search) searchParams.set('search', params.search);
-    if (params?.folderId) searchParams.set('folderId', params.folderId);
-    if (params?.page) searchParams.set('page', String(params.page));
-    if (params?.limit) searchParams.set('limit', String(params.limit));
-    const query = searchParams.toString();
-    return this.request(`/files${query ? `?${query}` : ''}`);
+  async listFiles(
+    params?: Partial<PaginatedQuery> & { folderId?: string }
+  ): Promise<FileListPage<FileSummary>> {
+    return this.request(`/files${fileListQuery(params, params?.folderId)}`);
   }
 
-  async listSharedFiles(params?: { search?: string; page?: number; limit?: number }): Promise<{
-    files: SharedFileSummary[];
-    total: number;
-    page: number;
-    limit: number;
-    /** Primary forward-paging cursor; null when the page is not full. */
-    nextCursor?: string | null;
-  }> {
-    const searchParams = new URLSearchParams();
-    if (params?.search) searchParams.set('search', params.search);
-    if (params?.page) searchParams.set('page', String(params.page));
-    if (params?.limit) searchParams.set('limit', String(params.limit));
-    const query = searchParams.toString();
-    return this.request(`/files/shared${query ? `?${query}` : ''}`);
+  async listSharedFiles(
+    params?: Partial<PaginatedQuery>
+  ): Promise<FileListPage<SharedFileSummary>> {
+    return this.request(`/files/shared${fileListQuery(params)}`);
   }
 
   async getWsTicket(signal?: AbortSignal): Promise<string> {

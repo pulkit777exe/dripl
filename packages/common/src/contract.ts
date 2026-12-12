@@ -6,31 +6,44 @@ import { z } from 'zod';
 export { CreateFileSchema, UpdateFileSchema, FileSchema } from './schemas';
 export type { CreateFileInput, UpdateFileInput } from './schemas';
 
-// Base pagination query fields. Shapes mirror the list routes in
-// apps/http-server/src/routes/files.ts (listFilesQuerySchema and
-// listSharedFilesQuerySchema): identical bounds, defaults, and coercion, so a
-// route can adopt this helper without changing its wire behaviour.
-const paginatedQueryBase = {
+export function parseFileListCursor(cursor: string): { timestamp: Date; id?: string } | undefined {
+  const separator = cursor.indexOf('~');
+  const timestamp = new Date(separator < 0 ? cursor : cursor.slice(0, separator));
+  if (!Number.isFinite(timestamp.getTime())) return undefined;
+  if (separator < 0) return { timestamp };
+
+  const id = cursor.slice(separator + 1);
+  return id ? { timestamp, id } : undefined;
+}
+
+const paginatedQuerySchema = z.object({
   search: z.string().trim().min(1).max(200).optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
-  cursor: z.string().max(200).optional(),
-};
+  cursor: z
+    .string()
+    .max(200)
+    .refine(cursor => cursor === '' || parseFileListCursor(cursor) !== undefined, 'Invalid cursor')
+    .optional(),
+});
 
 /**
- * Build a pagination query schema, merged with route-specific `extra` fields
- * (e.g. `{ folderId: ... }`). Values arrive as strings from Express
- * `req.query`, hence the coercion on page/limit. No route adopts this yet —
- * adoption without wire change is the follow-up.
+ * Build a pagination query schema with route-specific fields such as
+ * `folderId`. Express query parameters arrive as strings, and the file
+ * service uses timestamps and, when needed to break ties, row IDs.
  */
-export function paginatedQuery<Extra extends z.ZodRawShape>(extra?: Extra) {
-  return z.object({ ...paginatedQueryBase, ...extra });
+export function paginatedQuery(): typeof paginatedQuerySchema;
+export function paginatedQuery<Extra extends z.ZodRawShape>(
+  extra: Extra
+): ReturnType<typeof paginatedQuerySchema.extend<Extra>>;
+export function paginatedQuery(extra?: z.ZodRawShape) {
+  return extra ? paginatedQuerySchema.extend(extra) : paginatedQuerySchema;
 }
 
 /** Parsed output of {@link paginatedQuery} with no extra fields. */
-export type PaginatedQuery = z.output<ReturnType<typeof paginatedQuery>>;
+export type PaginatedQuery = z.output<typeof paginatedQuerySchema>;
 /** Unparsed input of {@link paginatedQuery} with no extra fields. */
-export type PaginatedQueryInput = z.input<ReturnType<typeof paginatedQuery>>;
+export type PaginatedQueryInput = z.input<typeof paginatedQuerySchema>;
 
 /**
  * Uniform pagination envelope for list responses. New endpoints should return
@@ -67,6 +80,7 @@ export interface FileListPage<T> {
   total: number;
   page: number;
   limit: number;
+  /** Pass this value unchanged as `cursor` when requesting the next page. */
   nextCursor: string | null;
 }
 
@@ -132,6 +146,22 @@ export const FileSummarySchema = z.object({
 });
 
 export type FileSummary = z.infer<typeof FileSummarySchema>;
+
+export interface SharedFileSummary {
+  id: string;
+  name: string;
+  preview: string | null;
+  createdAt: string;
+  updatedAt: string;
+  userId: string | null;
+  sharedAt: string;
+  sharedBy: {
+    id: string;
+    name: string | null;
+    email: string | null;
+    image: string | null;
+  } | null;
+}
 
 // FolderService.listFolders returns FolderWithFileCount, consumed as
 // apps/dripl-app FolderSummary. (Create/update return FolderRecord without

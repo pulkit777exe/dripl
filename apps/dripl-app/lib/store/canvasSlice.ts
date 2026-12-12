@@ -1,3 +1,4 @@
+import { sceneChange, initialSceneState } from './sceneState';
 import type { StateCreator } from 'zustand';
 import type { DriplElement } from '@dripl/common';
 import { mutateElement } from '@dripl/element/mutateElement';
@@ -6,7 +7,6 @@ import { sortElementsByZIndex } from '@/utils/zIndexUtils';
 import { clearShapeFromCache } from '@dripl/element/shape-cache';
 import type { CanvasStoreState, CanvasSlice } from './types';
 import {
-  buildElementsById,
   generateFractionalIndexAfterAll,
   withHistoryBeforeMutation,
   commitPresentFromHistory,
@@ -35,8 +35,7 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
   ...createElementActions(set, get, api),
   ...createArrangeActions(set, get, api),
 
-  elements: [],
-  elementsById: new Map(),
+  ...initialSceneState(),
   selectedIds: new Set<string>(),
   activeTool: 'select',
   toolLocked: false,
@@ -137,13 +136,11 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
     const historyPayload = commitPresentFromHistory(history.past, history.future);
 
     set({
-      elements,
-      elementsById: buildElementsById(elements),
+      ...sceneChange(state, elements),
       draftElement: null,
       drawingLifecycle: 'idle',
       past: historyPayload.past,
       future: historyPayload.future,
-      spatialVersion: state.spatialVersion + 1,
     });
     return committed;
   },

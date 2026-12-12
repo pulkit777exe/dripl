@@ -859,6 +859,24 @@ describe('method and path table', () => {
     );
   });
 
+  it.each(['listFiles', 'listSharedFiles'] as const)(
+    '%s forwards the cursor from the previous page',
+    async method => {
+      const client = await loadClient();
+      const cursor = '2026-04-05T06:07:08.000Z~row-1';
+      const page = { files: [], total: 1, page: 1, limit: 1, nextCursor: cursor };
+      const { calls } = stubFetch(
+        res({ data: page }),
+        res({ data: { ...page, nextCursor: null } })
+      );
+
+      const first = await client[method]({ limit: 1 });
+      const second = await client[method]({ limit: 1, cursor: first.nextCursor ?? undefined });
+      expect(new URL(calls[1]!.url).searchParams.get('cursor')).toBe(cursor);
+      expect(second.nextCursor).toBeNull();
+    }
+  );
+
   it('sends the optimistic-concurrency fence it was given', async () => {
     const client = await loadClient();
     const { calls } = stubFetch(csrf('t'), res({}));

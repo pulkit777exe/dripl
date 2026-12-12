@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { db } from '@dripl/db';
+import { parseFileListCursor } from '@dripl/common';
+import { db, type Prisma } from '@dripl/db';
 import { isValidSceneContent, isValidSceneString } from '../lib/sceneValidation';
 import {
   buildEncryptedShare,
@@ -19,6 +20,12 @@ export const FREE_PLAN_FILE_LIMIT = 3;
  */
 function toContentString(content: unknown): string {
   return typeof content === 'string' ? content : JSON.stringify(content);
+}
+
+function nextListCursor(last: { id: string; timestamp: Date }, next?: Date): string {
+  const timestamp = last.timestamp.toISOString();
+  // Keep the historical cursor unless the unseen row has the same timestamp.
+  return next?.getTime() === last.timestamp.getTime() ? `${timestamp}~${last.id}` : timestamp;
 }
 
 export type CreateFileResult =
@@ -111,23 +118,11 @@ export class FileService {
 
   static async listFiles(options: ListFilesOptions) {
     const { userId, search, folderId, limit, page = 1, cursor } = options;
-    const isCursorBased = typeof cursor === 'string' && cursor.length > 0;
+    const position = cursor ? parseFileListCursor(cursor) : undefined;
+    const isCursorBased = position !== undefined;
     const skip = isCursorBased ? 0 : Math.max(0, (page - 1) * limit);
 
-    const where = {
-      userId,
-      ...(typeof folderId === 'string' ? { folderId } : {}),
-      ...(typeof search === 'string'
-        ? { name: { contains: search, mode: 'insensitive' as const } }
-        : {}),
-      ...(isCursorBased ? { updatedAt: { lt: new Date(cursor) } } : {}),
-    };
-
-    // `total` is always counted, even in cursor mode: the list wire shape is
-    // stable (`{ files, total, page, limit, nextCursor }` — no keys drop out),
-    // and `cursor` is the primary forward-paging mechanism while `total`/`page`
-    // stay informational for the existing offset UI. The count ignores the
-    // cursor predicate, so it names the whole filtered set, not the page.
+    // Count the whole filtered set, without the cursor predicate.
     const countWhere = {
       userId,
       ...(typeof folderId === 'string' ? { folderId } : {}),
@@ -135,13 +130,22 @@ export class FileService {
         ? { name: { contains: search, mode: 'insensitive' as const } }
         : {}),
     };
+    const where: Prisma.FileWhereInput = { ...countWhere };
+    if (position?.id) {
+      where.OR = [
+        { updatedAt: { lt: position.timestamp } },
+        { updatedAt: position.timestamp, id: { lt: position.id } },
+      ];
+    } else if (position) {
+      where.updatedAt = { lt: position.timestamp };
+    }
 
-    const [files, total] = await Promise.all([
+    const [rows, total] = await Promise.all([
       db.file.findMany({
         where,
-        orderBy: { updatedAt: 'desc' },
+        orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
         skip,
-        take: limit,
+        take: limit + 1,
         select: {
           id: true,
           name: true,
@@ -154,31 +158,43 @@ export class FileService {
       db.file.count({ where: countWhere }),
     ]);
 
-    const nextCursor =
-      files.length === limit ? (files[files.length - 1]?.updatedAt?.toISOString() ?? null) : null;
+    const files = rows.slice(0, limit);
+    const last = files[limit - 1];
+    const nextCursor = last
+      ? nextListCursor({ id: last.id, timestamp: last.updatedAt }, rows[limit]?.updatedAt)
+      : null;
 
     return { files, total, nextCursor, isCursorBased };
   }
 
   static async listSharedFiles(options: ListSharedFilesOptions) {
     const { userId, search, limit, page = 1, cursor } = options;
-    const isCursorBased = typeof cursor === 'string' && cursor.length > 0;
+    const position = cursor ? parseFileListCursor(cursor) : undefined;
+    const isCursorBased = position !== undefined;
     const skip = isCursorBased ? 0 : Math.max(0, (page - 1) * limit);
 
-    const where = {
+    const countWhere = {
       userId,
       ...(typeof search === 'string'
         ? { file: { name: { contains: search, mode: 'insensitive' as const } } }
         : {}),
-      ...(isCursorBased ? { createdAt: { lt: new Date(cursor) } } : {}),
     };
+    const where: Prisma.SharedFileWhereInput = { ...countWhere };
+    if (position?.id) {
+      where.OR = [
+        { createdAt: { lt: position.timestamp } },
+        { createdAt: position.timestamp, id: { lt: position.id } },
+      ];
+    } else if (position) {
+      where.createdAt = { lt: position.timestamp };
+    }
 
     const [sharedFiles, total] = await Promise.all([
       db.sharedFile.findMany({
         where,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         skip,
-        take: limit,
+        take: limit + 1,
         select: {
           id: true,
           createdAt: true,
@@ -202,24 +218,15 @@ export class FileService {
           },
         },
       }),
-      // Same stable-shape rule as `listFiles`: always counted, cursor
-      // predicate excluded, so `total` names the whole filtered set.
-      db.sharedFile.count({
-        where: {
-          userId,
-          ...(typeof search === 'string'
-            ? { file: { name: { contains: search, mode: 'insensitive' as const } } }
-            : {}),
-        },
-      }),
+      db.sharedFile.count({ where: countWhere }),
     ]);
 
-    const nextCursor =
-      sharedFiles.length === limit
-        ? (sharedFiles[sharedFiles.length - 1]?.createdAt?.toISOString() ?? null)
-        : null;
+    const last = sharedFiles[limit - 1];
+    const nextCursor = last
+      ? nextListCursor({ id: last.id, timestamp: last.createdAt }, sharedFiles[limit]?.createdAt)
+      : null;
 
-    const files = sharedFiles.map((sf: SharedFileRecord) => ({
+    const files = sharedFiles.slice(0, limit).map((sf: SharedFileRecord) => ({
       ...sf.file,
       sharedAt: sf.createdAt,
       sharedBy: sf.file.user,
@@ -289,6 +296,7 @@ export class FileService {
       preview: file.preview,
       folderId: file.folderId,
       content: elements,
+      appState: parsedContent.appState ?? null,
       encryptedPayload: parsedContent.encryptedPayload,
       shareToken: file.shareToken,
       sharePermission: file.sharePermission,

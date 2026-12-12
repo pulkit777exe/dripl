@@ -1,3 +1,5 @@
+import { sceneChange, sceneElementPosition } from './sceneState';
+import { compareElementFreshness } from '@dripl/common/reconciliation';
 import type { StateCreator } from 'zustand';
 import type { DriplElement, LinearElement, TextElement } from '@dripl/common';
 import { collectCascadeDeleteIds } from '@dripl/common/cascade-delete';
@@ -31,13 +33,16 @@ import {
  * Everything that mutates the element array with history: full replaces,
  * adds, versioned updates, transient (history-free) updates, deletes with
  * cascade unbinding, and the store-backed cascade-id resolver. Owns the
- * transient spatial-index hint bookkeeping via `mergeTransientChangedIds`.
+ * scene publication through sceneChange.
  */
 
-function mergeTransientChangedIds(state: CanvasStoreState, ids: Iterable<string>): string[] {
-  const previous =
-    state.spatialChangedIdsVersion === state.spatialVersion ? state.spatialChangedIds : [];
-  return Array.from(new Set([...previous, ...ids]));
+function restoreUniqueElements(elements: DriplElement[]): DriplElement[] {
+  const byId = new Map<string, DriplElement>();
+  for (const element of elements) {
+    const previous = byId.get(element.id);
+    if (!previous || compareElementFreshness(element, previous) > 0) byId.set(element.id, element);
+  }
+  return cloneElements(sortElementsByZIndex(ensureFractionalIndexes([...byId.values()])));
 }
 
 export const createElementActions: StateCreator<
@@ -67,18 +72,14 @@ export const createElementActions: StateCreator<
             invalidateElementCache(el.id);
           }
         });
-        const withIndexes = ensureFractionalIndexes(elements);
-        const sorted = sortElementsByZIndex(withIndexes);
-        const next = cloneElements(sorted);
+        const next = restoreUniqueElements(elements);
         const elementsById = buildElementsById(next);
         for (const id of state.elementsById.keys()) {
           if (!elementsById.has(id)) invalidateElementCache(id);
         }
         return {
           ...(options.preserveRemoteHistory ? rebaseHistory(state, elementsById) : {}),
-          elements: next,
-          elementsById,
-          spatialVersion: state.spatialVersion + 1,
+          ...sceneChange(state, next),
         };
       }
       if (state.readOnly) return state;
@@ -86,20 +87,16 @@ export const createElementActions: StateCreator<
         { past: state.past, future: state.future },
         state.elements
       );
-      const withIndexes = ensureFractionalIndexes(elements);
-      const sorted = sortElementsByZIndex(withIndexes);
-      const nextElements = cloneElements(sorted);
+      const nextElements = restoreUniqueElements(elements);
       const nextIds = new Set(nextElements.map(element => element.id));
       for (const id of state.elementsById.keys()) {
         if (!nextIds.has(id)) invalidateElementCache(id);
       }
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
 
@@ -121,15 +118,11 @@ export const createElementActions: StateCreator<
         ? { ...withIndex, fractionalIndex: generateFractionalIndexAfterAll(state.elements) }
         : withIndex;
       const nextElements = sortedInsert(state.elements, prepared);
-      const nextMap = new Map(state.elementsById);
-      nextMap.set(prepared.id, prepared);
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: nextMap,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
 
@@ -162,15 +155,12 @@ export const createElementActions: StateCreator<
         return { ...element, fractionalIndex: lastKey };
       });
       const currentElements = ensureFractionalIndexes([...state.elements, ...prepared]);
-      const nextMap = buildElementsById(currentElements);
       const historyPayload = commitPresentFromHistory(history.past, history.future);
 
       return {
-        elements: currentElements,
-        elementsById: nextMap,
+        ...sceneChange(state, currentElements),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
 
@@ -191,8 +181,6 @@ export const createElementActions: StateCreator<
       );
 
       const nextElements = state.elements.map(e => (e.id === id ? updated : e));
-      const nextMap = new Map(state.elementsById);
-      nextMap.set(id, updated);
 
       // Auto-reposition arrow label if arrow points changed
       if (updated.type === 'arrow' && updated.labelId) {
@@ -219,7 +207,6 @@ export const createElementActions: StateCreator<
               } else {
                 nextElements[labelIndex] = repositioned;
               }
-              nextMap.set(repositioned.id, repositioned);
             }
           }
         }
@@ -227,76 +214,38 @@ export const createElementActions: StateCreator<
 
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: nextMap,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
 
-  updateElementTransient: (id, updates) =>
-    set(state => {
-      const previous = state.elementsById.get(id);
-      if (state.readOnly || !previous) return state;
-
-      const updated = mutateElement(previous, updates, { clearUndefined: true });
-
-      // No-op guard: if nothing changed, skip state update
-      if (updated === previous) return state;
-
-      const nextElements = state.elements.map(e => (e.id === id ? updated : e));
-      // Transient gestures update the same map in place. The array identity
-      // still changes (and drives React/render invalidation), while avoiding a
-      // full O(n) Map clone for every pointer move. This is safe because no
-      // React subscriber selects the map itself: all reads are imperative via
-      // getState() (always fresh) or flow through the `elements` array, whose
-      // identity changes on every write here. Do not add a `useX(state =>
-      // state.elementsById)` subscription without revisiting this.
-      state.elementsById.set(id, updated);
-
-      return {
-        elements: nextElements,
-        elementsById: state.elementsById,
-        spatialVersion: state.spatialVersion + 1,
-        spatialChangedIds: mergeTransientChangedIds(state, [id]),
-        spatialChangedIdsVersion: state.spatialVersion + 1,
-      };
-    }),
+  updateElementTransient: (id, updates) => get().updateElementsTransient(new Map([[id, updates]])),
 
   updateElementsTransient: updates =>
     set(state => {
-      if (state.readOnly || updates.size === 0) return state;
+      if (state.readOnly) return state;
+      let nextElements: DriplElement[] | undefined;
+      let orderChanged = false;
+      const changedIds: string[] = [];
 
-      // Single pass over the scene without building an id→index map: the
-      // hot path (drag/resize frames) usually carries one changed element,
-      // and a throwaway O(n) Map per frame was pure allocation.
-      const nextElements = state.elements.slice();
-      let changed = false;
-
-      for (let index = 0; index < nextElements.length; index += 1) {
-        const previous = nextElements[index];
-        if (!previous) continue;
-        const elementUpdates = updates.get(previous.id);
-        if (!elementUpdates) continue;
-
-        const updated = mutateElement(previous, elementUpdates, { clearUndefined: true });
+      for (const [id, patch] of updates) {
+        if (patch.id !== undefined && patch.id !== id) continue;
+        const position = sceneElementPosition(state, id);
+        if (position === undefined) continue;
+        const previous = state.elements[position]!;
+        const updated = mutateElement(previous, patch, { clearUndefined: true });
         if (updated === previous) continue;
-
-        nextElements[index] = updated;
-        state.elementsById.set(previous.id, updated);
-        changed = true;
+        nextElements ??= state.elements.slice();
+        nextElements[position] = updated;
+        changedIds.push(id);
+        orderChanged ||= updated.fractionalIndex !== previous.fractionalIndex;
       }
 
-      if (!changed) return state;
-      const nextSpatialVersion = state.spatialVersion + 1;
-      return {
-        elements: nextElements,
-        elementsById: state.elementsById,
-        spatialVersion: nextSpatialVersion,
-        spatialChangedIds: mergeTransientChangedIds(state, updates.keys()),
-        spatialChangedIdsVersion: nextSpatialVersion,
-      };
+      if (!nextElements) return state;
+      return orderChanged
+        ? sceneChange(state, sortElementsByZIndex(nextElements))
+        : sceneChange(state, nextElements, changedIds);
     }),
 
   deleteElements: (ids, options) =>
@@ -317,7 +266,6 @@ export const createElementActions: StateCreator<
         const previous = state.elementsById.get(element.id);
         return previous && previous !== element ? mutateElement(previous, element, { clearUndefined: true }) : element;
       });
-      const nextMap = buildElementsById(finalElements);
 
       // Step 4: Invalidate caches, push history (unless the caller owns the
       // undo step — the eraser pushes once per stroke and deletes live per
@@ -326,12 +274,10 @@ export const createElementActions: StateCreator<
 
       if (options?.skipHistory) {
         return {
-          elements: finalElements,
-          elementsById: nextMap,
+          ...sceneChange(state, finalElements),
           selectedIds: new Set(
             Array.from(state.selectedIds).filter(selectedId => !idSet.has(selectedId))
           ),
-          spatialVersion: state.spatialVersion + 1,
         };
       }
 
@@ -341,14 +287,12 @@ export const createElementActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: finalElements,
-        elementsById: nextMap,
+        ...sceneChange(state, finalElements),
         selectedIds: new Set(
           Array.from(state.selectedIds).filter(selectedId => !idSet.has(selectedId))
         ),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
   collectCascadeDeleteIds: seedIds => {
@@ -391,7 +335,6 @@ export const createElementActions: StateCreator<
         if (updated === prev) return;
         const index = nextElements.findIndex(el => el.id === id);
         if (index !== -1) nextElements[index] = updated;
-        nextMap.set(id, updated);
         movedIds.add(id);
       });
 
@@ -401,11 +344,9 @@ export const createElementActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: nextMap,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
 
@@ -421,18 +362,15 @@ export const createElementActions: StateCreator<
         return updated;
       });
       if (!changed) return state;
-      const nextMap = buildElementsById(nextElements);
       const history = withHistoryBeforeMutation(
         { past: state.past, future: state.future },
         state.elements
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: nextMap,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
-        spatialVersion: state.spatialVersion + 1,
       };
     }),
 });

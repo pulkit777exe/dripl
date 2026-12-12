@@ -1,3 +1,4 @@
+import { sceneChange } from './sceneState';
 import type { StateCreator } from 'zustand';
 import type { DriplElement } from '@dripl/common';
 import { invalidateElementCache } from '@dripl/element/staticScene';
@@ -7,7 +8,6 @@ import { getElementBounds } from '@dripl/math/intersection';
 import type { CanvasStoreState, CanvasSlice } from './types';
 import { reorderLayers } from './layerOrder';
 import {
-  buildElementsById,
   ensureFractionalIndexes,
   withHistoryBeforeMutation,
   commitPresentFromHistory,
@@ -17,9 +17,7 @@ function commitOrder(state: CanvasStoreState, elements: DriplElement[]) {
   if (elements.every((element, index) => element === state.elements[index])) return state;
   const history = withHistoryBeforeMutation(state, state.elements);
   return {
-    elements,
-    elementsById: buildElementsById(elements),
-    spatialVersion: state.spatialVersion + 1,
+    ...sceneChange(state, elements),
     ...commitPresentFromHistory(history.past, history.future),
   };
 }
@@ -111,9 +109,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -173,9 +169,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -202,8 +196,7 @@ export const createArrangeActions: StateCreator<
       const historyPayload = commitPresentFromHistory(history.past, history.future);
 
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -240,8 +233,7 @@ export const createArrangeActions: StateCreator<
       const historyPayload = commitPresentFromHistory(history.past, history.future);
 
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
