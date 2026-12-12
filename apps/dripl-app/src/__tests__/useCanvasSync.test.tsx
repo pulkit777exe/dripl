@@ -1,5 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { useShallow } from 'zustand/shallow';
 import type { DriplElement } from '@dripl/common';
 
 /**
@@ -93,9 +94,11 @@ interface Props {
 function setup(options: Partial<Props> = {}) {
   return renderHook<ReturnType<typeof useCanvasSync>, Props>(
     (props: Props) => {
-      // Subscribe the way RoughCanvas does, so store writes actually reach the
-      // hook's `elements` prop and its broadcast effect runs.
-      const elements = useCanvasStore(state => state.elements);
+      // Subscribe exactly the way RoughCanvas does - including `useShallow`,
+      // which deliberately hides a publication whose contents are
+      // shallow-equal - so store writes reach the hook the way they do in the
+      // app and the broadcast effect is exercised under the same masking.
+      const elements = useCanvasStore(useShallow(state => state.elements));
       return useCanvasSync({
         roomSlug: props.roomSlug,
         shareToken: props.shareToken,
@@ -217,6 +220,28 @@ describe('useCanvasSync broadcast', () => {
     expect(collab.broadcastElements).toHaveBeenCalledTimes(1);
     const sent = collab.broadcastElements.mock.calls[0]![0] as DriplElement[];
     expect(sent.map(el => el.id)).toEqual(['a']);
+  });
+
+  it('still broadcasts the first local edit after a no-op full sync', () => {
+    // Regression: the empty-room sync ([] over []) is shallow-equal, so the
+    // `elements` prop never changes. The one-shot remote-echo suppression must
+    // still be consumed by that publication; otherwise it swallows the next
+    // real local change and nothing ever reaches the wire.
+    setup();
+    act(() => {
+      useCanvasStore.getState().setReadOnly(false);
+      collab.options?.onFullSync?.([]);
+    });
+    collab.broadcastElements.mockClear();
+
+    act(() => {
+      useCanvasStore.getState().addElement(rect('first-local'));
+    });
+
+    expect(collab.broadcastElements).toHaveBeenCalledTimes(1);
+    expect(
+      (collab.broadcastElements.mock.calls[0]![0] as DriplElement[]).map(element => element.id)
+    ).toEqual(['first-local']);
   });
 
   it('does not echo a remote-applied change back to the server', () => {

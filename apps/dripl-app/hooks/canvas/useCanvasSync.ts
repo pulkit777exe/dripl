@@ -37,6 +37,13 @@ export function useCanvasSync({
   elements,
 }: UseCanvasSyncOptions) {
   const setElements = useCanvasStore(state => state.setElements);
+  // `elements` reaches this hook through `useShallow` (RoughCanvas), which
+  // hides a publication whose contents are shallow-equal to the previous
+  // scene - the first sync into an empty room is exactly that. The broadcast
+  // effect must still run for it, or its one-shot remote-echo suppression
+  // leaks onto the next local edit and swallows it. `spatialVersion` is bumped
+  // by every `sceneChange`, so it is the precise publication counter to key on.
+  const sceneVersion = useCanvasStore(state => state.spatialVersion);
 
   const suppressRemoteBroadcastRef = useRef(false);
   const hasReceivedInitialSyncRef = useRef(false);
@@ -154,7 +161,7 @@ export function useCanvasSync({
     }
     knownElementsRef.current = next;
     broadcastElements(elements);
-  }, [broadcastElements, elements, roomSlug]);
+  }, [broadcastElements, elements, roomSlug, sceneVersion]);
 
   useEffect(() => {
     if (roomSlug && !hasReceivedInitialSyncRef.current) {
