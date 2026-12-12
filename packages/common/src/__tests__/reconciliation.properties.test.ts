@@ -642,6 +642,7 @@ const predictedStateCount = (updates: readonly Update[]): number => {
 };
 
 describe('convergence characterisation', () => {
+  // Exhaustive replay covers hundreds of thousands of permutations per run.
   it('produces exactly ∏(distinct payloads at each id max key) states over every ordering', () => {
     const tally = newTally();
 
@@ -685,7 +686,7 @@ describe('convergence characterisation', () => {
         `seed=${CONVERGENCE_SEED} numRuns=${CONVERGENCE_RUNS}`
     );
     expect(tally.cases).toBe(CONVERGENCE_RUNS);
-  });
+  }, 30_000);
 
   it('converges on one state whenever no id ties two distinct payloads at its max key', () => {
     // This is the production claim: given producers that never mint two
