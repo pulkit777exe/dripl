@@ -20,7 +20,9 @@ type RoomFrame = {
   delta?: { added?: SceneElement[] };
 };
 
-type RoomResponse = { room: { isPublic: boolean; content: string } };
+// The API answers in its standard envelope (`{ data: ... }`), pinned by
+// http-server's roomRoutes contract tests.
+type RoomResponse = { data: { room: { isPublic: boolean; content: string } } };
 
 test('persists a private drawing and revokes its open socket after sign-out', async ({ page }) => {
   test.skip(!fixture.email, 'Requires a disposable, verified room-test account');
@@ -82,7 +84,8 @@ test('persists a private drawing and revokes its open socket after sign-out', as
           new URL(`/api/backend${roomApiPath}`, frontend).href
         );
         if (!response.ok()) return { status: response.status() };
-        const { room } = (await response.json()) as RoomResponse;
+        const { data } = (await response.json()) as RoomResponse;
+        const { room } = data;
         const content = JSON.parse(room.content) as SceneElement[] | { elements: SceneElement[] };
         return {
           status: response.status(),
