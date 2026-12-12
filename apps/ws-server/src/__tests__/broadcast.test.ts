@@ -13,8 +13,8 @@ import { broadcast, roomCursorsPayload, roomUsersPayload, send } from '../broadc
 import { getOrCreateRoom, rooms } from '../rooms';
 import type { UserConnection } from '../types';
 
-function fakeSocket(readyState: number): WebSocket {
-  return { readyState, send: vi.fn() } as unknown as WebSocket;
+function fakeSocket(readyState: number, bufferedAmount = 0): WebSocket {
+  return { readyState, bufferedAmount, send: vi.fn(), terminate: vi.fn() } as unknown as WebSocket;
 }
 
 function user(userId: string, socket: WebSocket): UserConnection {
@@ -39,6 +39,13 @@ describe('send', () => {
       expect(() => send(socket, { type: 'pong' })).not.toThrow();
       expect(socket.send).not.toHaveBeenCalled();
     }
+  });
+
+  it('skips a transient viewport update for a peer that is behind', () => {
+    const socket = fakeSocket(WebSocket.OPEN, 256_000);
+    send(socket, { type: 'viewport-update' });
+    expect(socket.send).not.toHaveBeenCalled();
+    expect(socket.terminate).not.toHaveBeenCalled();
   });
 });
 
@@ -91,14 +98,45 @@ describe('broadcast', () => {
     room.users.set('a', user('a', fakeSocket(WebSocket.OPEN)));
     room.users.set('b', user('b', fakeSocket(WebSocket.OPEN)));
 
-    broadcast(room, { type: 'scene-delta', added: [] });
+    const toJSON = vi.fn(() => ({ type: 'scene-delta', added: [] }));
+    broadcast(room, { toJSON });
 
-    const serialized = new Set(
-      [...room.users.values()].flatMap(entry =>
-        vi.mocked(entry.ws.send).mock.calls.map(call => String(call[0]))
-      )
-    );
-    expect(serialized.size).toBe(1);
+    expect(toJSON).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips serialization when nobody is eligible to receive the message', () => {
+    const room = getOrCreateRoom('b-none');
+    room.users.set('sender', user('sender', fakeSocket(WebSocket.OPEN)));
+    room.users.set('gone', user('gone', fakeSocket(WebSocket.CLOSING)));
+    const toJSON = vi.fn();
+
+    broadcast(room, { toJSON }, 'sender');
+
+    expect(toJSON).not.toHaveBeenCalled();
+  });
+
+  it('keeps the canvas live for healthy peers while applying backpressure to slow peers', () => {
+    const room = getOrCreateRoom('b-backpressure');
+    const healthy = fakeSocket(WebSocket.OPEN);
+    const delayed = fakeSocket(WebSocket.OPEN, 256_000);
+    const stalled = fakeSocket(WebSocket.OPEN, 4_000_000);
+    room.users.set('healthy', user('healthy', healthy));
+    room.users.set('delayed', user('delayed', delayed));
+    room.users.set('stalled', user('stalled', stalled));
+
+    const cursor = { type: 'cursor_move', x: 10, y: 20 };
+    const delta = { type: 'scene-delta', deleted: ['one'] };
+    broadcast(room, cursor);
+    expect(healthy.send).toHaveBeenCalledWith(JSON.stringify(cursor));
+    expect(delayed.send).not.toHaveBeenCalled();
+    expect(stalled.send).not.toHaveBeenCalled();
+    expect(stalled.terminate).not.toHaveBeenCalled();
+
+    broadcast(room, delta);
+    expect(healthy.send).toHaveBeenCalledWith(JSON.stringify(delta));
+    expect(delayed.send).toHaveBeenCalledWith(JSON.stringify(delta));
+    expect(stalled.send).not.toHaveBeenCalled();
+    expect(stalled.terminate).toHaveBeenCalledOnce();
   });
 });
 

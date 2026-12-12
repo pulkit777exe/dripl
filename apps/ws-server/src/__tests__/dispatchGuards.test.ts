@@ -15,6 +15,7 @@
  * `roomOwnershipQuiesce.test.ts`.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -52,16 +53,15 @@ vi.mock('../redis', () => ({
 // needs; the share cases below widen it, and the module under test accepts both,
 // so the widening is a property of the mock's return type, not of the code.
 type MockedPrincipal =
-  | { kind: 'user'; userId: string }
+  | ReturnType<typeof fixtureUserTicket>
   | { kind: 'share'; fileId: string; token: string; permission: 'view' | 'edit' }
   | null;
-const validateTicket = vi.fn(async (ticket: string): Promise<{ kind: 'user'; userId: string }> => ({
-  kind: 'user',
-  userId: ticket,
-}));
+const validateTicket = vi.fn(
+  async (ticket: string): Promise<ReturnType<typeof fixtureUserTicket>> => fixtureUserTicket(ticket)
+);
 vi.mock('../auth', async importOriginal => {
   const actual = await importOriginal<typeof import('../auth')>();
-  return { ...actual, validateTicket };
+  return { ...actual, validateTicket, isUserSessionCurrent: async () => true };
 });
 
 type Message = Record<string, unknown>;

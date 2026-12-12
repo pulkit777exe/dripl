@@ -7,6 +7,7 @@ import * as Sentry from '@sentry/node';
 import { validateCsrfToken, generateCsrfToken } from './middlewares/csrfMiddleware';
 import { authMiddleware } from './middlewares/authMiddleware';
 import { getAllowedOrigins } from './lib/allowedOrigins';
+import { requestClientIp } from './lib/requestClientIp';
 import { sendError } from './lib/response';
 import { logger } from './logger';
 import { createRateLimiter } from './lib/rateLimiter';
@@ -15,13 +16,20 @@ import { createInternalRouter, wsTicketRouter } from './routes/wsTickets';
 import { filesRouter } from './routes/files';
 import { foldersRouter } from './routes/folders';
 import { shareRouter } from './routes/share';
-import { imagesRouter } from './routes/images';
+import { imagesRouter, imageUploadRouter } from './routes/images';
 import roomRoutes from './routes/roomRoutes';
 
 if (process.env.SENTRY_DSN) {
   Sentry.init({
     dsn: process.env.SENTRY_DSN,
     environment: process.env.NODE_ENV || 'development',
+    sendDefaultPii: false,
+    beforeSend(event) {
+      // Keep the method for diagnostics. Request metadata can include share
+      // capabilities in paths and credentials in headers or bodies.
+      if (event.request) event.request = { method: event.request.method };
+      return event;
+    },
   });
 }
 
@@ -96,7 +104,7 @@ export async function rateLimitMiddleware(
     return;
   }
   const identifier =
-    (req as Request & { session?: { userId?: string } }).session?.userId ?? req.ip ?? 'anonymous';
+    (req as Request & { session?: { userId?: string } }).session?.userId ?? requestClientIp(req);
   const { success, remaining, resetAt } = await generalRateLimit.limit(identifier);
   if (!success) {
     setRetryAfter(res, resetAt);
@@ -112,7 +120,7 @@ export async function authRateLimitMiddleware(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  const identifier = req.ip ?? 'anonymous';
+  const identifier = requestClientIp(req);
   const { success, resetAt } = await authRateLimit.limit(identifier);
   if (!success) {
     setRetryAfter(res, resetAt);
@@ -239,13 +247,15 @@ export function createApp(): Application {
   app.use('/api/folders', validateCsrfToken, authMiddleware, foldersRouter);
   // roomRoutes exposes the capability-link GET before its internal auth guard.
   app.use('/api/rooms', validateCsrfToken, roomRoutes);
-  // Image uploads require auth at the route; downloads are capability-URL
-  // based so shared canvases can render their unguessable image assets.
-  app.use('/api/images', validateCsrfToken, imagesRouter);
+  // The direct upload requires a short-lived grant. Existing image routes
+  // retain their session, CSRF, and read-capability contracts.
+  app.use('/api/images', imageUploadRouter, validateCsrfToken, imagesRouter);
 
   app.use('/internal', createInternalRouter());
 
-  Sentry.setupExpressErrorHandler(app);
+  Sentry.setupExpressErrorHandler(app, {
+    shouldHandleError: error => !classifyOperationalError(error),
+  });
 
   app.use((error: Error, req: Request, res: Response, _next: NextFunction) => {
     // Operational error vs programmer error. Anything a *client* can provoke by
@@ -272,9 +282,7 @@ export function createApp(): Application {
         {
           event: 'http_client_error',
           kind: operational.kind,
-          error: error.message,
           method: req.method,
-          path: req.originalUrl,
         },
         'Rejected a malformed client request'
       );

@@ -129,7 +129,12 @@ class FakeRedisTicketClient implements RedisTicketClient {
   }
 }
 
-const userPrincipal: TicketPrincipal = { kind: 'user', userId: 'user-1' };
+const userPrincipal: TicketPrincipal = {
+  kind: 'user',
+  userId: 'user-1',
+  tokenVersion: 0,
+  sessionExpiresAt: 1_800_000_000_000,
+};
 const sharePrincipal: TicketPrincipal = {
   kind: 'share',
   fileId: 'file-7',

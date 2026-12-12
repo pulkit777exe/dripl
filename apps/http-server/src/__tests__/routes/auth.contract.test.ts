@@ -38,6 +38,7 @@ import {
 } from '../test-utils/authenticatedRequest';
 import { fakeDb, resetFakeDb } from '../test-utils/fakePrisma';
 import { hashToken } from '../../lib/tokenHash';
+import { sessionTokenFromResponse } from '../test-utils/sessionCookie';
 
 /**
  * `auth: false` because that is how `app.ts` mounts it: `/api/auth` gets CSRF but
@@ -326,7 +327,7 @@ describe('POST /api/auth/login', () => {
     // The returned token is the one that was signed: verifying it must yield
     // the same user id the cookie carries. A token that does not round-trip is a
     // silently unusable login.
-    const token = response.body.sessionToken as string;
+    const token = sessionTokenFromResponse(response);
     expect(jwt.verify(token, SECRET, { algorithms: ['HS256'] })).toMatchObject({
       userId: OWNER_ID,
     });
@@ -363,10 +364,10 @@ describe('POST /api/auth/login', () => {
  * Logout, and what it now revokes.
  *
  * Before this change `POST /logout` cleared a cookie and nothing else, so a token
- * captured from a network log, a shared machine or a devtools history entry stayed
- * usable for the remaining 6 days and 23 hours of its 7-day life -- and clearing
- * the cookie stopped nothing, because the token was also returned in the response
- * body and `extractToken` accepts `Authorization: Bearer`.
+ * captured from a network log, shared machine, or injected script stayed usable
+ * for the remaining 6 days and 23 hours of its 7-day life. Clearing the cookie
+ * alone stopped nothing because `extractToken` accepts `Authorization: Bearer`;
+ * session tokens are no longer returned in login response JSON.
  *
  * These cases are the end-to-end proof: a real signed token, a real generation in
  * the fake `User` table, a real HTTP round trip through the production guard
@@ -448,7 +449,7 @@ describe('POST /api/auth/logout', () => {
     expect(login.status).toBe(200);
 
     // The new token carries the *new* generation, not the one that was revoked.
-    const minted = login.body.sessionToken as string;
+    const minted = sessionTokenFromResponse(login);
     const claims = jwt.verify(minted, SECRET, { algorithms: ['HS256'] }) as {
       userId: string;
       ver?: number;
@@ -828,7 +829,7 @@ describe('POST /api/auth/change-password', () => {
     });
 
     expect(login.status).toBe(200);
-    const minted = login.body.sessionToken as string;
+    const minted = sessionTokenFromResponse(login);
     const after = await request(app)
       .get('/api/auth/me')
       .set('Authorization', `Bearer ${minted}`)
@@ -851,7 +852,12 @@ describe('POST /api/auth/ws-ticket', () => {
     expect(response.status).toBe(200);
     expect(response.body.ticket).toEqual(expect.any(String));
     const entry = wsTicketStore.get(response.body.ticket);
-    expect(entry?.principal).toEqual({ kind: 'user', userId: OWNER_ID });
+    expect(entry?.principal).toEqual({
+      kind: 'user',
+      userId: OWNER_ID,
+      tokenVersion: 0,
+      sessionExpiresAt: expect.any(Number),
+    });
     // 30s TTL: long enough to open a socket, short enough that a leaked
     // ticket is not a durable credential.
     expect(entry!.expiresAt - Date.now()).toBeLessThanOrEqual(30_000);

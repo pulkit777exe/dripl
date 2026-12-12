@@ -118,4 +118,44 @@ describe('authorizeRoomAccess', () => {
       canEdit: false,
     });
   });
+
+  it('coalesces a shared link sweep into one fresh read and verifies every ticket', async () => {
+    fileFindFirst.mockResolvedValueOnce({
+      shareToken: 'view-token',
+      sharePermission: 'view',
+      shareExpiresAt: null,
+    } as never);
+
+    const viewers = Array.from({ length: 24 }, () =>
+      authorizeShareRoomAccess('file-1', 'file-1', 'view', 'view-token')
+    );
+    const [valid, rotated, changedPermission] = await Promise.all([
+      Promise.all(viewers),
+      authorizeShareRoomAccess('file-1', 'file-1', 'view', 'old-token'),
+      authorizeShareRoomAccess('file-1', 'file-1', 'edit', 'view-token'),
+    ]);
+    expect(fileFindFirst).toHaveBeenCalledOnce();
+    expect(valid).toEqual(Array(24).fill({ allowed: true, canEdit: false, recordType: 'file' }));
+    expect(rotated.allowed).toBe(false);
+    expect(changedPermission.allowed).toBe(false);
+
+    fileFindFirst.mockResolvedValueOnce(null);
+    const revoked = await authorizeShareRoomAccess('file-1', 'file-1', 'view', 'view-token');
+    expect(revoked.allowed).toBe(false);
+    expect(fileFindFirst).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries the database after a failed in-flight read', async () => {
+    fileFindFirst.mockRejectedValueOnce(new Error('temporarily unavailable'));
+    await expect(authorizeShareRoomAccess('file-1', 'file-1', 'view', 't')).rejects.toThrow(
+      'temporarily unavailable'
+    );
+
+    fileFindFirst.mockResolvedValueOnce(null);
+    await expect(authorizeShareRoomAccess('file-1', 'file-1', 'view', 't')).resolves.toEqual({
+      allowed: false,
+      canEdit: false,
+    });
+    expect(fileFindFirst).toHaveBeenCalledTimes(2);
+  });
 });

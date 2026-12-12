@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { WebSocket } from 'ws';
+import { WebSocket } from 'ws';
 import { pickUserColor } from '@dripl/common';
 import { logger } from './logger';
 import { send, broadcast, roomUsersPayload, roomCursorsPayload } from './broadcast';
@@ -16,7 +16,7 @@ import { subscribeToRoom, isRedisAvailable } from './redis';
 import { acquireRoom } from './roomOwnership';
 import { authorizeRoomAccess, authorizeShareRoomAccess, type RoomAccess } from './roomAccess';
 import type { UserConnection, RoomState } from './types';
-import type { WsTicketPrincipal } from './auth';
+import { isUserSessionCurrent, type WsTicketPrincipal } from './auth';
 import type { WsMessage } from './validation';
 import type { HandlerCtx } from './handlers/types';
 
@@ -119,23 +119,35 @@ export function createConnectionSession(opts: {
     rejectReadOnlyMutation,
   });
 
-  const revalidate = async (): Promise<boolean> => {
-    if (!roomId) return true;
-    const access =
-      principal.kind === 'share'
-        ? await authorizeShareRoomAccess(
-            principal.fileId,
-            roomId,
-            principal.permission,
-            principal.token
-          )
-        : await authorizeRoomAccess(principal.userId, roomId);
-    roomAccess = access;
-    if (!access.allowed) {
-      send(ws, { type: 'error', message: 'Room access has been revoked' });
-      ws.close(4003, 'Room access revoked');
-      return false;
+  function closeRevokedSession(): false {
+    roomAccess = DENIED;
+    send(ws, { type: 'error', message: 'Room access has been revoked' });
+    ws.close(4003, 'Room access revoked');
+    return false;
+  }
+
+  async function resolveRoomAccess(target: string): Promise<RoomAccess> {
+    if (principal.kind === 'share') {
+      return authorizeShareRoomAccess(
+        principal.fileId,
+        target,
+        principal.permission,
+        principal.token
+      );
     }
+    if (!(await isUserSessionCurrent(principal))) return DENIED;
+    const access = await authorizeRoomAccess(principal.userId, target);
+    return principal.sessionExpiresAt > Date.now() ? access : DENIED;
+  }
+
+  const revalidate = async (): Promise<boolean> => {
+    const target = roomId;
+    if (!target) return true;
+    const access = await resolveRoomAccess(target);
+    if (roomId !== target) return true;
+    if (!access.allowed) return closeRevokedSession();
+    roomAccess = access;
+    lastAccessCheckAt = Date.now();
     return true;
   };
 
@@ -144,9 +156,11 @@ export function createConnectionSession(opts: {
     // revalidations. The sweep revalidates every connection every 15s with a
     // fresh database read, so a revoked share or removed member is still
     // cut off within that window.
-    if (Date.now() - lastAccessCheckAt >= ACCESS_RECHECK_THROTTLE_MS) {
-      if (!(await revalidate())) return false;
-      lastAccessCheckAt = Date.now();
+    const now = Date.now();
+    if (principal.kind === 'user' && principal.sessionExpiresAt <= now)
+      return closeRevokedSession();
+    if (now - lastAccessCheckAt >= ACCESS_RECHECK_THROTTLE_MS && !(await revalidate())) {
+      return false;
     }
     if (!roomAccess.canEdit) {
       send(ws, { type: 'error', message: 'You have view-only access to this room' });
@@ -172,15 +186,8 @@ export function createConnectionSession(opts: {
       return;
     }
     if (roomId === target) return;
-    const access =
-      principal.kind === 'share'
-        ? await authorizeShareRoomAccess(
-            principal.fileId,
-            target,
-            principal.permission,
-            principal.token
-          )
-        : await authorizeRoomAccess(principal.userId, target);
+    const access = await resolveRoomAccess(target);
+    if (ws.readyState !== WebSocket.OPEN) return;
     if (!access.allowed) {
       send(ws, { type: 'error', message: 'You do not have access to this room' });
       ws.close(4003, 'Room access denied');
@@ -223,6 +230,14 @@ export function createConnectionSession(opts: {
         room.loadingPromise = undefined;
       }
     }
+    const isExpired = principal.kind === 'user' && principal.sessionExpiresAt <= Date.now();
+    if (ws.readyState !== WebSocket.OPEN || isExpired) {
+      if (room.users.size === 0 && !roomLastEmptyAt.has(target)) {
+        roomLastEmptyAt.set(target, Date.now());
+      }
+      if (ws.readyState === WebSocket.OPEN) closeRevokedSession();
+      return;
+    }
 
     const requestedName = message.type === 'join' ? message.displayName : message.userName;
     const requestedColor = message.type === 'join' ? message.color : undefined;
@@ -264,6 +279,7 @@ export function createConnectionSession(opts: {
       cursors: roomCursorsPayload(room),
       yourUserId: id,
       readOnly: !roomAccess.canEdit,
+      sceneAck: true,
       timestamp: Date.now(),
       // Monotonic per-room mutation counter. Additive: old clients
       // ignore it. Future version-heartbeat / resync work can compare

@@ -18,6 +18,7 @@ export const TOKEN_VERSION_CLAIM = 'ver';
 
 export interface JwtPayload {
   userId: string;
+  expiresAt: number;
   /**
    * The account generation this token was minted at. Always a number: a token
    * issued before revocation existed carries no claim at all, and that token is
@@ -94,8 +95,19 @@ function decodeToken(token: string): JwtPayload | null {
     const decoded = jwt.verify(token, getJwtSecret(), {
       algorithms: ['HS256'],
     }) as jwt.JwtPayload & { userId?: unknown; [TOKEN_VERSION_CLAIM]?: unknown };
-    if (typeof decoded.userId !== 'string' || decoded.userId.length === 0) return null;
-    return { userId: decoded.userId, tokenVersion: readTokenVersion(decoded[TOKEN_VERSION_CLAIM]) };
+    if (
+      typeof decoded.userId !== 'string' ||
+      decoded.userId.length === 0 ||
+      typeof decoded.exp !== 'number' ||
+      !Number.isSafeInteger(decoded.exp * 1_000)
+    ) {
+      return null;
+    }
+    return {
+      userId: decoded.userId,
+      tokenVersion: readTokenVersion(decoded[TOKEN_VERSION_CLAIM]),
+      expiresAt: decoded.exp * 1_000,
+    };
   } catch {
     return null;
   }

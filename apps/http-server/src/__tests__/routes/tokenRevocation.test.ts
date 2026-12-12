@@ -7,10 +7,10 @@
  *   - `POST /api/auth/logout` called `clearSessionCookie` and nothing else.
  *   - `changePassword` rewrote the password hash and nothing else.
  *
- * The token was also returned in the login response body and `extractToken`
- * accepts `Authorization: Bearer`, so clearing the cookie stopped nothing: a token
- * captured from a network log, a shared machine or a devtools history entry stayed
- * usable for up to a week afterwards.
+ * The session token is delivered only in an HttpOnly `Set-Cookie`, but
+ * `extractToken` also accepts `Authorization: Bearer`, so clearing the cookie
+ * alone stopped nothing: a token captured from a network log, shared machine,
+ * or injected script stayed usable for up to a week afterwards.
  *
  * Every case below drives a real HTTP request through the production guard chain
  * (`buildApp` -> CSRF -> `authMiddleware` -> route) with a genuinely signed token
@@ -42,6 +42,7 @@ import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { signToken } from '@dripl/utils/auth';
 import { authRouter } from '../../routes/auth';
+import { wsTicketRouter } from '../../routes/wsTickets';
 import {
   buildApp,
   CSRF_TOKEN,
@@ -52,6 +53,7 @@ import {
   seedSessionUser,
 } from '../test-utils/authenticatedRequest';
 import { fakeDb, resetFakeDb } from '../test-utils/fakePrisma';
+import { sessionTokenFromResponse } from '../test-utils/sessionCookie';
 
 const SECRET = process.env.JWT_SECRET as string;
 
@@ -74,7 +76,10 @@ const PASSWORD_HASH = '$2b$04$pA5.tEVDbnm5/Fjfh5oak.113hkIlviYqyx4jGDOHNwB37Xz/c
  * but no blanket `authMiddleware` -- the routes that need a session carry their
  * own, and logout identifies its caller itself.
  */
-const app = buildApp([{ path: '/api/auth', router: authRouter, auth: false }]);
+const app = buildApp([
+  { path: '/api/auth', router: authRouter, auth: false },
+  { path: '/api/auth', router: wsTicketRouter, auth: false },
+]);
 
 /**
  * A bare (unprefixed) signed token for `OWNER_ID` at `generation`.
@@ -181,7 +186,7 @@ describe('session token revocation, end to end', () => {
       });
       expect(login.status).toBe(200);
 
-      const minted = login.body.sessionToken as string;
+      const minted = sessionTokenFromResponse(login);
       expect(await statusFor(minted)).toBe(200);
 
       // Stamped with the generation the logout produced, not the dead one.

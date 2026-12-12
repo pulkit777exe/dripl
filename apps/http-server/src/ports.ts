@@ -47,16 +47,16 @@ export const CryptoIds: IdPort = {
 };
 
 /**
- * Who a WS ticket admits. A `user` ticket binds the session token's subject;
- * a `share` ticket binds a file, its share token, and the permission the
- * share link grants. ws-server redeems the ticket over the internal endpoint
+ * Who a WS ticket admits. A `user` ticket binds the session token's subject,
+ * generation, and deadline. A `share` ticket binds a file, its share token,
+ * and the permission the link grants. ws-server redeems the ticket over the internal endpoint
  * and accepts no session JWT of its own, so these fields are the whole
  * admission decision — a redemption that dropped or reshaped them would admit
  * the viewer to the wrong file, or with the wrong permission, and still
  * answer 200.
  */
 export type TicketPrincipal =
-  | { kind: 'user'; userId: string }
+  | { kind: 'user'; userId: string; tokenVersion: number; sessionExpiresAt: number }
   | { kind: 'share'; fileId: string; token: string; permission: 'view' | 'edit' };
 
 /** A stored ticket: its principal plus the deadline that bounds it. */

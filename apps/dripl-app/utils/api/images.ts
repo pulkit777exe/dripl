@@ -1,17 +1,5 @@
 import { apiClient } from '@/lib/api';
 
-/**
- * `NEXT_PUBLIC_API_URL` is documented as including the `/api` suffix
- * (`.env.example`, `docker-compose.yml`). Tolerate the variants anyway, but
- * strip trailing slashes FIRST: `'.../api/'.endsWith('/api')` is false, so
- * checking before normalising appended a second `/api` and every upload and
- * download 404'd against `.../api/api/images`.
- *
- * Note `lib/api.ts` takes the same variable verbatim. The two disagree for a
- * bare origin — this module appends `/api`, that one does not — and
- * `apps/http-server/src/routes/images.ts` normalises the same way this module
- * does, which leaves `lib/api.ts` as the odd one out of three.
- */
 const configuredApiBase = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3002';
 const apiBaseWithoutTrailingSlash = configuredApiBase.replace(/\/+$/, '');
 const API_BASE = apiBaseWithoutTrailingSlash.endsWith('/api')
@@ -25,20 +13,20 @@ export interface ImageUploadResult {
 }
 
 /**
- * Upload an image to the server blob storage.
- * The API client owns CSRF-token initialization so this direct binary
- * request follows the same mutation contract as JSON requests.
+ * Request authorization with the app session, then send the image directly
+ * to the image server so the app host never has to proxy the binary body.
  */
 export async function uploadImage(file: File): Promise<ImageUploadResult> {
-  const csrfToken = await apiClient.getCsrfToken();
-  const res = await fetch(`${API_BASE}/images`, {
+  const grant = await apiClient.getImageUploadGrant(file.size, file.type);
+  const res = await fetch(`${API_BASE}/images/upload`, {
     method: 'POST',
     headers: {
       'Content-Type': file.type,
-      'x-csrf-token': csrfToken,
+      Authorization: `Bearer ${grant}`,
     },
     body: file,
-    credentials: 'include',
+    credentials: 'omit',
+    redirect: 'error',
   });
 
   if (!res.ok) {
@@ -65,7 +53,7 @@ export function getImageUrl(imageId: string): string {
  * Fetch an image as a blob.
  */
 export async function fetchImageBlob(imageId: string): Promise<Blob> {
-  const res = await fetch(getImageUrl(imageId), { credentials: 'include' });
+  const res = await fetch(getImageUrl(imageId), { credentials: 'omit' });
   if (!res.ok) {
     throw new Error(`Failed to fetch image: ${res.status}`);
   }

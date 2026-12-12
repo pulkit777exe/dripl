@@ -30,6 +30,7 @@ describe('auth token verification', () => {
     expect(await verifyToken(token, stored(0))).toEqual({
       userId: 'user-1',
       tokenVersion: 0,
+      expiresAt: expect.any(Number),
     });
   });
 
@@ -59,6 +60,13 @@ describe('auth token verification', () => {
 
     expect(await verifyToken(token, stored(0))).toBeNull();
   });
+
+  it('rejects a signed token without a session expiry', async () => {
+    vi.stubEnv('JWT_SECRET', 'a'.repeat(32));
+    const token = jwt.sign({ userId: 'user-1' }, 'a'.repeat(32), { algorithm: 'HS256' });
+
+    expect(await verifyToken(token, stored(0))).toBeNull();
+  });
 });
 
 /**
@@ -83,7 +91,11 @@ describe('token revocation by generation', () => {
   it('accepts a token whose version matches what is stored', async () => {
     const token = signToken('user-1', 3);
 
-    expect(await verifyToken(token, stored(3))).toEqual({ userId: 'user-1', tokenVersion: 3 });
+    expect(await verifyToken(token, stored(3))).toEqual({
+      userId: 'user-1',
+      tokenVersion: 3,
+      expiresAt: expect.any(Number),
+    });
   });
 
   it('rejects a token minted before the stored version moved', async () => {
@@ -193,6 +205,7 @@ describe('tokens issued before the version column existed', () => {
     expect(await verifyToken(unversionedToken('user-1'), stored(INITIAL_TOKEN_VERSION))).toEqual({
       userId: 'user-1',
       tokenVersion: 0,
+      expiresAt: expect.any(Number),
     });
   });
 
@@ -252,7 +265,11 @@ describe('the version claim is read defensively', () => {
         algorithm: 'HS256',
       });
 
-      expect(await verifyToken(token, stored(0))).toEqual({ userId: 'user-1', tokenVersion: 0 });
+      expect(await verifyToken(token, stored(0))).toEqual({
+        userId: 'user-1',
+        tokenVersion: 0,
+        expiresAt: expect.any(Number),
+      });
       expect(await verifyToken(token, stored(1))).toBeNull();
     });
   }

@@ -13,22 +13,27 @@ import type { DriplElement } from '@dripl/common';
 import { MAX_SCENE_ELEMENTS } from '@dripl/common';
 
 const dbMock = vi.hoisted(() => ({
-  file: { findUnique: vi.fn(), updateManyAndReturn: vi.fn() },
+  file: { findFirst: vi.fn(), findUnique: vi.fn(), updateManyAndReturn: vi.fn() },
   canvasRoom: { findUnique: vi.fn(), updateManyAndReturn: vi.fn() },
 }));
 
-vi.mock('@dripl/db', () => ({ db: dbMock }));
+vi.mock('@dripl/db', () => ({ db: dbMock, loadStoredTokenVersion: async () => 0 }));
 
-vi.mock('@/broadcast', () => ({ broadcast: vi.fn(), send: vi.fn() }));
+vi.mock('@/broadcast', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../broadcast')>();
+  return { ...actual, broadcast: vi.fn(), send: vi.fn() };
+});
 vi.mock('../../redis', async importOriginal => {
   const actual = await importOriginal<typeof import('../../redis')>();
-  return { ...actual, publishToRoom: vi.fn(async () => undefined) };
+  return { ...actual, isRedisAvailable: () => false, publishToRoom: vi.fn(async () => undefined) };
 });
 
 import { broadcast, send } from '../../broadcast';
 import { getOrCreateRoom, rooms, saveTimeouts } from '../../rooms';
 import { sceneDeltaHandler, sceneUpdateHandler, updateElementHandler } from '../../handlers/scene';
 import type { HandlerCtx } from '../../handlers/types';
+import { createConnectionSession } from '../../session';
+import { fixtureUserTicket } from '../fixtureUserTicket';
 
 const mockedBroadcast = vi.mocked(broadcast);
 const mockedSend = vi.mocked(send);
@@ -143,14 +148,58 @@ describe('scene handler edge guards', () => {
     await sceneDeltaHandler.apply(message as never, ctx);
 
     expect(mockedBroadcast).not.toHaveBeenCalled();
-    expect(sentMessages()).toEqual([{ type: 'pong', timestamp: expect.any(Number) }]);
+    expect(sentMessages()).toEqual([
+      { type: 'pong', timestamp: expect.any(Number) },
+      { type: 'scene-ack', clientMsgId: 'delta-1', complete: false },
+    ]);
     expect(ctx.room.mutationVersion).toBe(1);
   });
 
-  it('does not consume its dedup budget on a message that changes nothing', async () => {
+  it('advertises acknowledgements in the join snapshot before receiving a scene-delta', async () => {
+    const ctx = makeCtx();
+    ctx.room.loadedFromDb = true;
+    dbMock.file.findFirst.mockResolvedValueOnce(null);
+    dbMock.canvasRoom.findUnique.mockResolvedValueOnce({
+      ownerId: ctx.userId,
+      isPublic: false,
+      members: [],
+    });
+    const session = createConnectionSession({
+      ws: ctx.ws,
+      principal: fixtureUserTicket(ctx.userId),
+      authUserId: ctx.userId,
+      onFanOut: vi.fn(),
+    });
+
+    try {
+      await session.join({ type: 'join', roomId: ctx.roomId, displayName: 'Editor' });
+      expect(sentMessages()[0]).toMatchObject({
+        type: 'sync_room_state',
+        roomId: ctx.roomId,
+        protocolEpoch: 2,
+        sceneAck: true,
+      });
+
+      const added = [el('created-by-editor')];
+      await sceneDeltaHandler.apply(
+        { type: 'scene-delta', added, clientMsgId: 'edit-1' } as never,
+        session.handlerCtx(ctx.room, ctx.userId)
+      );
+      expect(mockedSend).toHaveBeenLastCalledWith(ctx.ws, {
+        type: 'scene-ack',
+        clientMsgId: 'edit-1',
+        complete: true,
+        delta: { type: 'scene-delta', added },
+      });
+    } finally {
+      session.dispose();
+    }
+  });
+
+  it('records the clientMsgId of a stale batch and reports that nothing applied', async () => {
     // Order matters: the dedup check runs before the fences, so a batch that
     // loses every element still burns its `clientMsgId`. A retry of that batch
-    // is then silently acked. Pinned because the current order is the one the
+    // is then recognized as a duplicate. The current order is the one the
     // client protocol assumes — the alternative (fence first) would let a retry
     // of a partially-applied batch apply the rest.
     const ctx = makeCtx();
@@ -163,5 +212,8 @@ describe('scene handler edge guards', () => {
     await sceneDeltaHandler.apply(stale as never, ctx);
     expect(ctx.room.recentMsgIds.has('delta-stale')).toBe(true);
     expect(ctx.room.mutationVersion).toBe(0);
+    expect(sentMessages()).toEqual([
+      { type: 'scene-ack', clientMsgId: 'delta-stale', complete: false },
+    ]);
   });
 });

@@ -19,9 +19,10 @@
  *    every caller, and no such body is fetched here today — so the type makes
  *    the future caller state the exception rather than pass it by accident.
  */
+import { headers as requestHeaders } from 'next/headers';
+import { apiBaseUrl } from './api-base-url';
+import { bffClientHeaders } from './bff-client';
 import type { SessionBearer } from './session';
-
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3002/api';
 
 /**
  * Why a call is or is not cacheable, stated by the caller.
@@ -82,6 +83,13 @@ export type ServerFetchOptions = {
   signal?: AbortSignal;
 };
 
+async function upstreamHeaders(token: SessionBearer): Promise<Headers> {
+  const client = process.env.BFF_CLIENT_SECRET ? bffClientHeaders(await requestHeaders()) : {};
+  const headers = new Headers({ Accept: 'application/json', ...client });
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  return headers;
+}
+
 /**
  * One JSON GET against `http-server`, authenticated, uncached, and typed.
  *
@@ -92,12 +100,10 @@ export type ServerFetchOptions = {
  * something to hand to a page.
  */
 export async function serverApiGet<T>(path: string, options: ServerFetchOptions): Promise<T> {
-  const headers = new Headers({ Accept: 'application/json' });
-  if (options.token) headers.set('Authorization', `Bearer ${options.token}`);
-
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers,
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    headers: await upstreamHeaders(options.token),
     cache: options.cache,
+    redirect: 'error',
     signal: options.signal,
   });
 
@@ -123,17 +129,14 @@ export type ServerApiCallOptions = ServerFetchOptions & {
   body?: unknown;
 };
 
-export async function serverApiCall<T>(
-  path: string,
-  options: ServerApiCallOptions,
-): Promise<T> {
-  const headers = new Headers({ Accept: 'application/json' });
-  if (options.token) headers.set('Authorization', `Bearer ${options.token}`);
+export async function serverApiCall<T>(path: string, options: ServerApiCallOptions): Promise<T> {
+  const headers = await upstreamHeaders(options.token);
 
   const init: RequestInit = {
     method: options.method ?? 'GET',
     headers,
     cache: options.cache,
+    redirect: 'error',
     signal: options.signal,
   };
   if (options.body !== undefined) {
@@ -141,7 +144,7 @@ export async function serverApiCall<T>(
     init.body = JSON.stringify(options.body);
   }
 
-  const response = await fetch(`${API_BASE_URL}${path}`, init);
+  const response = await fetch(`${apiBaseUrl()}${path}`, init);
 
   if (!response.ok) {
     throw new ServerApiError(response.status, await errorMessage(response));

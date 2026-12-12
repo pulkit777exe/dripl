@@ -197,6 +197,8 @@ describe('classifyOperationalError — only the two documented markers count', (
     expect(eventsOf(warn).filter(event => event === 'http_client_error')).toHaveLength(
       markers.length
     );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(TOKEN_PATH);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('http://evil.example');
     expect(error).not.toHaveBeenCalled();
   });
 

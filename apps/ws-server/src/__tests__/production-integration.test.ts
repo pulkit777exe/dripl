@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -22,10 +23,10 @@ vi.mock('@dripl/db', () => ({
   initializeDb: dbMock.initializeDb,
 }));
 
-const validateTicket = vi.fn(async (ticket: string) => ({ kind: 'user' as const, userId: ticket }));
+const validateTicket = vi.fn(async (ticket: string) => fixtureUserTicket(ticket));
 vi.mock('../auth', async importOriginal => {
   const actual = await importOriginal<typeof import('../auth')>();
-  return { ...actual, validateTicket };
+  return { ...actual, validateTicket, isUserSessionCurrent: async () => true };
 });
 
 async function waitForMessage(
@@ -546,7 +547,7 @@ describe('production WebSocket process', () => {
 
   it('rejects connections with invalid tickets', async () => {
     validateTicket.mockImplementationOnce(
-      async () => null as unknown as { kind: 'user'; userId: string }
+      async () => null as unknown as ReturnType<typeof fixtureUserTicket>
     );
     const client = new WebSocket(`ws://127.0.0.1:${port}/?ticket=bogus`, {
       headers: { Origin: 'http://localhost:3000' },

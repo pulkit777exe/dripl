@@ -113,6 +113,8 @@ describe('ShareService', () => {
 
       expect(result).not.toBeNull();
       expect(result?.expired).toBe(true);
+      expect(result?.elements).toBeNull();
+      expect(parseStoredFileContent).not.toHaveBeenCalled();
     });
 
     it('returns null elements when encrypted', async () => {

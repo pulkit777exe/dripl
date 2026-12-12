@@ -53,18 +53,6 @@ function sendInBackground(event: string, send: () => Promise<unknown>): void {
     .catch(error => logger.error({ event, error }, 'Failed to send email'));
 }
 
-function pruneLoginAttempts(): void {
-  const now = Date.now();
-  for (const [email, record] of loginAttempts) {
-    if (record.lockedUntil <= now && record.attempts === 0) loginAttempts.delete(email);
-  }
-  while (loginAttempts.size >= MAX_LOGIN_ATTEMPT_ENTRIES) {
-    const oldest = loginAttempts.keys().next().value;
-    if (oldest === undefined) break;
-    loginAttempts.delete(oldest);
-  }
-}
-
 export interface RegisterResult {
   type: 'email_already_registered' | 'pending_verification' | 'verification_sent' | 'registered';
   message?: string;
@@ -147,9 +135,7 @@ export class AuthService {
   }
 
   static async login(email: string, password: string): Promise<LoginResult> {
-    pruneLoginAttempts();
-    const record = loginAttempts.get(email);
-    if (record && record.lockedUntil > Date.now()) {
+    if ((loginAttempts.get(email)?.lockedUntil ?? 0) > Date.now()) {
       return { type: 'account_locked' };
     }
 
@@ -176,11 +162,21 @@ export class AuthService {
 
     if (!isValid) {
       const prev = loginAttempts.get(email);
+      const now = Date.now();
+      if (prev && prev.lockedUntil > now) return { type: 'account_locked' };
+
       const attempts = (prev?.attempts ?? 0) + 1;
-      if (attempts >= MAX_LOGIN_ATTEMPTS) {
-        loginAttempts.set(email, { attempts: 0, lockedUntil: Date.now() + LOCKOUT_DURATION_MS });
-      } else {
-        loginAttempts.set(email, { attempts, lockedUntil: prev?.lockedUntil ?? 0 });
+      const locked = attempts >= MAX_LOGIN_ATTEMPTS;
+      // Enforce the bound at insertion, including after concurrent comparisons.
+      // Refresh an address's position whenever its failure counter changes.
+      loginAttempts.delete(email);
+      loginAttempts.set(email, {
+        attempts: locked ? 0 : attempts,
+        lockedUntil: locked ? now + LOCKOUT_DURATION_MS : 0,
+      });
+      if (loginAttempts.size > MAX_LOGIN_ATTEMPT_ENTRIES) {
+        const oldest = loginAttempts.keys().next().value;
+        if (oldest !== undefined) loginAttempts.delete(oldest);
       }
       return { type: 'invalid_password' };
     }

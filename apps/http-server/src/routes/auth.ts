@@ -125,7 +125,7 @@ authRouter.post('/login', async (req, res) => {
         // token signed below the stored generation is dead on arrival.
         const token = signSessionToken(result.user!.id, result.sessionTokenVersion!);
         setSessionCookie(res, token);
-        res.json({ user: result.user, sessionToken: token });
+        res.json({ user: result.user });
         break;
       }
     }
@@ -203,9 +203,8 @@ authRouter.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => 
 authRouter.post('/google', async (req, res) => {
   // Same-origin check, the CSRF-equivalent for a route that cannot take the
   // double-submit guard. `POST /api/auth/google` mints a session from a
-  // third-party assertion, and its only legitimate caller is the server-side
-  // Next callback (`apps/dripl-app/app/api/auth/google/callback/route.ts`),
-  // which `fetch`es here with no `Origin` header at all.
+  // third-party assertion. Its legitimate callers are server-side Next BFFs
+  // (Google callback + google-login), which `fetch` here with no `Origin`.
   //
   // So the rule is: enforce when present, admit when absent. Browsers always
   // send `Origin` on a POST — including a cross-site one, which is exactly
@@ -263,7 +262,6 @@ authRouter.post('/google', async (req, res) => {
 
     res.json({
       user: { id: user.id, email: user.email, name: user.name, image: user.image },
-      sessionToken,
     });
   } catch (error) {
     logger.error({ event: 'google_auth_error', error }, 'Failed to authenticate with Google');

@@ -321,9 +321,9 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
   // The connection callback authenticates asynchronously. Buffer the small
   // burst a browser can send immediately after `open` so join/mutation packets
   // are not dropped before the validated handler is installed.
-  const earlyMessages: Buffer[] = [];
+  const earlyMessages: { raw: Buffer; isBinary: boolean }[] = [];
   let earlyMessageBytes = 0;
-  const onEarlyMessage = (raw: Buffer) => {
+  const onEarlyMessage = (raw: Buffer, isBinary: boolean) => {
     if (
       earlyMessages.length >= 100 ||
       earlyMessageBytes + raw.byteLength > MAX_EARLY_BUFFER_BYTES
@@ -332,7 +332,7 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
       return;
     }
     earlyMessageBytes += raw.byteLength;
-    earlyMessages.push(raw);
+    earlyMessages.push({ raw, isBinary });
   };
   ws.on('message', onEarlyMessage);
 
@@ -340,12 +340,16 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
   if (!ticket) {
     ws.off('message', onEarlyMessage);
     ws.close(4001, 'Authentication required');
-    logger.warn({ event: 'ws_auth_rejected', reason: 'no_ticket', url: req.url });
+    logger.warn({ event: 'ws_auth_rejected', reason: 'no_ticket' });
     return;
   }
 
   const ticketPrincipal = await validateTicket(ticket);
 
+  if (ws.readyState !== WebSocket.OPEN) {
+    ws.off('message', onEarlyMessage);
+    return;
+  }
   if (!ticketPrincipal) {
     ws.off('message', onEarlyMessage);
     ws.close(4001, 'Authentication required');
@@ -400,7 +404,9 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
     queuedMessages += 1;
     queuedMessageBytes += raw.byteLength;
     messageQueue = messageQueue
-      .then(() => handleMessage(raw, isBinary))
+      .then(async () => {
+        if (ws.readyState === WebSocket.OPEN) await handleMessage(raw, isBinary);
+      })
       .catch(err => {
         logger.error({ event: 'ws_message_queue_error', err });
         Sentry.captureException(err);
@@ -412,8 +418,8 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
   });
 
   ws.off('message', onEarlyMessage);
-  for (const raw of earlyMessages.splice(0)) {
-    ws.emit('message', raw);
+  for (const { raw, isBinary } of earlyMessages.splice(0)) {
+    ws.emit('message', raw, isBinary);
   }
 
   ws.on('close', () => {

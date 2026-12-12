@@ -8,6 +8,26 @@ export type RoomAccess = {
 
 const DENIED: RoomAccess = { allowed: false, canEdit: false };
 
+function readShareAccess(fileId: string) {
+  return db.file.findFirst({
+    where: { id: fileId },
+    select: { shareToken: true, sharePermission: true, shareExpiresAt: true },
+  });
+}
+
+// A room sweep checks many viewers of the same file at once. Share the pending
+// read, then check every ticket against that metadata independently. Once the
+// read settles, the next caller always checks Postgres again.
+const pendingShareReads = new Map<string, Promise<Awaited<ReturnType<typeof readShareAccess>>>>();
+
+function readPendingShareAccess(fileId: string) {
+  const pending = pendingShareReads.get(fileId);
+  if (pending) return pending;
+  const read = readShareAccess(fileId).finally(() => pendingShareReads.delete(fileId));
+  pendingShareReads.set(fileId, read);
+  return read;
+}
+
 /**
  * Resolve access at the collaboration seam instead of trusting a client-
  * supplied room id. A file id and a room slug are both supported because the
@@ -20,10 +40,7 @@ export async function authorizeShareRoomAccess(
   expectedToken?: string
 ): Promise<RoomAccess> {
   if (fileId !== roomId) return DENIED;
-  const file = await db.file.findFirst({
-    where: { id: fileId },
-    select: { shareToken: true, sharePermission: true, shareExpiresAt: true },
-  });
+  const file = await readPendingShareAccess(fileId);
   if (!file || !file.sharePermission || (expectedToken && file.shareToken !== expectedToken)) {
     return DENIED;
   }

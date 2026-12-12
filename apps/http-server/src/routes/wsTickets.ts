@@ -2,6 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { z } from 'zod';
 import { Redis } from '@upstash/redis';
 import { timingSafeEqualString } from '@dripl/utils';
+import { loadStoredTokenVersion } from '@dripl/db';
 import { authMiddleware, type AuthenticatedRequest } from '../middlewares/authMiddleware';
 import {
   CryptoIds,
@@ -95,11 +96,17 @@ wsTicketCleanup.unref();
 const wsTicketRouter: Router = Router();
 
 wsTicketRouter.post('/ws-ticket', authMiddleware, async (req: AuthenticatedRequest, res) => {
-  if (!req.userId) {
+  const session = req.session;
+  if (!session || session.expiresAt <= Date.now()) {
     res.status(401).json({ error: 'Authentication required' });
     return;
   }
-  const ticket = await issueTicket({ kind: 'user', userId: req.userId });
+  const ticket = await issueTicket({
+    kind: 'user',
+    userId: session.userId,
+    tokenVersion: session.tokenVersion,
+    sessionExpiresAt: session.expiresAt,
+  });
   res.json({ ticket });
 });
 
@@ -108,6 +115,24 @@ export { wsTicketRouter };
 const validateTicketSchema = z.object({
   ticket: z.string().min(1).max(512),
 });
+
+export async function redeemTicket(ticket: string): Promise<WsTicketPrincipal | null> {
+  // Consume before verification so revoked, expired, and legacy tickets cannot
+  // be replayed. A user's session may have ended since its ticket was issued.
+  const principal = await ticketStorePort.consume(ticket);
+  if (principal?.kind !== 'user') return principal;
+  const { userId, tokenVersion, sessionExpiresAt } = principal;
+  if (
+    !Number.isSafeInteger(tokenVersion) ||
+    tokenVersion < 0 ||
+    !Number.isSafeInteger(sessionExpiresAt) ||
+    sessionExpiresAt <= Date.now()
+  ) {
+    return null;
+  }
+  const storedVersion = await loadStoredTokenVersion(userId);
+  return storedVersion === tokenVersion && sessionExpiresAt > Date.now() ? principal : null;
+}
 
 export function createInternalRouter(): Router {
   const internalRouter = Router();
@@ -139,7 +164,7 @@ export function createInternalRouter(): Router {
     // Through the selected driver, so a ticket minted by any instance is
     // spendable on this one. In memory mode this is the same store (and the
     // same single-threaded atomicity) the previous sync call provided.
-    const principal = await ticketStorePort.consume(parsed.data.ticket);
+    const principal = await redeemTicket(parsed.data.ticket);
     if (!principal) {
       res.status(401).json({ error: 'Invalid or expired ticket' });
       return;

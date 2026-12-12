@@ -1,7 +1,7 @@
 import { DriplElementSchema, MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
 import { compareElementFreshness, compareFractionalIndex } from '@dripl/common/reconciliation';
 import type { WebSocket } from 'ws';
-import { repairBindings } from '@dripl/common/arrow-binding';
+import { normalizeLegacyArrowBindings, repairBindings } from '@dripl/common/arrow-binding';
 import * as Sentry from '@sentry/node';
 import { db } from '@dripl/db';
 import type { RoomState, StoredSceneMetadata } from './types';
@@ -85,7 +85,7 @@ export function parseStoredElements(raw: string | null | undefined): DriplElemen
         element && typeof element === 'object' && (element as { type?: unknown }).type !== undefined
           ? normalizeLegacyElement(element)
           : element;
-      const parsed = DriplElementSchema.safeParse(candidate);
+      const parsed = DriplElementSchema.safeParse(normalizeLegacyArrowBindings(candidate));
       return parsed.success ? [parsed.data as DriplElement] : [];
     });
     return repairBindings(validElements);

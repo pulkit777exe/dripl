@@ -6,7 +6,7 @@ import type { FileSummary, FolderSummary, Page, RoomSummary } from '@dripl/commo
 // a follow-up; current list methods keep their wire shapes below).
 export type { FileSummary, FolderSummary, Page, RoomSummary };
 
-const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3002/api';
+export const BROWSER_API_BASE = '/api/backend';
 
 export interface AuthUser {
   id: string;
@@ -94,16 +94,8 @@ class ApiClient {
     return method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
   }
 
-  private resolveCsrfUrl(): string {
-    try {
-      return new URL('/csrf-token', this.baseUrl).toString();
-    } catch {
-      return '/csrf-token';
-    }
-  }
-
   private async fetchCsrfToken(): Promise<string> {
-    const response = await fetch(this.resolveCsrfUrl(), {
+    const response = await fetch(`${this.baseUrl}/csrf-token`, {
       method: 'GET',
       credentials: 'include',
     });
@@ -139,29 +131,11 @@ class ApiClient {
     return this.csrfTokenPromise;
   }
 
-  private getSessionToken(): string | null {
-    if (typeof document === 'undefined') return null;
-    const match = document.cookie.match(/(?:^|;\s*)dripl-session=([^;]*)/);
-    if (!match?.[1]) return null;
-    try {
-      return decodeURIComponent(match[1]);
-    } catch {
-      return null;
-    }
-  }
-
-  private setSessionCookie(token: string): void {
-    if (typeof document === 'undefined') return;
-    // Set non-httpOnly cookie on current domain so client can read it
-    // and send as Authorization header for cross-origin requests
-    const secure = window.location.protocol === 'https:';
-    document.cookie = `dripl-session=${encodeURIComponent(token)}; path=/; max-age=${7 * 24 * 60 * 60}; SameSite=Lax${secure ? '; Secure' : ''}`;
-  }
-
   private async sendRequest(
     path: string,
     init?: RequestInit,
-    retryOnCsrfFailure = true
+    retryOnCsrfFailure = true,
+    targetUrl?: string
   ): Promise<Response> {
     const method = (init?.method ?? 'GET').toUpperCase();
     const headers = new Headers(init?.headers);
@@ -174,13 +148,7 @@ class ApiClient {
       headers.set('x-csrf-token', csrfToken);
     }
 
-    // Send session token as Authorization header for cross-origin requests
-    const sessionToken = this.getSessionToken();
-    if (sessionToken && !headers.has('Authorization')) {
-      headers.set('Authorization', `Bearer ${sessionToken}`);
-    }
-
-    const response = await fetch(`${this.baseUrl}${path}`, {
+    const response = await fetch(targetUrl ?? `${this.baseUrl}${path}`, {
       ...init,
       credentials: 'include',
       headers,
@@ -191,7 +159,7 @@ class ApiClient {
       if (errorMessage === 'CSRF token missing' || errorMessage === 'CSRF token invalid') {
         const csrfToken = await this.getCsrfToken(true);
         headers.set('x-csrf-token', csrfToken);
-        return fetch(`${this.baseUrl}${path}`, {
+        return fetch(targetUrl ?? `${this.baseUrl}${path}`, {
           ...init,
           credentials: 'include',
           headers,
@@ -202,8 +170,8 @@ class ApiClient {
     return response;
   }
 
-  private async request<T>(path: string, init?: RequestInit): Promise<T> {
-    const response = await this.sendRequest(path, init);
+  private async request<T>(path: string, init?: RequestInit, targetUrl?: string): Promise<T> {
+    const response = await this.sendRequest(path, init, true, targetUrl);
 
     if (!response.ok) {
       const error = new Error(await parseError(response)) as Error & { status?: number };
@@ -235,35 +203,23 @@ class ApiClient {
   }
 
   async login(payload: { email: string; password: string }): Promise<{ user: AuthUser }> {
-    const response = await this.request<{ user: AuthUser; sessionToken?: string }>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    if (response.sessionToken) {
-      this.setSessionCookie(response.sessionToken);
-    }
-    return response;
+    return this.request<{ user: AuthUser }>(
+      '/auth/login',
+      { method: 'POST', body: JSON.stringify(payload) },
+      '/api/auth/login'
+    );
   }
 
   async logout(): Promise<void> {
-    await this.request('/auth/logout', {
-      method: 'POST',
-    });
-    // Clear the session cookie on the client domain
-    if (typeof document !== 'undefined') {
-      document.cookie = 'dripl-session=; path=/; max-age=0';
-    }
+    await this.request('/auth/logout', { method: 'POST' }, '/api/auth/logout');
   }
 
   async googleLogin(payload: { token: string }): Promise<{ user: AuthUser }> {
-    const response = await this.request<{ user: AuthUser; sessionToken?: string }>('/auth/google', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-    if (response.sessionToken) {
-      this.setSessionCookie(response.sessionToken);
-    }
-    return response;
+    return this.request<{ user: AuthUser }>(
+      '/auth/google',
+      { method: 'POST', body: JSON.stringify(payload) },
+      '/api/auth/google-login'
+    );
   }
 
   async forgotPassword(payload: { email: string }): Promise<{ ok: boolean }> {
@@ -362,6 +318,17 @@ class ApiClient {
     return response.ticket;
   }
 
+  async getImageUploadGrant(size: number, contentType: string): Promise<string> {
+    const response = await this.request<{ grant?: string }>('/images/upload-grant', {
+      method: 'POST',
+      body: JSON.stringify({ size, contentType }),
+    });
+    if (typeof response.grant !== 'string' || !response.grant) {
+      throw new Error('Image upload authorization was not returned');
+    }
+    return response.grant;
+  }
+
   async getShareWsTicket(token: string, signal?: AbortSignal): Promise<string> {
     const response = await this.request<{ ticket?: string }>(
       `/share/${encodeURIComponent(token)}/ws-ticket`,
@@ -434,7 +401,7 @@ class ApiClient {
   }
 
   async getSharedFile(token: string): Promise<SharedFileResponse> {
-    return this.request(`/share/${token}`);
+    return this.request(`/share/${encodeURIComponent(token)}`);
   }
 
   async listFolders(): Promise<{ folders: FolderSummary[] }> {
@@ -523,4 +490,4 @@ class ApiClient {
   }
 }
 
-export const apiClient = new ApiClient(API_BASE_URL);
+export const apiClient = new ApiClient(BROWSER_API_BASE);

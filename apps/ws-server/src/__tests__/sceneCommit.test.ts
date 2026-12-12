@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
-import type { DriplElement } from '@dripl/common';
+import { MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
 
 const dbMock = vi.hoisted(() => ({
   file: { findUnique: vi.fn(), updateManyAndReturn: vi.fn() },
@@ -10,7 +10,6 @@ const dbMock = vi.hoisted(() => ({
 vi.mock('@dripl/db', () => ({ db: dbMock }));
 
 import { getOrCreateRoom, rooms } from '../rooms';
-import { deleteWithTombstone } from '../tombstones';
 import {
   applyRemoteSceneMessage,
   commitLocalSceneCommand,
@@ -43,8 +42,9 @@ function makePorts() {
   const publish = vi.fn((..._args: unknown[]) => {
     calls.push('publish');
   });
-  const markDirty = vi.fn((..._args: unknown[]) => {
+  const markDirty = vi.fn((roomId: string) => {
     calls.push('markDirty');
+    defaultSceneCommitPorts.markDirty(roomId);
   });
   const scheduleSave = vi.fn((..._args: unknown[]) => {
     calls.push('scheduleSave');
@@ -237,6 +237,7 @@ describe('sceneCommit', () => {
 
       const first = commitLocalSceneCommand(room, command, origin, mocks.ports);
       expect(first.status).toBe('accepted');
+      expect(room.mutationVersion).toBe(1);
 
       mocks.calls.length = 0;
       vi.clearAllMocks();
@@ -246,6 +247,11 @@ describe('sceneCommit', () => {
       expect(mocks.send).toHaveBeenCalledWith(origin.ws, {
         type: 'pong',
         timestamp: expect.any(Number),
+      });
+      expect(mocks.send).toHaveBeenLastCalledWith(origin.ws, {
+        type: 'scene-ack',
+        clientMsgId: 'msg-1',
+        complete: false,
       });
       expectNoEffects(mocks);
       expect(room.mutationVersion).toBe(1);
@@ -267,7 +273,106 @@ describe('sceneCommit', () => {
       expect(receipt.status).toBe('no-change');
       expect(room.recentMsgIds.has('stale-1')).toBe(true);
       expect(room.mutationVersion).toBe(0);
+      expect(mocks.send).toHaveBeenCalledExactlyOnceWith(origin.ws, {
+        type: 'scene-ack',
+        clientMsgId: 'stale-1',
+        complete: false,
+      });
       expectNoEffects(mocks);
+    });
+
+    it('acknowledges a complete scene-delta only to the sender, after fan-out', () => {
+      const room = getOrCreateRoom('ack-room');
+      const added = [el('added')];
+      const updated = [el('updated', 2)];
+      const deleted = ['deleted'];
+      const moved = [{ id: 'moved', x: 12, y: 13, version: 2, versionNonce: 2 }];
+      for (const id of ['updated', 'deleted', 'moved']) room.elements.set(id, el(id));
+      const { ports, calls, send, broadcast, publish } = makePorts();
+      const origin = makeOrigin(room.roomId, 'u1');
+      const delta = { type: 'scene-delta' as const, added, updated, deleted, moved };
+
+      commitLocalSceneCommand(room, { ...delta, clientMsgId: 'complete' }, origin, ports);
+
+      expect(calls).toEqual(['markDirty', 'scheduleSave', 'broadcast', 'publish', 'send']);
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith(room, delta, 'u1');
+      expect(publish).toHaveBeenCalledExactlyOnceWith(room.roomId, delta);
+      expect(send).toHaveBeenCalledExactlyOnceWith(origin.ws, {
+        type: 'scene-ack',
+        clientMsgId: 'complete',
+        complete: true,
+        delta,
+      });
+    });
+
+    it('acknowledges only the accepted portion of a scene-delta', () => {
+      const room = getOrCreateRoom('partial-ack-room');
+      room.elements.set('stale', el('stale', 9));
+      const { ports, send } = makePorts();
+      const origin = makeOrigin(room.roomId);
+      const added = [el('accepted')];
+
+      commitLocalSceneCommand(
+        room,
+        { type: 'scene-delta', added, updated: [el('stale')], clientMsgId: 'partial' },
+        origin,
+        ports
+      );
+
+      expect(send).toHaveBeenCalledExactlyOnceWith(origin.ws, {
+        type: 'scene-ack',
+        clientMsgId: 'partial',
+        complete: false,
+        delta: { type: 'scene-delta', added },
+      });
+      expect(room.elements.get('stale')?.version).toBe(9);
+    });
+
+    it('preserves the capacity error and acknowledges that no records applied', () => {
+      const room = getOrCreateRoom('full-ack-room');
+      for (let i = 0; i < MAX_SCENE_ELEMENTS; i++) {
+        room.elements.set(`full-${i}`, el(`full-${i}`));
+      }
+      const mocks = makePorts();
+      const origin = makeOrigin(room.roomId);
+
+      commitLocalSceneCommand(
+        room,
+        { type: 'scene-delta', added: [el('extra')], clientMsgId: 'full' },
+        origin,
+        mocks.ports
+      );
+
+      expect(mocks.send).toHaveBeenNthCalledWith(1, origin.ws, {
+        type: 'error',
+        message: `Scene is at capacity (${MAX_SCENE_ELEMENTS} elements max)`,
+      });
+      expect(mocks.send).toHaveBeenNthCalledWith(2, origin.ws, {
+        type: 'scene-ack',
+        clientMsgId: 'full',
+        complete: false,
+      });
+      expectNoEffects(mocks);
+    });
+
+    it('preserves the old relay for legacy deltas and suppresses acknowledgements for denied writes', () => {
+      const room = getOrCreateRoom('legacy-ack-room');
+      const { ports, send, broadcast } = makePorts();
+      const editor = makeOrigin(room.roomId);
+      const viewer = makeOrigin(room.roomId, 'viewer', vi.fn(() => true));
+      const legacy = { type: 'scene-delta' as const, added: [el('legacy')] };
+
+      commitLocalSceneCommand(room, legacy, editor, ports);
+      commitLocalSceneCommand(
+        room,
+        { type: 'scene-delta', added: [el('denied')], clientMsgId: 'denied' },
+        viewer,
+        ports
+      );
+
+      expect(send).not.toHaveBeenCalled();
+      expect(broadcast).toHaveBeenCalledExactlyOnceWith(room, legacy, editor.userId);
+      expect(room.elements.has('denied')).toBe(false);
     });
 
     it('returns no-change with no effects when stale singleton is rejected', () => {
@@ -303,8 +408,9 @@ describe('sceneCommit', () => {
 
       expect(result).toEqual({
         changed: true,
-        delta: { type: 'scene-delta', added: [el('a', 1)] },
+        delta: { type: 'scene-delta', added: [room.elements.get('a')] },
       });
+      expect(room.elements.get('a')).toMatchObject({ ...el('a', 1), angle: 0 });
       expect(markDirty).toHaveBeenCalledWith('rr1');
       expect(scheduleSave).toHaveBeenCalledWith('rr1');
     });

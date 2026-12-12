@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -41,10 +42,10 @@ vi.mock('@dripl/db', () => ({
   initializeDb: dbMock.initializeDb,
 }));
 
-const validateTicket = vi.fn(async (ticket: string) => ({ kind: 'user' as const, userId: ticket }));
+const validateTicket = vi.fn(async (ticket: string) => fixtureUserTicket(ticket));
 vi.mock('../auth', async importOriginal => {
   const actual = await importOriginal<typeof import('../auth')>();
-  return { ...actual, validateTicket };
+  return { ...actual, validateTicket, isUserSessionCurrent: async () => true };
 });
 
 function openClient(port: number, ticket: string): Promise<WebSocket> {

@@ -179,7 +179,14 @@ async function startTicketStub() {
       // not end the measurement and neither client is read-only.
       const userId = USERS[(counter - 1) % USERS.length];
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ kind: 'user', userId }));
+      res.end(
+        JSON.stringify({
+          kind: 'user',
+          userId,
+          tokenVersion: 0,
+          sessionExpiresAt: Date.now() + 600_000,
+        })
+      );
     });
   });
   server.listen(TICKET_PORT, '127.0.0.1');

@@ -22,8 +22,7 @@
  *
  *   2. **The counter map is process-local and unbounded unless pruned.**
  *      `loginAttempts` is keyed by an email address the caller supplies, so without
- *      `pruneLoginAttempts` a script that varies the address grows the map once per
- *      request for the life of the process.
+ *      a capacity limit, it grows with every distinct account that fails login.
  *
  * WHY EVERY CASE USES ITS OWN ADDRESS
  *
@@ -393,14 +392,14 @@ describe('a successful password reset clears the lockout', () => {
   });
 });
 
-describe('pruneLoginAttempts bounds the counter map', () => {
+describe('login attempt storage bounds the counter map', () => {
   /**
    * The eviction path.
    *
    * `loginAttempts` is a module-level `Map` keyed by an address the caller supplies,
    * so it is attacker-growable: a script that varies the address grows it once per
-   * request for the life of the process. `pruneLoginAttempts` deletes settled records
-   * and then evicts oldest-first at 10,000 entries.
+   * request for the life of the process. It evicts the least recently updated
+   * counter when an insert exceeds 10,000 entries.
    *
    * Driven past the threshold with failing logins against 10,050 distinct addresses,
    * then asserted on *behaviour*: the very first address has been evicted, so its next

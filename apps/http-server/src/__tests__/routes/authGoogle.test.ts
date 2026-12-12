@@ -66,6 +66,7 @@ import request from 'supertest';
 import { authRouter } from '../../routes/auth';
 import { buildApp, CSRF_TOKEN, post } from '../test-utils/authenticatedRequest';
 import { fakeDb, resetFakeDb } from '../test-utils/fakePrisma';
+import { sessionTokenFromResponse } from '../test-utils/sessionCookie';
 
 /** `app.ts` mounts `/api/auth` with CSRF and no global auth guard. */
 const app = buildApp([{ path: '/api/auth', router: authRouter, auth: false }]);
@@ -126,7 +127,8 @@ describe('a verified Google token', () => {
     expect(response.status).toBe(200);
     expect(response.body.user).toMatchObject({ email: 'ada@example.test', name: 'Ada' });
 
-    const claims = jwt.verify(response.body.sessionToken, SECRET, {
+    const sessionToken = sessionTokenFromResponse(response);
+    const claims = jwt.verify(sessionToken, SECRET, {
       algorithms: ['HS256'],
     }) as { userId: string; ver?: number };
     // The subject is the account `googleAuth` created or found — not the email.
@@ -135,14 +137,13 @@ describe('a verified Google token', () => {
       .find(row => row.email === 'ada@example.test');
     expect(claims.userId).toBe(stored?.id);
 
-    // Cookie and body carry the same token: two tokens would mean a sign-in that
-    // depends on which transport the client happens to use.
-    // Supertest types `set-cookie` as a string; at runtime it is an array.
+    // Session token is carried only by HttpOnly Set-Cookie, never JSON.
     const setCookie = response.headers['set-cookie'] as unknown as string[] | undefined;
     const cookie = setCookie?.find((value: string) => value.startsWith('dripl-session='));
     expect(cookie).toBeDefined();
-    expect(cookie).toContain(response.body.sessionToken);
+    expect(cookie).toContain(sessionToken);
     expect(cookie).toContain('HttpOnly');
+    expect(response.body).not.toHaveProperty('sessionToken');
   });
 
   /**
@@ -166,7 +167,7 @@ describe('a verified Google token', () => {
 
     const response = await postGoogle({ token: 'a-google-id-token' });
 
-    const claims = jwt.verify(response.body.sessionToken, SECRET, {
+    const claims = jwt.verify(sessionTokenFromResponse(response), SECRET, {
       algorithms: ['HS256'],
     }) as { ver?: number };
     expect(claims.ver).toBe(2);
@@ -183,7 +184,7 @@ describe('a verified Google token', () => {
   it('answers with exactly the four profile fields and nothing else', async () => {
     const response = await postGoogle({ token: 'a-google-id-token' });
 
-    expect(Object.keys(response.body).sort()).toEqual(['sessionToken', 'user']);
+    expect(Object.keys(response.body).sort()).toEqual(['user']);
     expect(Object.keys(response.body.user).sort()).toEqual(['email', 'id', 'image', 'name']);
   });
 });

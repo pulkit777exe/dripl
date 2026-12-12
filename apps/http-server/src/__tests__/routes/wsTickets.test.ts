@@ -44,6 +44,7 @@ vi.mock('@dripl/db', async () => {
 import {
   createInternalRouter,
   issueWsTicket,
+  redeemTicket,
   wsTicketStore,
   wsTicketRouter,
 } from '../../routes/wsTickets';
@@ -75,11 +76,43 @@ async function redeem(ticket: unknown, secret = INTERNAL_SECRET): Promise<reques
   return secret === null ? pending : pending.set('x-internal-secret', secret);
 }
 
+function userPrincipal(userId = OWNER_ID) {
+  return { kind: 'user' as const, userId, tokenVersion: 0, sessionExpiresAt: Date.now() + 60_000 };
+}
+
 beforeEach(() => {
   wsTicketStore.clear();
   vi.stubEnv('INTERNAL_SECRET', INTERNAL_SECRET);
   resetFakeDb();
   seedSessionUser(OWNER_ID);
+});
+
+describe('authenticated ticket redemption', () => {
+  it('rejects and consumes a ticket issued before a session was revoked', async () => {
+    const ticket = issueWsTicket(userPrincipal());
+    seedSessionUser(OWNER_ID, { tokenVersion: 1 });
+
+    await expect(redeemTicket(ticket)).resolves.toBeNull();
+    expect(wsTicketStore.has(ticket)).toBe(false);
+    await expect(redeemTicket(ticket)).resolves.toBeNull();
+  });
+
+  it('rejects an expired session even before the ticket deadline', async () => {
+    const ticket = issueWsTicket({ ...userPrincipal(), sessionExpiresAt: Date.now() - 1 });
+    await expect(redeemTicket(ticket)).resolves.toBeNull();
+  });
+
+  it('rejects old unbound user tickets and accepts newly issued tickets', async () => {
+    // During a rollout, a legacy ticket can still be present in the shared Redis store.
+    wsTicketStore.set('legacy-ticket', {
+      principal: { kind: 'user', userId: OWNER_ID } as ReturnType<typeof userPrincipal>,
+      expiresAt: Date.now() + 30_000,
+    });
+    await expect(redeemTicket('legacy-ticket')).resolves.toBeNull();
+
+    const principal = userPrincipal();
+    await expect(redeemTicket(issueWsTicket(principal))).resolves.toEqual(principal);
+  });
 });
 
 afterEach(() => {
@@ -95,7 +128,7 @@ describe('POST /api/auth/ws-ticket', () => {
     expect(response.body.ticket).toEqual(expect.any(String));
 
     const entry = wsTicketStore.get(response.body.ticket);
-    expect(entry?.principal).toEqual({ kind: 'user', userId: OWNER_ID });
+    expect(entry?.principal).toEqual({ ...userPrincipal(), sessionExpiresAt: expect.any(Number) });
   });
 
   /**
@@ -142,11 +175,12 @@ describe('POST /api/auth/ws-ticket', () => {
 
 describe('POST /internal/validate-ticket — single use', () => {
   it('resolves a live ticket to its principal exactly once', async () => {
-    const ticket = issueWsTicket({ kind: 'user', userId: OWNER_ID });
+    const principal = userPrincipal();
+    const ticket = issueWsTicket(principal);
 
     const first = await redeem(ticket);
     expect(first.status).toBe(200);
-    expect(first.body).toEqual({ kind: 'user', userId: OWNER_ID });
+    expect(first.body).toEqual(principal);
 
     // The replay. A ticket that resolves twice is a ticket that opens a second
     // socket from a captured value, and nothing downstream would object.
@@ -238,7 +272,7 @@ describe('the ticket expiry deadline is enforced', () => {
   it('refuses an expired ticket with the same answer as an unknown one', async () => {
     const expired = 'expired-ticket';
     wsTicketStore.set(expired, {
-      principal: { kind: 'user', userId: OWNER_ID },
+      principal: userPrincipal(),
       expiresAt: Date.now() - 1,
     });
 
@@ -252,7 +286,7 @@ describe('the ticket expiry deadline is enforced', () => {
   it('removes an expired ticket when it refuses it', async () => {
     const expired = 'expired-ticket';
     wsTicketStore.set(expired, {
-      principal: { kind: 'user', userId: OWNER_ID },
+      principal: userPrincipal(),
       expiresAt: Date.now() - 1,
     });
 
@@ -271,7 +305,7 @@ describe('the ticket expiry deadline is enforced', () => {
    * falsy.
    */
   it('still honours a ticket whose deadline has not passed', async () => {
-    const live = issueWsTicket({ kind: 'user', userId: OWNER_ID });
+    const live = issueWsTicket(userPrincipal());
 
     const response = await redeem(live);
 
@@ -293,9 +327,9 @@ describe('the ticket store is bounded', () => {
    * resolving, which is what eviction means from the outside.
    */
   it('evicts the oldest ticket rather than growing past the cap', async () => {
-    const oldest = issueWsTicket({ kind: 'user', userId: 'first' });
+    const oldest = issueWsTicket(userPrincipal('first'));
     for (let index = 0; index < 10_000; index += 1) {
-      issueWsTicket({ kind: 'user', userId: `filler-${index}` });
+      issueWsTicket(userPrincipal(`filler-${index}`));
     }
 
     expect(wsTicketStore.has(oldest)).toBe(false);
@@ -324,11 +358,11 @@ describe('the ticket store is bounded', () => {
       const fresh = await import('../../routes/wsTickets');
 
       fresh.wsTicketStore.set('stale-ticket', {
-        principal: { kind: 'user', userId: OWNER_ID },
+        principal: userPrincipal(),
         expiresAt: Date.now() - 1_000,
       });
       fresh.wsTicketStore.set('live-ticket', {
-        principal: { kind: 'user', userId: OWNER_ID },
+        principal: userPrincipal(),
         expiresAt: Date.now() + 600_000,
       });
 

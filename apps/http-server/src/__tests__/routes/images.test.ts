@@ -54,7 +54,7 @@ const auth = (): string => `Bearer ${signToken('user-1', 0)}`;
  */
 describe('image routes — filesystem driver (the default)', () => {
   let storageDir: string;
-  let app: express.Express;
+  let app: express.Application;
 
   beforeEach(async () => {
     storageDir = await mkdtemp(join(tmpdir(), 'dripl-images-'));
@@ -113,6 +113,127 @@ describe('image routes — filesystem driver (the default)', () => {
       .send(PNG_BYTES);
     expect(uploaded.status).toBe(201);
     expect(uploaded.body.id).toMatch(/^[a-f0-9-]+\.png$/);
+  });
+
+  describe('direct browser uploads', () => {
+    const appOrigin = 'https://canvas.example.test';
+    const csrf = 'upload-test-csrf';
+
+    beforeEach(async () => {
+      vi.stubEnv('FRONTEND_URL', appOrigin);
+      vi.stubEnv('NEXT_PUBLIC_API_URL', 'https://images.example.test/api/');
+      const { createApp } = await import('../../app');
+      app = createApp();
+    });
+
+    function grantRequest(size: number, contentType = 'image/png') {
+      return request(app)
+        .post('/api/images/upload-grant')
+        .set('Cookie', `dripl-session=${signToken('user-1', 0)}; csrf-token=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .send({ size, contentType });
+    }
+
+    function sendBytes(credential: string, bytes = PNG_BYTES, contentType = 'image/png') {
+      return request(app)
+        .post('/api/images/upload')
+        .set('Origin', appOrigin)
+        .set('Authorization', credential)
+        .set('Content-Type', contentType)
+        .send(bytes);
+    }
+
+    it('uses the grant and CORS to upload a file larger than the app JSON parser limit', async () => {
+      const body = Buffer.concat([PNG_BYTES, Buffer.alloc(6 * 1024 * 1024)]);
+      const preflight = await request(app)
+        .options('/api/images/upload')
+        .set('Origin', appOrigin)
+        .set('Access-Control-Request-Method', 'POST')
+        .set('Access-Control-Request-Headers', 'authorization,content-type');
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers['access-control-allow-origin']).toBe(appOrigin);
+      expect(preflight.headers['access-control-allow-headers']).toContain('Authorization');
+
+      const issued = await grantRequest(body.length);
+      expect(issued.status).toBe(200);
+      expect(issued.headers['cache-control']).toBe('no-store');
+      const uploaded = await sendBytes(`Bearer ${issued.body.grant}`, body);
+      expect(uploaded.status).toBe(201);
+      expect(uploaded.headers['access-control-allow-origin']).toBe(appOrigin);
+      expect(uploaded.body).toEqual({
+        size: body.length,
+        id: expect.stringMatching(/\.png$/),
+        url: `https://images.example.test/api/images/${uploaded.body.id}`,
+      });
+      expect(imageCreate).toHaveBeenCalledWith({
+        data: { id: uploaded.body.id, userId: 'user-1' },
+      });
+      const retrieved = await request(app).get(`/api/images/${uploaded.body.id}`);
+      expect(retrieved.status).toBe(200);
+      expect(Buffer.compare(retrieved.body, body)).toBe(0);
+    });
+
+    it('requires session and CSRF for a grant and never accepts a grant as a session', async () => {
+      const missingCsrf = await request(app)
+        .post('/api/images/upload-grant')
+        .set('Authorization', auth())
+        .send({ size: PNG_BYTES.length, contentType: 'image/png' });
+      expect(missingCsrf.body.error).toBe('CSRF_TOKEN_MISSING');
+      const noSession = await request(app)
+        .post('/api/images/upload-grant')
+        .set('Cookie', `csrf-token=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .send({ size: PNG_BYTES.length, contentType: 'image/png' });
+      expect(noSession.status).toBe(401);
+
+      const sessionUpload = await sendBytes(auth());
+      expect(sessionUpload.body.error).toBe('INVALID_UPLOAD_GRANT');
+      const issued = await grantRequest(PNG_BYTES.length);
+      const me = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${issued.body.grant}`);
+      expect(me.status).toBe(401);
+      expect(imageCreate).not.toHaveBeenCalled();
+    });
+
+    it('rejects an untrusted origin and a file outside the authorized type or size', async () => {
+      const issued = await grantRequest(PNG_BYTES.length);
+      const credential = `Bearer ${issued.body.grant}`;
+      const noOrigin = await request(app)
+        .post('/api/images/upload')
+        .set('Authorization', credential)
+        .set('Content-Type', 'image/png')
+        .send(PNG_BYTES);
+      expect(noOrigin.body.error).toBe('FORBIDDEN_ORIGIN');
+      const foreignOrigin = await sendBytes(credential).set('Origin', 'https://other.example.test');
+      expect(foreignOrigin.ok).toBe(false);
+      expect(foreignOrigin.headers['access-control-allow-origin']).toBeUndefined();
+      expect((await sendBytes(credential, PNG_BYTES, 'image/gif')).body.error).toBe(
+        'IMAGE_TYPE_MISMATCH'
+      );
+      expect((await sendBytes(credential, PNG_BYTES.subarray(0, 9))).body.error).toBe(
+        'IMAGE_SIZE_MISMATCH'
+      );
+      expect((await sendBytes(credential, Buffer.alloc(PNG_BYTES.length))).body.error).toBe(
+        'INVALID_IMAGE'
+      );
+      expect((await grantRequest(10 * 1024 * 1024 + 1)).status).toBe(413);
+      expect((await grantRequest(PNG_BYTES.length, 'image/svg+xml')).body.error).toBe(
+        'INVALID_CONTENT_TYPE'
+      );
+      expect(imageCreate).not.toHaveBeenCalled();
+    });
+
+    it('rejects an expired grant', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() - 61_000);
+      const issued = await grantRequest(PNG_BYTES.length);
+      clock.mockRestore();
+      expect(issued.status).toBe(200);
+      expect((await sendBytes(`Bearer ${issued.body.grant}`)).body.error).toBe(
+        'INVALID_UPLOAD_GRANT'
+      );
+      expect(imageCreate).not.toHaveBeenCalled();
+    });
   });
 
   it('returns 404 with the same body for a missing image', async () => {

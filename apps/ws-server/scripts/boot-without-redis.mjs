@@ -41,7 +41,14 @@ async function startTicketStub() {
     req.resume();
     req.on('end', () => {
       res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ kind: 'user', userId: USER_ID }));
+      res.end(
+        JSON.stringify({
+          kind: 'user',
+          userId: USER_ID,
+          tokenVersion: 0,
+          sessionExpiresAt: Date.now() + 600_000,
+        })
+      );
     });
   });
   server.listen(TICKET_PORT, '127.0.0.1');

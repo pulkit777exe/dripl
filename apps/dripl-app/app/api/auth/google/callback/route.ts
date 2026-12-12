@@ -1,11 +1,17 @@
+import { bffClientHeaders } from '@/lib/server/bff-client';
 import { NextResponse, type NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
 import { logError } from '@dripl/common';
 import { timingSafeEqualString } from '@dripl/utils';
+import {
+  SESSION_COOKIE,
+  namedSetCookie,
+  requestIsSecure,
+  setCookieValue,
+  setHttpOnlySessionCookie,
+} from '@/lib/server/session-cookie';
+import { apiBaseUrl } from '@/lib/server/api-base-url';
 import { getGoogleOAuthConfig } from '../google-config';
-
-const configuredHttpServerUrl = process.env.HTTP_SERVER_URL || 'http://localhost:3002';
-const HTTP_SERVER_URL = configuredHttpServerUrl.replace(/\/$/, '').replace(/\/api$/, '');
 
 export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get('code');
@@ -97,9 +103,10 @@ export async function GET(request: NextRequest) {
     const idToken = tokens.id_token as string;
 
     // Call http-server to verify the token and create/get the user
-    const authResponse = await fetch(`${HTTP_SERVER_URL}/api/auth/google`, {
+    const authResponse = await fetch(`${apiBaseUrl()}/auth/google`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json', ...bffClientHeaders(request.headers) },
       body: JSON.stringify({ token: idToken }),
     });
 
@@ -114,25 +121,20 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(new URL('/login?error=auth_failed', request.url));
     }
 
-    const { sessionToken } = (await authResponse.json()) as { sessionToken: string };
+    // Session transfer is only through Set-Cookie, never a browser-readable
+    // response body or JavaScript-readable session cookie. Keep both an
+    // app-origin HttpOnly cookie (for Next server components) and forward the
+    // API-origin HttpOnly cookie (for browser-to-API requests).
+    const sessionSetCookie = namedSetCookie(authResponse.headers, SESSION_COOKIE);
+    const sessionToken = sessionSetCookie ? setCookieValue(sessionSetCookie, SESSION_COOKIE) : null;
+    if (!sessionSetCookie || !sessionToken) {
+      logError(JSON.stringify({ level: 'error', event: 'google_session_cookie_missing' }));
+      return NextResponse.redirect(new URL('/login?error=auth_failed', request.url));
+    }
 
     const redirectUrl = new URL(nextPath, request.url);
     const response = NextResponse.redirect(redirectUrl);
-
-    // Set session cookie on the Vercel domain (non-httpOnly so client can read it
-    // and send as Authorization header for cross-origin requests to http-server)
-    const forwardedProtocol = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
-    const secureCookie =
-      request.nextUrl.protocol === 'https:' ||
-      forwardedProtocol === 'https' ||
-      oauth.frontendUrl.startsWith('https://');
-    response.cookies.set('dripl-session', sessionToken, {
-      httpOnly: false,
-      secure: secureCookie,
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-    });
+    setHttpOnlySessionCookie(response, sessionToken, { secure: requestIsSecure(request) });
 
     return response;
   } catch (err) {

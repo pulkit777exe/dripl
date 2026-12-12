@@ -5,6 +5,7 @@ import { issueTicket, type WsTicketPrincipal } from './wsTickets';
 import { ShareService, type SharePermission } from '../services/shareService';
 import { authMiddleware } from '../middlewares/authMiddleware';
 import { defineRoute } from '../lib/route';
+import { requestClientIp } from '../lib/requestClientIp';
 import { sendError } from '../lib/response';
 import { createRateLimiter } from '../lib/rateLimiter';
 import { resolveShareExpiry, shareExpiryFields } from '../lib/shareExpiry';
@@ -18,7 +19,7 @@ const shareRateLimit = createRateLimiter({
 });
 
 async function shareLimiter(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const identifier = req.ip ?? 'anonymous';
+  const identifier = requestClientIp(req);
   const { success, resetAt } = await shareRateLimit.limit(identifier);
   if (!success) {
     res.setHeader('Retry-After', String(Math.max(1, Math.ceil((resetAt - Date.now()) / 1000))));
@@ -99,7 +100,7 @@ shareRouter.get('/:token/ws-ticket', shareLimiter, async (req, res) => {
     sendError(res, 404, 'NOT_FOUND', 'Share link not found');
     return;
   }
-  if (file.shareExpiresAt && file.shareExpiresAt.getTime() < Date.now()) {
+  if (file.shareExpiresAt && file.shareExpiresAt.getTime() <= Date.now()) {
     sendError(res, 410, 'EXPIRED', 'Share link has expired');
     return;
   }

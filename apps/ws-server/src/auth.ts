@@ -1,4 +1,5 @@
 import { createLogger } from '@dripl/utils/logger';
+import { loadStoredTokenVersion } from '@dripl/db';
 
 const log = createLogger('ws-server:auth');
 
@@ -18,9 +19,23 @@ export function resolveTicketFromUrl(
   }
 }
 
+type UserTicket = { kind: 'user'; userId: string; tokenVersion: number; sessionExpiresAt: number };
+
 export type WsTicketPrincipal =
-  | { kind: 'user'; userId: string }
-  | { kind: 'share'; fileId: string; token: string; permission: 'view' | 'edit' };
+  UserTicket | { kind: 'share'; fileId: string; token: string; permission: 'view' | 'edit' };
+
+const pendingUserVersions = new Map<string, Promise<number | null>>();
+
+export async function isUserSessionCurrent(principal: UserTicket): Promise<boolean> {
+  const { userId, tokenVersion, sessionExpiresAt } = principal;
+  if (sessionExpiresAt <= Date.now()) return false;
+  let pending = pendingUserVersions.get(userId);
+  if (!pending) {
+    pending = loadStoredTokenVersion(userId).finally(() => pendingUserVersions.delete(userId));
+    pendingUserVersions.set(userId, pending);
+  }
+  return (await pending) === tokenVersion && sessionExpiresAt > Date.now();
+}
 
 export async function validateTicket(ticket: string): Promise<WsTicketPrincipal | null> {
   const httpServerUrl = process.env.HTTP_SERVER_URL;
@@ -45,6 +60,7 @@ export async function validateTicket(ticket: string): Promise<WsTicketPrincipal 
       },
       body: JSON.stringify({ ticket }),
       signal: controller.signal,
+      redirect: 'error',
     });
 
     if (!resp.ok) {
@@ -57,9 +73,20 @@ export async function validateTicket(ticket: string): Promise<WsTicketPrincipal 
       data.kind === 'user' &&
       typeof data.userId === 'string' &&
       data.userId.length > 0 &&
-      data.userId.length <= 100
+      data.userId.length <= 100 &&
+      typeof data.tokenVersion === 'number' &&
+      Number.isSafeInteger(data.tokenVersion) &&
+      data.tokenVersion >= 0 &&
+      typeof data.sessionExpiresAt === 'number' &&
+      Number.isSafeInteger(data.sessionExpiresAt) &&
+      data.sessionExpiresAt > Date.now()
     ) {
-      return { kind: 'user', userId: data.userId };
+      return {
+        kind: 'user',
+        userId: data.userId,
+        tokenVersion: data.tokenVersion,
+        sessionExpiresAt: data.sessionExpiresAt,
+      };
     }
     if (
       data.kind === 'share' &&

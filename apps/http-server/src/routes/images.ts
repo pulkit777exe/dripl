@@ -1,12 +1,18 @@
-import { Router, type Response } from 'express';
-import { randomUUID } from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
+import { createHmac, randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
 import { db } from '@dripl/db';
+import { requiredEnv } from '@dripl/utils';
+import { extractBearerToken } from '@dripl/utils/auth';
 import { authMiddleware, type AuthRequest } from '../middlewares/authMiddleware';
+import { validateCsrfToken } from '../middlewares/csrfMiddleware';
+import { getAllowedOrigins } from '../lib/allowedOrigins';
 import { sendError } from '../lib/response';
 import { logger } from '../logger';
 import { assertImageKey, getImageStore, ImageStoreError, InvalidImageKeyError } from '../storage';
 
 const router: ReturnType<typeof Router> = Router();
+export const imageUploadRouter: ReturnType<typeof Router> = Router();
 
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024; // 10MB
 
@@ -28,26 +34,149 @@ const IMAGE_CACHE_CONTROL = 'public, max-age=60, must-revalidate';
 const EARLY_SIGNATURE_BYTES = 12;
 
 const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const UPLOAD_GRANT_AUDIENCE = 'dripl:image-upload:v1';
+const UPLOAD_GRANT_DURATION_SECONDS = 60;
 
-// POST /api/images — Upload image
-router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
+type UploadGrant = { userId: string; size: number; contentType: string };
+
+function uploadGrantKey(): Buffer {
+  // Domain-separate the key from the session signer so either verifier always
+  // rejects credentials from the other, irrespective of token claims.
+  return createHmac('sha256', requiredEnv('JWT_SECRET')).update(UPLOAD_GRANT_AUDIENCE).digest();
+}
+
+function baseImageType(value: unknown): string | undefined {
+  return typeof value === 'string' ? value.split(';')[0]?.trim() : undefined;
+}
+
+function readUploadGrant(authorization: string | undefined): UploadGrant | null {
+  const token = extractBearerToken(authorization);
+  if (!token) return null;
   try {
-    const userId = req.userId;
-    if (!userId) {
+    const claims = jwt.verify(token, uploadGrantKey(), {
+      algorithms: ['HS256'],
+      audience: UPLOAD_GRANT_AUDIENCE,
+      maxAge: UPLOAD_GRANT_DURATION_SECONDS,
+    });
+    if (typeof claims === 'string' || typeof claims.sub !== 'string' || !claims.sub) return null;
+    const { size, contentType } = claims as { size?: unknown; contentType?: unknown };
+    if (
+      typeof size !== 'number' ||
+      !Number.isSafeInteger(size) ||
+      size < 1 ||
+      size > MAX_IMAGE_SIZE
+    )
+      return null;
+    if (typeof contentType !== 'string' || !ALLOWED_TYPES.has(contentType)) return null;
+    return { userId: claims.sub, size, contentType };
+  } catch {
+    return null;
+  }
+}
+
+// Issue only metadata-sized requests through the browser's same-origin API.
+imageUploadRouter.post(
+  '/upload-grant',
+  validateCsrfToken,
+  authMiddleware,
+  (req: AuthRequest, res) => {
+    if (!req.userId) {
       sendError(res, 401, 'UNAUTHORIZED', 'Authentication required');
       return;
     }
 
-    const contentType = req.headers['content-type'];
-    const baseType = contentType?.split(';')[0]?.trim();
+    const { contentType, size } = (req.body ?? {}) as { contentType?: unknown; size?: unknown };
+    const baseType = baseImageType(contentType);
     if (!baseType || !ALLOWED_TYPES.has(baseType)) {
-      sendError(
-        res,
-        400,
-        'INVALID_CONTENT_TYPE',
-        'Invalid content type. Allowed: png, jpeg, gif, webp'
-      );
+      sendInvalidImageType(res);
       return;
+    }
+    if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 1) {
+      sendError(res, 400, 'INVALID_IMAGE_SIZE', 'Choose a non-empty image.');
+      return;
+    }
+    if (size > MAX_IMAGE_SIZE) {
+      sendImageTooLarge(res);
+      return;
+    }
+
+    const grant = jwt.sign({ size, contentType: baseType }, uploadGrantKey(), {
+      algorithm: 'HS256',
+      audience: UPLOAD_GRANT_AUDIENCE,
+      subject: req.userId,
+      expiresIn: UPLOAD_GRANT_DURATION_SECONDS,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ grant });
+  }
+);
+
+imageUploadRouter.post('/upload', (req, res) => {
+  const origin = req.headers.origin;
+  if (!origin || !getAllowedOrigins().includes(origin)) {
+    sendError(res, 403, 'FORBIDDEN_ORIGIN', 'Image uploads require an allowed app origin.');
+    return;
+  }
+  const grant = readUploadGrant(req.headers.authorization);
+  if (!grant) {
+    sendError(
+      res,
+      401,
+      'INVALID_UPLOAD_GRANT',
+      'Image upload authorization expired or is invalid.'
+    );
+    return;
+  }
+  return uploadImage(req, res, grant.userId, grant);
+});
+
+// Retain the session + CSRF upload endpoint for existing clients.
+router.post('/', authMiddleware, (req: AuthRequest, res) => {
+  if (!req.userId) {
+    sendError(res, 401, 'UNAUTHORIZED', 'Authentication required');
+    return;
+  }
+  return uploadImage(req, res, req.userId);
+});
+
+function sendInvalidImageType(res: Response): void {
+  sendError(
+    res,
+    400,
+    'INVALID_CONTENT_TYPE',
+    'Invalid content type. Allowed: png, jpeg, gif, webp'
+  );
+}
+
+function sendImageTooLarge(res: Response): void {
+  sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Image too large. Maximum size is 10MB.');
+}
+
+function sendImageSizeMismatch(res: Response): void {
+  sendError(res, 400, 'IMAGE_SIZE_MISMATCH', 'Image size differs from the authorized size.');
+}
+
+function uploadImage(req: Request, res: Response, userId: string, grant?: UploadGrant): void {
+  try {
+    const baseType = baseImageType(req.headers['content-type']);
+    if (!baseType || !ALLOWED_TYPES.has(baseType)) {
+      sendInvalidImageType(res);
+      return;
+    }
+    if (grant && baseType !== grant.contentType) {
+      sendError(res, 400, 'IMAGE_TYPE_MISMATCH', 'Image type differs from the authorized type.');
+      return;
+    }
+    if (grant && req.headers['content-length'] !== undefined) {
+      const contentLength = Number(req.headers['content-length']);
+      if (contentLength > MAX_IMAGE_SIZE) {
+        sendImageTooLarge(res);
+        return;
+      }
+      if (contentLength !== grant.size) {
+        sendImageSizeMismatch(res);
+        return;
+      }
     }
 
     // Collect raw body chunks
@@ -63,7 +192,14 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
       totalSize += chunk.length;
       if (totalSize > MAX_IMAGE_SIZE) {
         if (!res.headersSent) {
-          sendError(res, 413, 'PAYLOAD_TOO_LARGE', 'Image too large. Maximum size is 10MB.');
+          sendImageTooLarge(res);
+        }
+        req.destroy();
+        return;
+      }
+      if (grant && totalSize > grant.size) {
+        if (!res.headersSent) {
+          sendImageSizeMismatch(res);
         }
         req.destroy();
         return;
@@ -101,6 +237,10 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
 
     req.on('end', async () => {
       if (res.headersSent) return;
+      if (grant && totalSize !== grant.size) {
+        sendImageSizeMismatch(res);
+        return;
+      }
       try {
         const buffer = Buffer.concat(chunks);
         if (!hasValidImageSignature(buffer, baseType)) {
@@ -141,10 +281,14 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
           throw error;
         }
 
-        const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3002/api';
+        const configuredApiUrl = (
+          process.env.NEXT_PUBLIC_API_URL ||
+          process.env.RENDER_EXTERNAL_URL ||
+          'http://localhost:3002/api'
+        ).replace(/\/+$/, '');
         const apiBase = configuredApiUrl.endsWith('/api')
           ? configuredApiUrl
-          : `${configuredApiUrl.replace(/\/$/, '')}/api`;
+          : `${configuredApiUrl}/api`;
         const url = `${apiBase}/images/${fileId}`;
 
         res.status(201).json({ id: fileId, url, size: buffer.length });
@@ -165,7 +309,7 @@ router.post('/', authMiddleware, async (req: AuthRequest, res: Response) => {
     logger.error({ event: 'image_upload_error', error }, 'Image upload error');
     sendError(res, 500, 'INTERNAL_ERROR', 'Upload failed');
   }
-});
+}
 
 // GET /api/images/:id — Download image
 router.get('/:id', async (req: AuthRequest, res: Response) => {

@@ -50,9 +50,9 @@ export function isSessionVerificationConfigured(): boolean {
 }
 
 /**
- * The cookie is written with `encodeURIComponent` by `lib/api.ts` and by the
- * Google OAuth callback, so a value containing a literal `%` is a real token and
- * must not be dropped by a throwing `decodeURIComponent`.
+ * Session cookies are written server-side as HttpOnly cookies. A value
+ * containing a literal `%` is a real token and must not be dropped by a
+ * throwing `decodeURIComponent`.
  */
 function decodeCookieToken(cookieToken: string): string {
   try {

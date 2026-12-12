@@ -137,7 +137,10 @@ describe('applyRemoteSceneMessage', () => {
       elements: [el('a'), el('b')],
     });
     expect(applied.changed).toBe(true);
-    expect(applied.delta).toEqual({ type: 'scene-delta', updated: [el('a'), el('b')] });
+    expect(applied.delta).toEqual({
+      type: 'scene-delta',
+      updated: [expect.objectContaining(el('a')), expect.objectContaining(el('b'))],
+    });
     expect(ids(room)).toEqual(['a', 'b']);
     expect(room.dirty).toBe(true);
     expect(room.mutationVersion).toBe(1);
@@ -148,7 +151,10 @@ describe('applyRemoteSceneMessage', () => {
     const room = getOrCreateRoom('remote-batch-single');
     const result = applyRemoteSceneMessage(room, { type: 'element-update', element: el('solo') });
     expect(result.changed).toBe(true);
-    expect(result.delta).toEqual({ type: 'scene-delta', updated: [el('solo')] });
+    expect(result.delta).toEqual({
+      type: 'scene-delta',
+      updated: [expect.objectContaining({ ...el('solo'), angle: 0 })],
+    });
     expect(ids(room)).toEqual(['solo']);
   });
 
@@ -160,7 +166,10 @@ describe('applyRemoteSceneMessage', () => {
     room.elements.set('existing', el('existing', 5) as unknown as DriplElement);
     const result = applyRemoteSceneMessage(room, { type: 'scene-update', elements: [el('fresh')] });
     expect(result.changed).toBe(true);
-    expect(result.delta).toEqual({ type: 'scene-delta', added: [el('fresh')] });
+    expect(result.delta).toEqual({
+      type: 'scene-delta',
+      added: [expect.objectContaining(el('fresh'))],
+    });
     expect(ids(room)).toEqual(['existing', 'fresh']);
   });
 

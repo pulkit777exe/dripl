@@ -8,6 +8,7 @@ const SESSION_COOKIE = 'dripl-session';
 
 export interface AuthRequest extends Request {
   userId?: string;
+  session?: JwtPayload;
 }
 
 /**
@@ -46,6 +47,7 @@ export const authMiddleware = async (
       return;
     }
     req.userId = decoded.userId;
+    req.session = decoded;
     next();
   } catch (error) {
     logger.error({ event: 'auth_error', error }, 'Auth middleware error');

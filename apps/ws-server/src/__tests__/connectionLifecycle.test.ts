@@ -17,6 +17,7 @@
  * steady-state path trusts the join-time decision.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -48,10 +49,10 @@ vi.mock('../redis', () => ({
   publishToRoom: vi.fn(async () => undefined),
 }));
 
-const validateTicket = vi.fn(async (ticket: string) => ({ kind: 'user' as const, userId: ticket }));
+const validateTicket = vi.fn(async (ticket: string) => fixtureUserTicket(ticket));
 vi.mock('../auth', async importOriginal => {
   const actual = await importOriginal<typeof import('../auth')>();
-  return { ...actual, validateTicket };
+  return { ...actual, validateTicket, isUserSessionCurrent: async () => true };
 });
 
 type Message = Record<string, unknown>;
@@ -145,10 +146,7 @@ describe('connection lifecycle', () => {
   });
 
   beforeEach(() => {
-    validateTicket.mockImplementation(async (ticket: string) => ({
-      kind: 'user' as const,
-      userId: ticket,
-    }));
+    validateTicket.mockImplementation(async (ticket: string) => fixtureUserTicket(ticket));
     dbMock.file.findFirst.mockImplementation(async (args: unknown) => {
       const id = (args as { where: { id: string } }).where.id;
       return {
@@ -175,7 +173,7 @@ describe('connection lifecycle', () => {
       });
       validateTicket.mockImplementationOnce(async (ticket: string) => {
         await gate;
-        return { kind: 'user' as const, userId: ticket };
+        return fixtureUserTicket(ticket);
       });
 
       const client = await open('early-join');
@@ -194,6 +192,33 @@ describe('connection lifecycle', () => {
       client.close();
     });
 
+    it('keeps the binary frame refusal when a message arrives before authentication', async () => {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      validateTicket.mockImplementationOnce(async ticket => {
+        await gate;
+        return fixtureUserTicket(ticket);
+      });
+
+      const client = await open('early-binary');
+      try {
+        const response = waitFor(client, message => message.type === 'error');
+        client.send(Buffer.from(JSON.stringify({ type: 'join', roomId: 'early-binary-room' })));
+        await new Promise(resolve => setTimeout(resolve, 100));
+        release();
+
+        await expect(response).resolves.toMatchObject({
+          message: 'Binary collaboration updates are not enabled',
+        });
+        expect(roomState.rooms.has('early-binary-room')).toBe(false);
+      } finally {
+        release();
+        client.close();
+      }
+    });
+
     it('closes the socket when the pre-authentication buffer overflows', async () => {
       let release: (() => void) | undefined;
       const gate = new Promise<void>(resolve => {
@@ -203,7 +228,7 @@ describe('connection lifecycle', () => {
       validateTicket.mockImplementationOnce(async (ticket: string) => {
         await gate;
         authFinished = true;
-        return { kind: 'user' as const, userId: ticket };
+        return fixtureUserTicket(ticket);
       });
 
       const client = await open('early-flood');
@@ -241,7 +266,7 @@ describe('connection lifecycle', () => {
         await gate;
         // A rejected redemption has no principal; the mocked signature is the
         // principal-returning one, so the null is asserted at the call site.
-        return null as unknown as { kind: 'user'; userId: string };
+        return null as unknown as ReturnType<typeof fixtureUserTicket>;
       });
 
       const client = await open('early-rejected');

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   DriplElementSchema as driplElementSchema,
   MAX_MESSAGE_BYTES,
+  MAX_SCENE_DELTA_RECORDS,
   MAX_SCENE_ELEMENTS,
   MovedElementSchema,
 } from '@dripl/common';
@@ -75,10 +76,10 @@ export const sceneUpdateSchema = z.object({
 
 export const sceneDeltaSchema = z.object({
   type: z.literal('scene-delta'),
-  added: z.array(driplElementSchema).max(1000).optional(),
-  updated: z.array(driplElementSchema).max(1000).optional(),
-  deleted: z.array(z.string()).max(1000).optional(),
-  moved: z.array(MovedElementSchema).max(1000).optional(),
+  added: z.array(driplElementSchema).max(MAX_SCENE_DELTA_RECORDS).optional(),
+  updated: z.array(driplElementSchema).max(MAX_SCENE_DELTA_RECORDS).optional(),
+  deleted: z.array(z.string()).max(MAX_SCENE_DELTA_RECORDS).optional(),
+  moved: z.array(MovedElementSchema).max(MAX_SCENE_DELTA_RECORDS).optional(),
   clientMsgId: z.string().min(1).max(100).optional(),
 });
 

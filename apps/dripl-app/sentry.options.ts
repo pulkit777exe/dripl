@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/nextjs';
+import { sentryPrivacyOptions } from './sentry.privacy';
 
 /**
  * Sentry settings shared by both runtimes.
@@ -22,6 +23,7 @@ import * as Sentry from '@sentry/nextjs';
 // SDK does not export one under that name — and a type derived from the call it feeds
 // cannot drift if the SDK changes its options.
 export const sentryInitOptions: Parameters<typeof Sentry.init>[0] = {
+  ...sentryPrivacyOptions,
   dsn: process.env.SENTRY_DSN,
   tracesSampleRate: process.env.NODE_ENV === 'development' ? 1.0 : 0.1,
   enableLogs: true,

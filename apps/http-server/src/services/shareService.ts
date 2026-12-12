@@ -44,18 +44,24 @@ export class ShareService {
 
     if (!file || !file.sharePermission) return null;
 
-    const expired = Boolean(file.shareExpiresAt && file.shareExpiresAt.getTime() < Date.now());
-    const parsed = parseStoredFileContent(file.content);
-    // Stored string at hand: memoized verdict, identical boolean to
-    // validating the parsed elements (see FileService.getFile).
-    const elements = isValidSceneString(file.content) ? parsed.elements : [];
-
-    return {
+    const metadata = {
       file: { id: file.id, name: file.name, updatedAt: file.updatedAt },
       permission: file.sharePermission,
+    };
+    if (file.shareExpiresAt && file.shareExpiresAt.getTime() <= Date.now()) {
+      return { ...metadata, expired: true, encryptedPayload: null, elements: null };
+    }
+
+    const parsed = parseStoredFileContent(file.content);
+    return {
+      ...metadata,
       encryptedPayload: parsed.encryptedPayload,
-      elements: parsed.encryptedPayload ? null : elements,
-      expired,
+      elements: parsed.encryptedPayload
+        ? null
+        : isValidSceneString(file.content)
+          ? parsed.elements
+          : [],
+      expired: false,
     };
   }
 

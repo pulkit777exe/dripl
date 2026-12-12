@@ -13,6 +13,7 @@
  * this process is still writing.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
@@ -48,10 +49,10 @@ vi.mock('../redis', () => ({
   publishToRoom: vi.fn(async () => undefined),
 }));
 
-const validateTicket = vi.fn(async (ticket: string) => ({ kind: 'user' as const, userId: ticket }));
+const validateTicket = vi.fn(async (ticket: string) => fixtureUserTicket(ticket));
 vi.mock('../auth', async importOriginal => {
   const actual = await importOriginal<typeof import('../auth')>();
-  return { ...actual, validateTicket };
+  return { ...actual, validateTicket, isUserSessionCurrent: async () => true };
 });
 
 describe('shutdown', () => {

@@ -1,3 +1,4 @@
+import { bffClientHeaders } from '@/lib/server/bff-client';
 import { NextRequest, NextResponse } from 'next/server';
 import { normalizeOrigin } from '@dripl/utils/origin';
 import { readRequestBody, RequestBodyTooLargeError } from '@/lib/server/requestBody';
@@ -76,10 +77,13 @@ export async function POST(request: NextRequest) {
   const cookie = request.headers.get('cookie') ?? '';
   const authorization = request.headers.get('authorization');
 
+  const clientHeaders = bffClientHeaders(request.headers);
   try {
-    const csrfResponse = await fetch(`${baseUrl}/csrf-token`, {
+    const csrfResponse = await fetch(`${baseUrl.replace(/\/api$/, '')}/csrf-token`, {
       method: 'GET',
+      redirect: 'error',
       headers: {
+        ...clientHeaders,
         ...(cookie ? { cookie } : {}),
         ...(authorization ? { authorization } : {}),
       },
@@ -97,7 +101,9 @@ export async function POST(request: NextRequest) {
       `${baseUrl}/files/${encodeURIComponent(parsed.data.fileId)}/share`,
       {
         method: 'POST',
+        redirect: 'error',
         headers: {
+          ...clientHeaders,
           'content-type': 'application/json',
           'x-csrf-token': csrfPayload.token,
           cookie: forwardedCookie(request, csrfPayload.token),

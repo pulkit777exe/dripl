@@ -127,13 +127,6 @@ function commitAccepted(
   return { status: 'accepted', changed: true, delta: compact };
 }
 
-function rejectReadOnly(origin: LocalSceneOrigin): CommitReceipt {
-  // Defense in depth: handlers should call first for grep-visible authz, but
-  // commit enforces before any mutation/effect.
-  origin.rejectReadOnlyMutation();
-  return { status: 'read-only', changed: false };
-}
-
 function rejectCapacity(origin: LocalSceneOrigin, ports: ResolvedPorts): CommitReceipt {
   ports.send(origin.ws, { type: 'error', message: sceneCapacityMessage() });
   return { status: 'capacity', changed: false };
@@ -307,8 +300,27 @@ export function commitLocalSceneCommand(
       return commitDelete(room, command.elementId, origin, resolved);
     case 'scene-update':
       return commitSceneUpdate(room, command, origin, resolved);
-    case 'scene-delta':
-      return commitSceneDelta(room, command, origin, resolved);
+    case 'scene-delta': {
+      const receipt = commitSceneDelta(room, command, origin, resolved);
+      if (command.clientMsgId && receipt.status !== 'read-only') {
+        const { delta, status } = receipt;
+        const complete =
+          (status === 'accepted' || status === 'no-change') &&
+          (command.added?.length ?? 0) === (delta?.added?.length ?? 0) &&
+          (command.updated?.length ?? 0) === (delta?.updated?.length ?? 0) &&
+          (command.deleted?.length ?? 0) === (delta?.deleted?.length ?? 0) &&
+          (command.moved?.length ?? 0) === (delta?.moved?.length ?? 0);
+        // Only the origin receives this in-memory receipt. Peers already got
+        // the accepted delta, and room durability runs on the save schedule.
+        resolved.send(origin.ws, {
+          type: 'scene-ack',
+          clientMsgId: command.clientMsgId,
+          complete,
+          ...(delta ? { delta } : {}),
+        });
+      }
+      return receipt;
+    }
     case 'element-update':
       return commitElementUpdate(room, command, origin, resolved);
     default:

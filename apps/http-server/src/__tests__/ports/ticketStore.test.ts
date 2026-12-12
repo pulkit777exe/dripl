@@ -53,7 +53,12 @@ function setup() {
   return { clock, ids, store };
 }
 
-const userPrincipal: TicketPrincipal = { kind: 'user', userId: 'user-1' };
+const userPrincipal: TicketPrincipal = {
+  kind: 'user',
+  userId: 'user-1',
+  tokenVersion: 0,
+  sessionExpiresAt: 1_800_000_000_000,
+};
 const sharePrincipal: TicketPrincipal = {
   kind: 'share',
   fileId: 'file-7',
@@ -129,14 +134,14 @@ describe('createMemoryTicketStore — issue/consume', () => {
   it('evicts the oldest ticket rather than growing past the cap', async () => {
     const { store } = setup();
 
-    const oldest = await store.issue({ kind: 'user', userId: 'first' }, WS_TICKET_TTL_MS);
+    const oldest = await store.issue({ ...userPrincipal, userId: 'first' }, WS_TICKET_TTL_MS);
     for (let index = 0; index < MAX_WS_TICKETS; index += 1) {
-      await store.issue({ kind: 'user', userId: `filler-${index}` }, WS_TICKET_TTL_MS);
+      await store.issue({ ...userPrincipal, userId: `filler-${index}` }, WS_TICKET_TTL_MS);
     }
 
     await expect(store.consume(oldest)).resolves.toBeNull();
     await expect(store.consume(`ticket-${MAX_WS_TICKETS + 1}`)).resolves.toEqual({
-      kind: 'user',
+      ...userPrincipal,
       userId: `filler-${MAX_WS_TICKETS - 1}`,
     });
   });

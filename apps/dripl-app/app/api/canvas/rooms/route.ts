@@ -1,9 +1,15 @@
+import { bffClientHeaders } from '@/lib/server/bff-client';
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { readRequestBody, RequestBodyTooLargeError } from '@/lib/server/requestBody';
 import { hasAllowedOrigin } from '@/lib/server/origin';
 import { apiBaseUrl } from '@/lib/server/api-base-url';
 
 const MAX_CONTENT_BYTES = 2 * 1024 * 1024;
+const RoomPayload = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  content: z.unknown().optional(),
+});
 
 function forwardedCookie(request: NextRequest, csrfToken?: string): string {
   const existing = request.headers.get('cookie') ?? '';
@@ -25,11 +31,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Canvas content too large.' }, { status: 413 });
   }
 
-  let content = '[]';
+  let body: unknown;
   try {
     const raw = await readRequestBody(request, MAX_CONTENT_BYTES);
-    const body = JSON.parse(raw) as { content?: unknown };
-    if (typeof body.content === 'string') content = body.content;
+    body = JSON.parse(raw);
   } catch (error) {
     if (error instanceof RequestBodyTooLargeError) {
       return NextResponse.json({ error: 'Canvas content too large.' }, { status: 413 });
@@ -37,14 +42,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Invalid canvas payload.' }, { status: 400 });
   }
 
+  const parsed = RoomPayload.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: 'Invalid canvas payload.' }, { status: 400 });
+  }
+  const { name, content } = parsed.data;
+
   const cookie = request.headers.get('cookie') ?? '';
   const authorization = request.headers.get('authorization');
   const baseUrl = apiBaseUrl();
 
+  const clientHeaders = bffClientHeaders(request.headers);
   try {
-    const csrfResponse = await fetch(`${baseUrl}/csrf-token`, {
+    const csrfResponse = await fetch(`${baseUrl.replace(/\/api$/, '')}/csrf-token`, {
       method: 'GET',
+      redirect: 'error',
       headers: {
+        ...clientHeaders,
         ...(cookie ? { cookie } : {}),
         ...(authorization ? { authorization } : {}),
       },
@@ -60,13 +74,15 @@ export async function POST(request: NextRequest) {
 
     const response = await fetch(`${baseUrl}/rooms`, {
       method: 'POST',
+      redirect: 'error',
       headers: {
+        ...clientHeaders,
         'content-type': 'application/json',
         'x-csrf-token': csrfPayload.token,
         cookie: forwardedCookie(request, csrfPayload.token),
         ...(authorization ? { authorization } : {}),
       },
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({ name, content: typeof content === 'string' ? content : '[]' }),
       cache: 'no-store',
     });
     if (response.status === 401) {
