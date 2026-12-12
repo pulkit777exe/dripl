@@ -1,7 +1,46 @@
 # Production runbook
 
-How Dripl is verified production-worthy, what a deploy needs, and what is
-still unproven. Evidence first: every claim below names how it was checked.
+Use this runbook to configure a release and record which checks passed on
+the release candidate. The October results below are historical.
+
+## Release candidate, 2026-12-12
+
+Docker Compose applies migrations in `db-migrate` before starting either
+backend. It stores local uploads in the `image_data` volume. For Render or
+Cloud Run, run `pnpm --filter @dripl/db db:preflight` followed by
+`pnpm --filter @dripl/db exec prisma migrate deploy` against the target
+database before rolling out the application.
+
+| Service | Configuration |
+| --- | --- |
+| Next.js | Set `NEXT_PUBLIC_APP_URL`, the public `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL`, and a reachable `HTTP_SERVER_URL` for server requests. Set `DATABASE_URL` and the same `JWT_SECRET` used by HTTP. Set Google OAuth credentials if offering Google sign-in. |
+| HTTP | Set `DATABASE_URL`, `JWT_SECRET`, `INTERNAL_SECRET`, `FRONTEND_URL`, and the public `NEXT_PUBLIC_API_URL`. Render's service URL is the default on Render. Configure SMTP for registration and password reset. Use durable image storage for replaceable containers. |
+| WebSocket | Set `DATABASE_URL`, `INTERNAL_SECRET`, `FRONTEND_URL`, and `HTTP_SERVER_URL`. `INTERNAL_SECRET` must match HTTP. Use one instance until room routing and distributed tickets are verified in the target topology. |
+
+Use a separate random `BFF_CLIENT_SECRET` shared by Next.js and HTTP. On
+Vercel, the application forwards the platform-provided client address with a
+short-lived signature for HTTP rate limiting. On a self-hosted frontend, set
+`TRUST_PROXY=true` only when a trusted last proxy normalizes the forwarded
+client address and the Next.js server is reachable solely through that proxy.
+
+Render and Cloud Run use S3-compatible image inputs. On an existing Render
+Blueprint, fill the newly added `sync: false` inputs in the service dashboard.
+On Cloud Run, use `scripts/deploy-cloudrun.sh help` for Secret Manager access,
+Artifact Registry, and the bucket region and endpoint.
+
+The **Production stack E2E** CI job builds the images, boots the migrated
+stack, and exercises sign-in, private room creation, an accepted drawing,
+a database-backed read, reload, and revocation of an already-open WebSocket
+after sign-out. Publish the HTTP server before updating WebSocket instances
+so newly issued tickets include session generation and expiry. Restart older
+WebSocket instances to close connections opened under the previous protocol.
+
+A hosted rollout also needs a live
+check of the configured OAuth callback, email verification and reset,
+image upload and retrieval, and access and reconnect from a second room
+client. Verify mobile drawing and dialogs using touch input. The local
+environment blocked Docker, Chromium, and the production Next build, so
+this release candidate has no completed live-stack result yet.
 
 ## Verified with real images (2026-10-14)
 
@@ -25,13 +64,12 @@ interpolation only) and run against disposable PostgreSQL 16
 | `render.yaml` health checks                                        | Point at `/live` (no I/O), not `/health` (DB-backed 503) — a DB blip must not restart processes                                                                                                                                                                                                                                                                                                                                                                           |
 | Root `pnpm db:migrate`                                             | Now runs via `@dripl/db` so Prisma finds its config (previously failed config discovery from root). CI deploys with `migrate deploy`; `migrate dev` remains dev-only                                                                                                                                                                                                                                                                                                      |
 
-## Deploy inputs (all `sync: false` in `render.yaml`)
+## Provider requirements
 
-`DATABASE_URL`, `JWT_SECRET`, `INTERNAL_SECRET`, `FRONTEND_URL`,
-`NEXT_PUBLIC_APP_URL`, `GOOGLE_CLIENT_ID/SECRET`, `SMTP_USER/SMTP_PASS`,
-`HTTP_SERVER_URL` (ws → http internal address). Redis (`UPSTASH_*`) optional —
-both servers fall back to bounded process-local limiters, and the ticket store
-uses memory unless Redis is configured (see `resolveTicketConfig`).
+Redis (`UPSTASH_*`) enables shared rate limiting, tickets, and room ownership.
+Without it, server processes fall back to process-local state. Before using
+multiple instances, verify that reconnects reach the room owner, and exercise
+the behavior during Redis failure and ownership handover.
 
 Google OAuth has one more console-side input that is not in `render.yaml`: the
 exact `${NEXT_PUBLIC_APP_URL}/api/auth/google/callback` must be registered for

@@ -21,6 +21,12 @@ RUN pnpm install --frozen-lockfile --network-concurrency 8 --fetch-retries 5
 COPY packages/ ./packages/
 COPY tooling/  ./tooling/
 COPY scripts/ ./scripts/
+
+FROM deps AS migration
+RUN apk add --no-cache openssl
+CMD ["sh", "-c", "pnpm --filter @dripl/db db:preflight && exec pnpm --filter @dripl/db exec prisma migrate deploy"]
+
+FROM deps AS builder
 RUN pnpm --filter @dripl/db exec prisma generate --schema=./prisma/schema.prisma
 
 COPY apps/http-server/ ./apps/http-server/
@@ -34,7 +40,7 @@ RUN pnpm --filter http-server --prod deploy --legacy /prod/http-server
 # Drop build/dev-time weight that ships inside @prisma/client's dependency
 # closure but is never imported at runtime (proven: none of these appear in
 # dist/index.js externals): the TS compiler, Prisma CLI + studio, effect,
-# pglite, and engine binaries (migrate/generate run in the deps stage above).
+# pglite, and engine binaries (migration and generation have separate stages).
 RUN rm -rf /prod/http-server/node_modules/.pnpm/typescript@* \
   /prod/http-server/node_modules/.pnpm/prisma@7* \
   /prod/http-server/node_modules/.pnpm/@prisma+studio-core@* \
@@ -48,11 +54,11 @@ FROM node:20-alpine AS runner
 ENV NODE_ENV=production
 WORKDIR /app
 
-COPY --from=deps /prod/http-server    ./apps/http-server
+COPY --from=builder /prod/http-server    ./apps/http-server
 
 WORKDIR /app/apps/http-server
 
-RUN chown -R node:node /app
+RUN mkdir -p uploads/images && chown -R node:node /app
 
 USER node
 

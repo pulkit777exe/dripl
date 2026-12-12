@@ -15,6 +15,17 @@ services:
       timeout: 5s
       retries: 10
 
+  db-migrate:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.http-server
+      target: migration
+    environment:
+      DATABASE_URL: postgresql://dripl:dripl@postgres:5432/dripl
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   http-server:
     build:
       context: .
@@ -27,17 +38,25 @@ services:
       HTTP_PORT: 3002
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the environment}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in the environment}
+      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3002/api}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in the environment}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in the environment}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
       # Optional distributed limiter/pubsub provider. The services fall back
       # to bounded process-local limiters when these are absent.
       UPSTASH_REDIS_REST_URL: ${UPSTASH_REDIS_REST_URL:-}
       UPSTASH_REDIS_REST_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:-}
+    volumes:
+      - image_data:/app/apps/http-server/uploads/images
     depends_on:
       postgres:
         condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
     healthcheck:
       test:
         [
@@ -69,6 +88,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
       http-server:
         condition: service_healthy
     healthcheck:
@@ -97,7 +118,10 @@ services:
       DATABASE_URL: postgresql://dripl:dripl@postgres:5432/dripl
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the environment}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in the environment}
+      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in the environment}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in the environment}
       # Server-side BFF calls use the internal address; browser-facing values
       # remain localhost URLs so they work from the host.
       HTTP_SERVER_URL: http://http-server:3002
@@ -114,3 +138,4 @@ services:
 
 volumes:
   postgres_data:
+  image_data:

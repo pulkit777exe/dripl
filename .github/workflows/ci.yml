@@ -259,6 +259,25 @@ jobs:
         # registers public/sw.js, and requests a service worker issues are
         # invisible to page-level interception.
         run: E2E_BASE_URL=http://localhost:3000 pnpm --filter dripl-app test:e2e e2e/canvas-image.spec.ts e2e/landing-mobile-menu.spec.ts
+      - name: Authenticated room persistence against the production stack
+        env:
+          E2E_BASE_URL: http://localhost:3000
+          # Separate cookie hosts reproduce the frontend/API boundary.
+          E2E_ROOM_API_BASE_URL: http://127.0.0.1:3002/api
+        run: |
+          # Seed one verified account in this job's disposable Postgres. Login
+          # and room access still use the production session and ticket flows.
+          export E2E_ROOM_ACCOUNT_EMAIL="room-e2e-$(openssl rand -hex 8)@example.test"
+          export E2E_ROOM_ACCOUNT_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$E2E_ROOM_ACCOUNT_PASSWORD"
+          password_hash=$(pnpm --filter http-server exec node -p \
+            'require("bcryptjs").hashSync(process.env.E2E_ROOM_ACCOUNT_PASSWORD, 10)')
+          docker compose exec -T postgres psql -U dripl -d dripl -v ON_ERROR_STOP=1 \
+            -v fixture_email="$E2E_ROOM_ACCOUNT_EMAIL" -v fixture_password="$password_hash" <<'SQL'
+          INSERT INTO "User" ("id", "email", "name", "password", "emailVerified", "updatedAt")
+          VALUES (gen_random_uuid()::text, :'fixture_email', 'Room release check', :'fixture_password', TRUE, NOW());
+          SQL
+          pnpm --filter dripl-app test:e2e e2e/authenticated-room.spec.ts
       - name: Tear down
         if: always()
         run: docker compose down -v
