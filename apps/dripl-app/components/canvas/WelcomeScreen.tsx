@@ -55,9 +55,9 @@ export function WelcomeScreen({ onClose }: WelcomeScreenProps) {
   if (hasElements) return null;
 
   return (
-    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10">
+    <div className="absolute inset-0 flex items-center justify-center pointer-events-none z-10 px-4 pt-32 pb-28 lg:p-4">
       <div
-        className="w-[calc(100vw-2rem)] max-w-lg max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl shadow-2xl p-6 pointer-events-auto animate-in fade-in zoom-in-95 duration-300"
+        className="w-full max-w-lg max-h-full overflow-y-auto rounded-2xl shadow-2xl p-6 pointer-events-auto animate-in fade-in zoom-in-95 duration-300"
         role="region"
         aria-labelledby="dripl-welcome-title"
         style={{
