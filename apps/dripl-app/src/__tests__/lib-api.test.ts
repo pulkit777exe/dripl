@@ -872,7 +872,7 @@ describe('method and path table', () => {
 
       const first = await client[method]({ limit: 1 });
       const second = await client[method]({ limit: 1, cursor: first.nextCursor ?? undefined });
-      expect(new URL(calls[1]!.url).searchParams.get('cursor')).toBe(cursor);
+      expect(new URL(calls[1]!.url, 'http://localhost').searchParams.get('cursor')).toBe(cursor);
       expect(second.nextCursor).toBeNull();
     }
   );
