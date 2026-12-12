@@ -2,7 +2,7 @@ import type { DriplElement, LinearElement } from '@dripl/common';
 import { logError } from '@dripl/common';
 import { isPointNearElement } from '@dripl/math/intersection';
 import { resizeSingleElement } from '@dripl/element/resizeElements';
-import type { ActiveTool } from '@/lib/store';
+import type { ActiveTool, CanvasState } from '@/lib/store';
 import type { ToolType } from '@/hooks/useDrawingTools';
 import type { ToolStartOptions, ToolUpdateOptions } from '@/lib/draw/tool-state';
 import type { ResizeHandle } from '@/components/canvas/SelectionOverlay';
@@ -134,43 +134,35 @@ export interface CanvasInteractionHandlers {
   handleDrop: (e: React.DragEvent) => Promise<void>;
 }
 
-export interface CanvasInteractionSnapshot {
-  elements: readonly DriplElement[];
-  elementsById: ReadonlyMap<string, DriplElement>;
-  selectedIds: ReadonlySet<string>;
-  activeTool: ActiveTool;
-  isDrawing: boolean;
-  zoom: number;
-  panX: number;
-  panY: number;
-  marqueeSelection: {
-    start: { x: number; y: number };
-    end: { x: number; y: number };
-    active: boolean;
-  } | null;
-  marqueeSelectionMode: 'intersecting' | 'enclosing';
-  elementLocks: ReadonlyMap<string, string>;
-  userId: string;
-  gridEnabled: boolean;
-  gridSize: number;
-  isEditingElementId: string | null;
-  draftElement: DriplElement | null;
-  /** Current style/drawing defaults for new shapes. */
-  currentStrokeColor: string;
-  currentBackgroundColor: string;
-  currentStrokeWidth: number;
-  currentRoughness: number;
-  currentStrokeStyle: 'solid' | 'dashed' | 'dotted';
-  currentFillStyle:
-    | 'hachure'
-    | 'solid'
-    | 'zigzag'
-    | 'cross-hatch'
-    | 'dots'
-    | 'dashed'
-    | 'zigzag-line';
-  currentArrowStyle?: 'straight' | 'curved' | 'elbow';
-}
+export type CanvasInteractionSnapshot = Readonly<
+  Pick<
+    CanvasState,
+    | 'activeTool'
+    | 'isDrawing'
+    | 'zoom'
+    | 'panX'
+    | 'panY'
+    | 'marqueeSelection'
+    | 'marqueeSelectionMode'
+    | 'elementLocks'
+    | 'userId'
+    | 'gridEnabled'
+    | 'gridSize'
+    | 'isEditingElementId'
+    | 'draftElement'
+    | 'currentStrokeColor'
+    | 'currentBackgroundColor'
+    | 'currentStrokeWidth'
+    | 'currentRoughness'
+    | 'currentStrokeStyle'
+    | 'currentFillStyle'
+    | 'currentArrowStyle'
+  > & {
+    elements: readonly DriplElement[];
+    elementsById: CanvasState['elementsById'];
+    selectedIds: ReadonlySet<string>;
+  }
+>;
 
 export interface CanvasInteractionStorePort {
   getSnapshot(): CanvasInteractionSnapshot;
@@ -445,7 +437,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     // batch and each batch deletes with skipHistory, so the whole stroke
     // stays one undo step — and a stroke that hits nothing writes none.
     if (this.eraserHitIdsRef.current.size > 0) {
-      const live = this.deps.store.getSnapshot();
       if (!this.eraserHistoryPushed) {
         this.deps.store.pushHistory();
         this.eraserHistoryPushed = true;
@@ -1411,9 +1402,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (interaction.rotating && (interaction.rotateInitialEl || interaction.rotateInitialEls)) {
       const restore = new Map<string, Partial<DriplElement>>();
       if (interaction.rotateInitialEl) {
-        restore.set(interaction.rotateInitialEl.id, interaction.rotateInitialEl);
+        const initial = interaction.rotateInitialEl;
+        restore.set(initial.id, { ...initial, angle: initial.angle ?? 0 });
       }
-      interaction.rotateInitialEls?.forEach((element, id) => restore.set(id, element));
+      // Legacy elements without an angle start unrotated. The transient
+      // updater merges fields, so cancelling must supply that default.
+      interaction.rotateInitialEls?.forEach((element, id) =>
+        restore.set(id, { ...element, angle: element.angle ?? 0 })
+      );
       this.deps.updateElementsTransient(restore);
       finalizeRotateGesture(interaction, {
         editingId: state.isEditingElementId,

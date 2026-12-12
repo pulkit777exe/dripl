@@ -42,6 +42,7 @@ import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { signToken } from '@dripl/utils/auth';
 import { authRouter } from '../../routes/auth';
+import { wsTicketRouter } from '../../routes/wsTickets';
 import {
   buildApp,
   CSRF_TOKEN,
@@ -74,7 +75,10 @@ const PASSWORD_HASH = '$2b$04$pA5.tEVDbnm5/Fjfh5oak.113hkIlviYqyx4jGDOHNwB37Xz/c
  * but no blanket `authMiddleware` -- the routes that need a session carry their
  * own, and logout identifies its caller itself.
  */
-const app = buildApp([{ path: '/api/auth', router: authRouter, auth: false }]);
+const app = buildApp([
+  { path: '/api/auth', router: authRouter, auth: false },
+  { path: '/api/auth', router: wsTicketRouter, auth: false },
+]);
 
 /**
  * A bare (unprefixed) signed token for `OWNER_ID` at `generation`.

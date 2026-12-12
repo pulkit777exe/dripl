@@ -6,15 +6,28 @@ import { defineRoute } from '../lib/route';
 import { sendServiceError } from '../lib/serviceResult';
 import { shareExpiryFields } from '../lib/shareExpiry';
 import { FileService } from '../services/fileService';
-import { MAX_FILE_CONTENT_BYTES } from '@dripl/common';
+import {
+  MAX_FILE_CONTENT_BYTES,
+  paginatedQuery,
+  type FileListPage,
+  type FileSummary,
+  type SharedFileSummary,
+} from '@dripl/common';
 
-const listFilesQuerySchema = z.object({
-  search: z.string().trim().min(1).max(200).optional(),
+const listFilesQuerySchema = paginatedQuery({
   folderId: z.string().trim().min(1).max(100).optional(),
-  page: z.coerce.number().int().positive().default(1),
-  limit: z.coerce.number().int().positive().max(100).default(20),
-  cursor: z.string().max(200).optional(),
 });
+
+type FileListItem = Omit<FileSummary, 'createdAt' | 'updatedAt'> & {
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+type SharedFileListItem = Omit<SharedFileSummary, 'createdAt' | 'updatedAt' | 'sharedAt'> & {
+  createdAt: Date;
+  updatedAt: Date;
+  sharedAt: Date;
+};
 
 const createFileSchema = z.object({
   name: z.string().trim().min(1).max(200).optional(),
@@ -36,12 +49,7 @@ const createShareSchema = z.object({
   ...shareExpiryFields,
 });
 
-const listSharedFilesQuerySchema = z.object({
-  search: z.string().trim().min(1).max(200).optional(),
-  page: z.coerce.number().int().positive().default(1),
-  limit: z.coerce.number().int().positive().max(100).default(20),
-  cursor: z.string().max(200).optional(),
-});
+const listSharedFilesQuerySchema = paginatedQuery();
 
 const filesRouter: Router = Router();
 
@@ -76,7 +84,7 @@ filesRouter.get(
         page,
         limit,
         nextCursor: result.nextCursor,
-      };
+      } satisfies FileListPage<FileListItem>;
 
       const responseHash = createHash('md5').update(JSON.stringify(stableBody)).digest('hex');
       const etag = `"${responseHash}"`;
@@ -120,7 +128,7 @@ filesRouter.get(
         page,
         limit,
         nextCursor: result.nextCursor,
-      });
+      } satisfies FileListPage<SharedFileListItem>);
     },
   })
 );

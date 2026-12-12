@@ -189,6 +189,13 @@ const candidates = spatialIndex.tree.search(viewportBounds);
 
 Focused Zustand slices manage canvas, history, collaboration, and UI state:
 
+`elements` is the ordered scene snapshot. `elementsById` is a read-only view
+of that same array. `sceneChange` in `lib/store/sceneState.ts` publishes both
+views, selection cleanup, and spatial hints in one store update. Geometry-only
+edits reuse the ID-to-position index. Insertions, deletions, reordering, and
+restore rebuild it. Scene actions choose when to capture history. Drafts,
+connection state, and renderer caches have separate lifecycles.
+
 ```typescript
 interface CanvasStore {
   // Elements

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import {
@@ -57,7 +57,7 @@ describe('ConnectionStatusBanner', () => {
 
 describe('TextInputOverlay', () => {
   beforeEach(() => {
-    useCanvasStore.setState({ textInput: { id: 't1', x: 0, y: 0 } } as never);
+    useCanvasStore.setState({ textInput: { id: 't1', x: 0, y: 0, value: '' } });
   });
 
   it('renders nothing when textInput is null', () => {
@@ -70,7 +70,7 @@ describe('TextInputOverlay', () => {
   it('renders nothing when readOnly', () => {
     const { container } = render(
       <TextInputOverlay
-        textInput={{ id: 't1', x: 10, y: 20 }}
+        textInput={{ id: 't1', x: 10, y: 20, value: '' }}
         readOnly={true}
         zoom={1}
         panX={0}

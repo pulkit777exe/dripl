@@ -3,10 +3,9 @@ import { redirect } from 'next/navigation';
 import { logError } from '@dripl/common';
 import { serverApiGet, serverApiError } from '@/lib/server/api';
 import { readSessionBearer, readSessionUserId } from '@/lib/server/session';
-import { FileCanvasRoute, type FileInitialData } from '@/components/canvas/FileCanvasRoute';
-import type { DriplElement } from '@dripl/common';
+import { FileCanvasRoute } from '@/components/canvas/FileCanvasRoute';
+import { readFileScene } from '@/lib/file-scene';
 import type { FileDetails } from '@/lib/api';
-import type { LocalCanvasState } from '@/utils/localCanvasStorage';
 
 /**
  * A saved canvas, fetched on the server.
@@ -76,41 +75,15 @@ export default async function FilePage({
     return <FileUnavailable />;
   }
 
+  const { elements, appState } = readFileScene(file.content, file.appState);
   return (
     <FileCanvasRoute
       fileId={file.id}
       fileName={file.name}
       updatedAt={file.updatedAt}
-      initialData={initialDataFrom(file.content)}
+      initialData={{ elements: elements ?? [], appState }}
     />
   );
-}
-
-/**
- * The stored `content` column is `unknown` (ADR-004: a JSON string, no schema),
- * and it has been written in two shapes over the product's life — a bare element
- * array, and an object with `elements` plus an `appState` block. Both are still
- * read, exactly as the client did, because a scene written by an older build
- * must keep loading.
- */
-function initialDataFrom(rawContent: unknown): FileInitialData {
-  let elements: DriplElement[] = [];
-  let appState: Partial<LocalCanvasState> | null = null;
-
-  if (Array.isArray(rawContent)) {
-    elements = rawContent as DriplElement[];
-  } else if (rawContent && typeof rawContent === 'object') {
-    const content = rawContent as {
-      elements?: unknown;
-      appState?: unknown;
-    };
-    if (Array.isArray(content.elements)) elements = content.elements as DriplElement[];
-    if (content.appState && typeof content.appState === 'object') {
-      appState = content.appState as Partial<LocalCanvasState>;
-    }
-  }
-
-  return { elements, appState };
 }
 
 function FileUnavailable() {

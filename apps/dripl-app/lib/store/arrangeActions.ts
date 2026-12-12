@@ -8,19 +8,18 @@ import { mutateElement } from '@dripl/element/mutateElement';
 import { getElementBounds } from '@dripl/math/intersection';
 import type { CanvasStoreState, CanvasSlice } from './types';
 import {
-  buildElementsById,
   generateFractionalIndexAfterAll,
   generateFractionalIndexBeforeAll,
   withHistoryBeforeMutation,
   commitPresentFromHistory,
 } from './helpers';
+import { sceneChange } from './sceneState';
 
 /**
  * Arrange actions — extracted from `canvasSlice.ts`.
  *
  * Z-order (fractional-index), alignment, distribution, and grouping. All
- * mutations go through history and rebuild the id map, matching the CRUD
- * conventions in `elementActions.ts`.
+ * mutations publish their ordered elements through the shared scene update.
  */
 export const createArrangeActions: StateCreator<
   CanvasStoreState,
@@ -72,9 +71,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, reordered),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -114,9 +111,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, reordered),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -147,9 +142,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, reordered),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -180,9 +173,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: reordered,
-        elementsById: buildElementsById(reordered),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, reordered),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -235,9 +226,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -295,9 +284,7 @@ export const createArrangeActions: StateCreator<
       );
       const historyPayload = commitPresentFromHistory(history.past, history.future);
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -324,8 +311,7 @@ export const createArrangeActions: StateCreator<
       const historyPayload = commitPresentFromHistory(history.past, history.future);
 
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -362,8 +348,7 @@ export const createArrangeActions: StateCreator<
       const historyPayload = commitPresentFromHistory(history.past, history.future);
 
       return {
-        elements: nextElements,
-        elementsById: buildElementsById(nextElements),
+        ...sceneChange(state, nextElements),
         past: historyPayload.past,
         future: historyPayload.future,
       };

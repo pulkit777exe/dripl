@@ -242,6 +242,58 @@ describe('FileCanvasRoute mount', () => {
     expect(useCanvasStore.getState().userId).not.toBeUndefined();
   });
 
+  it('loads a different file even when the incoming scene is identical', async () => {
+    const initialData = { elements: [element('same')], appState: null };
+    const view = await renderRoute({ initialData });
+    act(() => {
+      useCanvasStore.getState().setViewport(3, 8, -10);
+    });
+
+    view.rerender(
+      <FileCanvasRoute
+        fileId="next"
+        fileName="Next Board"
+        updatedAt={UPDATED_AT}
+        initialData={initialData}
+      />
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(useCanvasStore.getState()).toMatchObject({
+      fileId: 'next',
+      zoom: 1,
+      panX: 0,
+      panY: 0,
+    });
+    expect(useCanvasStore.getState().elements.map(item => item.id)).toEqual(['same']);
+  });
+
+  it('keeps pending edits when refreshed metadata describes the same scene', async () => {
+    const initialData = { elements: [element('loaded')], appState: null };
+    const view = await renderRoute({ initialData });
+    act(() => {
+      useCanvasStore.getState().setElements([element('local-edit')]);
+    });
+
+    view.rerender(
+      <FileCanvasRoute
+        fileId={FILE_ID}
+        fileName="Renamed"
+        updatedAt="2026-01-04T00:00:00.000Z"
+        initialData={initialData}
+      />
+    );
+
+    expect(useCanvasStore.getState().elements.map(item => item.id)).toEqual(['local-edit']);
+    expect(useCanvasStore.getState().fileName).toBe('Renamed');
+    await flushSave();
+    expect(savedContent().elements.map(item => item.id)).toEqual(['local-edit']);
+    // The displayed metadata alone cannot advance the scene's optimistic fence.
+    expect(updateFile.mock.calls[0]![1].expectedUpdatedAt).toBe(UPDATED_AT);
+  });
+
   it('keeps the loaded scene when the auth user arrives after mount', async () => {
     // `AuthProvider` starts with a null user and fills it in after `/auth/me`
     // resolves. The file reset effect must not run again just because that
@@ -502,6 +554,50 @@ describe('FileCanvasRoute conflict handling', () => {
     // The retry fences on the timestamp we just re-read, not the stale one.
     expect(updateFile.mock.calls[1]![1].expectedUpdatedAt).toBe('2026-01-03T00:00:00.000Z');
     expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+  });
+
+  it('compares the original stored content even when the editor assigned missing indexes', async () => {
+    const elements = [element('legacy')];
+    const appState = { zoom: 2, panX: 5, panY: -4 };
+    benignConflict();
+    getFile.mockResolvedValue({
+      file: { updatedAt: '2026-01-03T00:00:00.000Z', content: elements, appState },
+    });
+    await renderRoute({ initialData: { elements, appState } });
+    expect(useCanvasStore.getState().elements[0]?.fractionalIndex).toBeDefined();
+
+    act(() => {
+      useCanvasStore
+        .getState()
+        .setElements([...useCanvasStore.getState().elements, element('edit')]);
+    });
+    await flushSave();
+
+    expect(updateFile).toHaveBeenCalledTimes(2);
+    expect(savedContent(1).appState).toEqual(appState);
+    expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+  });
+
+  it('does not overwrite another tab’s saved viewport on a conflict', async () => {
+    const elements = [element('same-elements')];
+    benignConflict();
+    getFile.mockResolvedValue({
+      file: {
+        updatedAt: '2026-01-03T00:00:00.000Z',
+        content: elements,
+        appState: { zoom: 3, panX: 20, panY: 0 },
+      },
+    });
+    await renderRoute({ initialData: { elements, appState: { zoom: 2, panX: 20, panY: 0 } } });
+    act(() => {
+      useCanvasStore
+        .getState()
+        .setElements([...useCanvasStore.getState().elements, element('edit')]);
+    });
+    await flushSave();
+
+    expect(updateFile).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/changed elsewhere/)).toBeInTheDocument();
   });
 
   it('halts saving and demands a reload when the scenes genuinely diverged', async () => {

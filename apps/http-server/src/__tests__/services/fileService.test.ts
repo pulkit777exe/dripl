@@ -97,6 +97,25 @@ describe('FileService', () => {
     });
   });
 
+  it('returns persisted app state next to the existing element array', async () => {
+    const { parseStoredFileContent } = await import('../../lib/encrypt');
+    const actual = await vi.importActual<typeof import('../../lib/encrypt')>('../../lib/encrypt');
+    vi.mocked(parseStoredFileContent).mockImplementationOnce(actual.parseStoredFileContent);
+    const elements = [{ id: 'saved', type: 'rectangle', x: 0, y: 0, width: 10, height: 10 }];
+    const appState = { zoom: 2.5, panX: -13, panY: 28 };
+    vi.mocked(db.file.findFirst).mockResolvedValueOnce({
+      id: 'file-1',
+      name: 'Saved board',
+      content: JSON.stringify({ elements, appState }),
+    } as never);
+
+    await expect(FileService.getFile('user-1', 'file-1')).resolves.toMatchObject({
+      content: elements,
+      appState,
+    });
+    expect(db.file.findFirst).toHaveBeenCalledWith({ where: { id: 'file-1', userId: 'user-1' } });
+  });
+
   describe('updateFile', () => {
     it('preserves an issued encrypted share snapshot when the owner edits', async () => {
       const { db } = await import('@dripl/db');

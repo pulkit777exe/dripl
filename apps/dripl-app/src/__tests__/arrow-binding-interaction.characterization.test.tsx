@@ -7,7 +7,7 @@ import { useCanvasPointerEvents } from '@/hooks/canvas/useCanvasPointerEvents';
 import { useCanvasStore } from '@/lib/store';
 
 /**
- * Characterization for arrow-binding coordinator orchestration before refactor.
+ * Characterization for arrow-binding interaction and orchestration.
  *
  * Pins the observable controller/hook behavior when bound shapes move, resize,
  * or rotate. These are the cross-module invariants the coordinator refactor must
@@ -194,7 +194,6 @@ function armRotate(
     interaction.rotating = true;
     interaction.historyPushed = false;
     interaction.rotateStartAngle = 0;
-    interaction.rotateInitialAngle = 0;
     interaction.rotateInitialEl = structuredClone(
       useCanvasStore.getState().elementsById.get(elementId)!
     );

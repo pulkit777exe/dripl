@@ -55,7 +55,7 @@ function sharedFile(id: string, name: string, userId: string | null): SharedFile
 }
 
 function pageOf(files: SharedFileSummary[], total: number, pageNumber = 1) {
-  return { files, total, page: pageNumber, limit: 20 };
+  return { files, total, page: pageNumber, limit: 20, nextCursor: null };
 }
 
 function renderShared(initial: Partial<SharedFilesInitialData> = {}) {

@@ -353,6 +353,16 @@ describe('/file/[id] — the stored content', () => {
    * theme, discarding how the owner had it set up. Asserted by reference, so a
    * copy-with-changes would also fail.
    */
+  it('uses the persisted viewport when the file API returns its usual bare content array', async () => {
+    const content = [{ id: 'e1', type: 'rectangle' }];
+    const appState = { zoom: 2.5, panX: 28, panY: -13 };
+    serverApiGet.mockResolvedValue(fileResponse({ content, appState }));
+
+    await renderPage();
+
+    expect(sentRoute().initialData).toEqual({ elements: content, appState });
+  });
+
   it('reads elements and appState from the current shape', async () => {
     const appState = { zoom: 2, panX: 40, panY: -12 };
     serverApiGet.mockResolvedValue(

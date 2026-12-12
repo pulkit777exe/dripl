@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useCanvasStore } from '@/lib/store';
+import { useCanvasStore, type ActiveTool } from '@/lib/store';
 import type { DriplElement } from '@dripl/common';
 
 /**
@@ -226,7 +226,7 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
     renderCanvas({ roomSlug: 'r' });
     await screen.findByTestId('canvas-layer-ui');
 
-    const cases: Array<[string, string]> = [
+    const cases: Array<[ActiveTool, string]> = [
       ['select', 'default'],
       ['hand', 'grab'],
       ['text', 'text'],
@@ -376,6 +376,7 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
 describe('RoughCanvas -> CanvasLayerUI interaction/flag wiring', () => {
   it('passes interaction flags, text input, cursor, marquee, eraser path', async () => {
     seed([], {
+      activeTool: 'eraser',
       isDrawing: true,
       isDragging: true,
       isResizing: true,

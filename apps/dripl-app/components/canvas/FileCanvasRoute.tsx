@@ -14,17 +14,14 @@ import { apiClient } from '@/lib/api';
 import { generateThumbnail } from '@/utils/export';
 import { HelpCircle, ShieldCheck } from 'lucide-react';
 import HelpModal from '@/components/canvas/HelpModal';
-import type { LocalCanvasState } from '@/utils/localCanvasStorage';
+import { readFileScene, storedFileSnapshot, type FileInitialData } from '@/lib/file-scene';
 
 const CommandPalette = dynamic(
   () => import('@/components/canvas/CommandPalette').then(m => m.CommandPalette),
   { ssr: false }
 );
 
-export type FileInitialData = {
-  elements: DriplElement[];
-  appState: Partial<LocalCanvasState> | null;
-};
+export type { FileInitialData } from '@/lib/file-scene';
 
 const AUTOSAVE_DEBOUNCE_MS = 800;
 const CONFLICT_MESSAGE =
@@ -41,8 +38,8 @@ type Viewport = { zoom: number; panX: number; panY: number };
 
 /**
  * The full autosave-relevant scene. The no-op comparison uses this so a pan or
- * zoom is a real change; conflict detection separately compares elements only,
- * because the viewport is not part of the server's conflict fence.
+ * zoom is a real change. Conflict detection compares the durable file document
+ * separately from the normalized editor state.
  */
 function sceneSnapshot(elements: DriplElement[], viewport: Viewport): string {
   return JSON.stringify({ elements, appState: viewport });
@@ -115,13 +112,15 @@ export function FileCanvasRoute({
   const sceneLoadedRef = useRef(false);
   const fileIdRef = useRef(fileId);
   fileIdRef.current = fileId;
+  const serverPropsRef = useRef({ fileName, updatedAt, initialData });
+  serverPropsRef.current = { fileName, updatedAt, initialData };
   const userRef = useRef(user);
   userRef.current = user;
   const saveErrorRef = useRef(saveError);
   saveErrorRef.current = saveError;
   const mountedRef = useRef(true);
 
-  const lastSavedElementsRef = useRef<string | null>(null);
+  const lastSavedFileRef = useRef<FileInitialData | null>(null);
   const lastSavedSnapshotRef = useRef<string | null>(null);
   const lastThumbnailElementsRef = useRef<string | null>(null);
   const observedElementsRef = useRef<DriplElement[] | null>(null);
@@ -156,23 +155,30 @@ export function FileCanvasRoute({
     store.clearHistory();
     store.clearSelection();
     store.setClipboard([]);
-    setFileMetadata(fileId, fileName);
+    store.setViewport(1, 0, 0);
+    setFileMetadata(fileId, serverPropsRef.current.fileName);
 
     observedElementsRef.current = null;
     observedViewportRef.current = null;
-    lastSavedElementsRef.current = null;
+    lastSavedFileRef.current = null;
     lastSavedSnapshotRef.current = null;
     lastThumbnailElementsRef.current = null;
     pendingSaveRef.current = false;
     editGenerationRef.current = 0;
     appliedGenerationRef.current = 0;
     inFlightRef.current = false;
-    fileUpdatedAtRef.current = updatedAt;
+    fileUpdatedAtRef.current = serverPropsRef.current.updatedAt;
     saveConflictRef.current = false;
     setSaveError(null);
 
     hydratedRef.current = true;
-  }, [fileId, fileName, setFileMetadata, updatedAt]);
+  }, [fileId, setFileMetadata]);
+
+  useEffect(() => {
+    // A metadata refresh can arrive without a new scene to hydrate. Keep
+    // the open canvas and its save baseline in that case.
+    setFileMetadata(fileId, fileName);
+  }, [fileId, fileName, setFileMetadata]);
 
   // Auth resolves after the server-rendered file has already mounted. Keep the
   // user stamp in its own effect so that a null -> user transition cannot run
@@ -203,12 +209,16 @@ export function FileCanvasRoute({
     const viewport: Viewport = { zoom: state.zoom, panX: state.panX, panY: state.panY };
     observedElementsRef.current = state.elements;
     observedViewportRef.current = viewport;
-    lastSavedElementsRef.current = JSON.stringify(state.elements);
+    const { initialData: loadedFile, updatedAt: loadedRevision } = serverPropsRef.current;
+    lastSavedFileRef.current = loadedFile;
+    fileUpdatedAtRef.current = loadedRevision;
     lastSavedSnapshotRef.current = sceneSnapshot(state.elements, viewport);
     lastThumbnailElementsRef.current = JSON.stringify(state.elements);
     editGenerationRef.current = 0;
     appliedGenerationRef.current = 0;
     pendingSaveRef.current = false;
+    saveConflictRef.current = false;
+    setSaveError(null);
     sceneLoadedRef.current = true;
   }, []);
 
@@ -301,7 +311,7 @@ export function FileCanvasRoute({
 
     const applySaved = (
       nextUpdatedAt: string,
-      elementsSaved: DriplElement[],
+      savedFile: FileInitialData,
       savedSnapshot: string,
       savedGeneration: number
     ) => {
@@ -319,35 +329,31 @@ export function FileCanvasRoute({
 
       appliedGenerationRef.current = savedGeneration;
       fileUpdatedAtRef.current = laterUpdatedAt(fileUpdatedAtRef.current, nextUpdatedAt);
-      lastSavedElementsRef.current = JSON.stringify(elementsSaved);
+      lastSavedFileRef.current = savedFile;
       lastSavedSnapshotRef.current = savedSnapshot;
 
       const latest = currentSnapshot();
       pendingSaveRef.current = latest !== null && latest !== savedSnapshot;
       setSaveError(null);
-      scheduleThumbnail(elementsSaved, savedGeneration);
+      scheduleThumbnail(savedFile.elements, savedGeneration);
     };
 
-    const saveContent = (
-      elements: DriplElement[],
-      appState: Viewport,
-      expectedUpdatedAt?: string
-    ) =>
+    const saveContent = (content: FileInitialData) =>
       apiClient.updateFile(saveFileId, {
-        content: { elements, appState },
-        expectedUpdatedAt,
+        content,
+        expectedUpdatedAt: fileUpdatedAtRef.current ?? undefined,
       });
 
     void (async () => {
       try {
-        const saved = await saveContent(
-          elementsToSave,
-          viewport,
-          fileUpdatedAtRef.current ?? undefined
-        );
+        const content = {
+          elements: elementsToSave,
+          appState: { ...lastSavedFileRef.current?.appState, ...viewport },
+        };
+        const saved = await saveContent(content);
         if (!isCurrentSave()) return;
         succeeded = true;
-        applySaved(saved.file.updatedAt, elementsToSave, snapshot, generation);
+        applySaved(saved.file.updatedAt, content, snapshot, generation);
       } catch (error) {
         if (!isCurrentSave()) return;
         const status =
@@ -363,11 +369,16 @@ export function FileCanvasRoute({
               fileUpdatedAtRef.current,
               latest.file.updatedAt
             );
-            const latestContent = JSON.stringify(elementsFromFileContent(latest.file.content));
+            const { elements, appState } = readFileScene(latest.file.content, latest.file.appState);
             // A retry is safe only when the server's scene still matches the
             // base we loaded. Otherwise a human must choose/rebase the two
             // scenes; silently overwriting either side is data loss.
-            if (latestContent === lastSavedElementsRef.current) {
+            const savedFile = lastSavedFileRef.current;
+            if (
+              elements &&
+              savedFile &&
+              storedFileSnapshot({ elements, appState }) === storedFileSnapshot(savedFile)
+            ) {
               // Retry the latest local state, not the snapshot the timer
               // captured: edits may have arrived while the 409 was being read.
               const retryState = useCanvasStore.getState();
@@ -389,14 +400,14 @@ export function FileCanvasRoute({
               // Use the freshest fence: a keepalive flush may have committed
               // after the `getFile` above and advanced it. The fetched
               // `latest.file.updatedAt` would then be a guaranteed 409.
-              const retried = await saveContent(
-                retryElements,
-                retryViewport,
-                fileUpdatedAtRef.current ?? undefined
-              );
+              const retryContent = {
+                elements: retryElements,
+                appState: { ...lastSavedFileRef.current?.appState, ...retryViewport },
+              };
+              const retried = await saveContent(retryContent);
               if (!isCurrentSave()) return;
               succeeded = true;
-              applySaved(retried.file.updatedAt, retryElements, retrySnapshot, retryGeneration);
+              applySaved(retried.file.updatedAt, retryContent, retrySnapshot, retryGeneration);
               return;
             }
             saveConflictRef.current = true;
@@ -479,12 +490,14 @@ export function FileCanvasRoute({
     }
 
     const body = {
-      content: { elements: state.elements, appState: viewport },
+      content: {
+        elements: state.elements,
+        appState: { ...lastSavedFileRef.current?.appState, ...viewport },
+      },
       expectedUpdatedAt: fileUpdatedAtRef.current ?? undefined,
     };
     const flushEpoch = saveEpochRef.current;
     const flushGeneration = editGenerationRef.current;
-    const flushElements = state.elements;
     const isCurrentFlush = () =>
       mountedRef.current && fileIdRef.current === saveFileId && saveEpochRef.current === flushEpoch;
 
@@ -514,7 +527,7 @@ export function FileCanvasRoute({
         }
         appliedGenerationRef.current = flushGeneration;
         fileUpdatedAtRef.current = result.file.updatedAt;
-        lastSavedElementsRef.current = JSON.stringify(flushElements);
+        lastSavedFileRef.current = body.content;
         lastSavedSnapshotRef.current = snapshot;
         const current = useCanvasStore.getState();
         const latest =
@@ -594,6 +607,7 @@ export function FileCanvasRoute({
         </div>
       )}
       <CanvasBootstrap
+        key={fileId}
         mode="file"
         initialData={{ elements: initialData.elements, appState: initialData.appState }}
         theme={effectiveTheme}
@@ -630,13 +644,4 @@ export function FileCanvasRoute({
       <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
     </div>
   );
-}
-
-function elementsFromFileContent(rawContent: unknown): DriplElement[] {
-  if (Array.isArray(rawContent)) return rawContent as DriplElement[];
-  if (rawContent && typeof rawContent === 'object') {
-    const content = rawContent as { elements?: unknown };
-    if (Array.isArray(content.elements)) return content.elements as DriplElement[];
-  }
-  return [];
 }

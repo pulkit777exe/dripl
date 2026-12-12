@@ -26,7 +26,7 @@ const dbMock = vi.hoisted(() => ({
 
 vi.mock('@dripl/db', () => ({ db: dbMock }));
 
-import { MAX_SCENE_ELEMENTS } from '@dripl/common';
+import { DriplElementSchema, MAX_SCENE_ELEMENTS } from '@dripl/common';
 import { getOrCreateRoom, rooms, saveTimeouts } from '../rooms';
 import { applyRemoteSceneMessage } from '../sceneCommit';
 import { deleteWithTombstone } from '../tombstones';
@@ -80,9 +80,11 @@ describe('applyRemoteSceneMessage', () => {
     // can publish here. An unparseable element must be discarded, not stored
     // into the authoritative copy and then persisted.
     const room = getOrCreateRoom('remote-bad');
-    expect(applyRemoteSceneMessage(room, { type: 'add_element', element: { nope: true } })).toEqual({
-      changed: false,
-    });
+    expect(applyRemoteSceneMessage(room, { type: 'add_element', element: { nope: true } })).toEqual(
+      {
+        changed: false,
+      }
+    );
     expect(room.elements.size).toBe(0);
     expect(room.dirty).toBe(false);
   });
@@ -137,7 +139,10 @@ describe('applyRemoteSceneMessage', () => {
       elements: [el('a'), el('b')],
     });
     expect(applied.changed).toBe(true);
-    expect(applied.delta).toEqual({ type: 'scene-delta', updated: [el('a'), el('b')] });
+    expect(applied.delta).toEqual({
+      type: 'scene-delta',
+      updated: [DriplElementSchema.parse(el('a')), DriplElementSchema.parse(el('b'))],
+    });
     expect(ids(room)).toEqual(['a', 'b']);
     expect(room.dirty).toBe(true);
     expect(room.mutationVersion).toBe(1);
@@ -148,7 +153,10 @@ describe('applyRemoteSceneMessage', () => {
     const room = getOrCreateRoom('remote-batch-single');
     const result = applyRemoteSceneMessage(room, { type: 'element-update', element: el('solo') });
     expect(result.changed).toBe(true);
-    expect(result.delta).toEqual({ type: 'scene-delta', updated: [el('solo')] });
+    expect(result.delta).toEqual({
+      type: 'scene-delta',
+      updated: [DriplElementSchema.parse(el('solo'))],
+    });
     expect(ids(room)).toEqual(['solo']);
   });
 
@@ -160,7 +168,10 @@ describe('applyRemoteSceneMessage', () => {
     room.elements.set('existing', el('existing', 5) as unknown as DriplElement);
     const result = applyRemoteSceneMessage(room, { type: 'scene-update', elements: [el('fresh')] });
     expect(result.changed).toBe(true);
-    expect(result.delta).toEqual({ type: 'scene-delta', added: [el('fresh')] });
+    expect(result.delta).toEqual({
+      type: 'scene-delta',
+      added: [DriplElementSchema.parse(el('fresh'))],
+    });
     expect(ids(room)).toEqual(['existing', 'fresh']);
   });
 

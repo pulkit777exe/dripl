@@ -141,6 +141,8 @@ function pointerEvent(
   } as unknown as React.PointerEvent<HTMLCanvasElement>;
 }
 
+type PointerProps = Parameters<typeof useCanvasPointerEvents>[0];
+
 interface Overrides {
   elements?: DriplElement[];
   readOnly?: boolean;
@@ -149,15 +151,15 @@ interface Overrides {
   lockElementsForGesture?: ReturnType<typeof vi.fn<(ids: Iterable<string>) => void>>;
   unlockElement?: ReturnType<typeof vi.fn<(id: string) => void>>;
   unlockGestureElements?: ReturnType<typeof vi.fn<() => void>>;
-  updateElementsTransient?: ReturnType<typeof vi.fn>;
-  updateElementTransient?: ReturnType<typeof vi.fn>;
-  updateElement?: ReturnType<typeof vi.fn>;
-  pushHistory?: ReturnType<typeof vi.fn>;
+  updateElementsTransient?: PointerProps['updateElementsTransient'];
+  updateElementTransient?: PointerProps['updateElementTransient'];
+  updateElement?: PointerProps['updateElement'];
+  pushHistory?: PointerProps['pushHistory'];
   finishDrawing?: ReturnType<typeof vi.fn<() => DriplElement | null>>;
-  startDrawing?: ReturnType<typeof vi.fn>;
-  updateDrawing?: ReturnType<typeof vi.fn>;
-  cancelDrawing?: ReturnType<typeof vi.fn>;
-  maybeRevertToSelectTool?: ReturnType<typeof vi.fn>;
+  startDrawing?: PointerProps['startDrawing'];
+  updateDrawing?: PointerProps['updateDrawing'];
+  cancelDrawing?: PointerProps['cancelDrawing'];
+  maybeRevertToSelectTool?: PointerProps['maybeRevertToSelectTool'];
 }
 
 function setup(overrides: Overrides = {}) {
@@ -421,7 +423,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(result.current.interactionRef.current.panning).toBe(false);
     expect(result.current.interactionRef.current.panStartClient).toBeNull();
   });
-});
+
   it('cancels an active eraser stroke without deleting hit elements (Escape semantics)', () => {
     // Eraser deletes on contact during the stroke; cancelActiveGesture is the
     // Escape/pointer-cancel rollback path and must drop the stroke, not erase.
@@ -654,6 +656,7 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
       const store = useCanvasStore.getState();
       return useCanvasPointerEvents({
         readOnly: false,
+        containerRef: { current: container },
         getCanvasCoordinates: (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY }),
         snapPointToGrid: (p: { x: number; y: number }) => p,
         broadcastCursor: vi.fn(),

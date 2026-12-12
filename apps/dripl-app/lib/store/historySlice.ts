@@ -3,12 +3,12 @@ import { invalidateElementCache } from '@dripl/element/staticScene';
 import type { CanvasStoreState, HistorySlice } from './types';
 import {
   cloneElements,
-  buildElementsById,
   pushPast,
   withHistoryBeforeMutation,
   commitPresentFromHistory,
   MAX_HISTORY,
 } from './helpers';
+import { sceneChange } from './sceneState';
 
 export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistorySlice> = set => ({
   past: [],
@@ -30,9 +30,7 @@ export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistoryS
       elements.forEach(element => invalidateElementCache(element.id));
 
       return {
-        elements,
-        elementsById: buildElementsById(elements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, elements),
         past: historyPayload.past,
         future: historyPayload.future,
       };
@@ -54,9 +52,7 @@ export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistoryS
       elements.forEach(element => invalidateElementCache(element.id));
 
       return {
-        elements,
-        elementsById: buildElementsById(elements),
-        spatialVersion: state.spatialVersion + 1,
+        ...sceneChange(state, elements),
         past: historyPayload.past,
         future: historyPayload.future,
       };

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
-import type { DriplElement } from '@dripl/common';
+import { DriplElementSchema, type DriplElement } from '@dripl/common';
 
 const dbMock = vi.hoisted(() => ({
   file: { findUnique: vi.fn(), updateManyAndReturn: vi.fn() },
@@ -10,7 +10,6 @@ const dbMock = vi.hoisted(() => ({
 vi.mock('@dripl/db', () => ({ db: dbMock }));
 
 import { getOrCreateRoom, rooms } from '../rooms';
-import { deleteWithTombstone } from '../tombstones';
 import {
   applyRemoteSceneMessage,
   commitLocalSceneCommand,
@@ -237,6 +236,8 @@ describe('sceneCommit', () => {
 
       const first = commitLocalSceneCommand(room, command, origin, mocks.ports);
       expect(first.status).toBe('accepted');
+      expect(mocks.markDirty).toHaveBeenCalledTimes(1);
+      const mutationVersion = room.mutationVersion;
 
       mocks.calls.length = 0;
       vi.clearAllMocks();
@@ -248,7 +249,7 @@ describe('sceneCommit', () => {
         timestamp: expect.any(Number),
       });
       expectNoEffects(mocks);
-      expect(room.mutationVersion).toBe(1);
+      expect(room.mutationVersion).toBe(mutationVersion);
     });
 
     it('preserves dedup-before-fence: stale no-change batch still consumes clientMsgId', () => {
@@ -303,7 +304,7 @@ describe('sceneCommit', () => {
 
       expect(result).toEqual({
         changed: true,
-        delta: { type: 'scene-delta', added: [el('a', 1)] },
+        delta: { type: 'scene-delta', added: [DriplElementSchema.parse(el('a', 1))] },
       });
       expect(markDirty).toHaveBeenCalledWith('rr1');
       expect(scheduleSave).toHaveBeenCalledWith('rr1');

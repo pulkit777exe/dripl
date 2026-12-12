@@ -127,13 +127,6 @@ function commitAccepted(
   return { status: 'accepted', changed: true, delta: compact };
 }
 
-function rejectReadOnly(origin: LocalSceneOrigin): CommitReceipt {
-  // Defense in depth: handlers should call first for grep-visible authz, but
-  // commit enforces before any mutation/effect.
-  origin.rejectReadOnlyMutation();
-  return { status: 'read-only', changed: false };
-}
-
 function rejectCapacity(origin: LocalSceneOrigin, ports: ResolvedPorts): CommitReceipt {
   ports.send(origin.ws, { type: 'error', message: sceneCapacityMessage() });
   return { status: 'capacity', changed: false };
