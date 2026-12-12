@@ -18,6 +18,10 @@
       "types": "./dist/origin.d.ts",
       "default": "./dist/origin.js"
     },
+    "./bff-client": {
+      "types": "./dist/bff-client.d.ts",
+      "default": "./dist/bff-client.js"
+    },
     "./encryption": {
       "types": "./dist/encryption/index.d.ts",
       "default": "./dist/encryption/index.js"
@@ -47,12 +51,11 @@
     "@dripl/typescript-config": "workspace:*",
     "@eslint/js": "^9.39.5",
     "@types/jsonwebtoken": "^9.0.10",
-    "@types/node": "^25.9.9",
-    "@types/pino": "^7.0.5",
+    "@types/node": "^25.9.13",
     "eslint": "^9.39.5",
     "pino-pretty": "^13.2.0",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^4.1.12"
   }
 }

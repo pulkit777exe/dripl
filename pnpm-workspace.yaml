@@ -4,7 +4,9 @@ packages:
   - 'tooling/*'
 
 allowBuilds:
+  '@prisma/engines': true
   '@sentry/cli': true
   core-js: true
+  esbuild: true
   prisma: true
   unrs-resolver: true

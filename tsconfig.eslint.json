@@ -5,7 +5,7 @@
   // ever staged. Extends the shared base rather than the root solution-style
   // `tsconfig.json`, which has `files: []` and exists only as an editor aid.
   // See tooling/eslint-config/index.js for the rest of the story.
-  "extends": "@dripl/typescript-config/tsconfig.json",
+  "extends": "./tooling/typescript-config/tsconfig.json",
   "include": ["scripts/**/*.ts"],
   "exclude": ["node_modules", "dist"],
   "compilerOptions": {
@@ -16,6 +16,7 @@
     "declarationMap": false,
     "sourceMap": false,
     "types": ["node"],
+    "baseUrl": ".",
     "paths": {
       "@dripl/common": ["packages/common/src/index.ts"],
       "@dripl/common/reconciliation": ["packages/common/src/reconciliation.ts"],

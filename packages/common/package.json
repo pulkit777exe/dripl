@@ -35,6 +35,10 @@
       "types": "./dist/cascade-delete.d.ts",
       "default": "./dist/cascade-delete.js"
     },
+    "./frame-membership": {
+      "types": "./dist/frame-membership.d.ts",
+      "default": "./dist/frame-membership.js"
+    },
     "./reconciliation": {
       "types": "./dist/reconciliation.d.ts",
       "default": "./dist/reconciliation.js"
@@ -53,7 +57,7 @@
     "eslint": "^9.39.5",
     "fast-check": "^3.23.2",
     "typescript": "^5.9.3",
-    "typescript-eslint": "^8.72.0",
+    "typescript-eslint": "^8.75.0",
     "vitest": "^4.1.12"
   },
   "dependencies": {
