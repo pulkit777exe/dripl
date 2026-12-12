@@ -174,6 +174,8 @@ describeMigration('migrations build a fresh database', () => {
     }
   });
 
+  // Spawns the Prisma CLI; on CI a cold start alone exceeds the 5 s default,
+  // so these two get the same budget as the hooks above.
   it('produces a schema that matches schema.prisma', async () => {
     // Prisma 7 dropped `--from-url`; the config file's datasource is the only
     // supported way to point at a live database, and DATABASE_URL in this
@@ -202,7 +204,7 @@ describeMigration('migrations build a fresh database', () => {
     // because dotenv prints its own banner there.
     expect(drift.status, `prisma migrate diff reported:\n${drift.stdout}\n${drift.stderr}`).toBe(0);
     expect(drift.stderr).not.toContain('Error');
-  });
+  }, 180_000);
 
   it('creates the tables, columns and indexes the schema declares', async () => {
     const client = new pg.Client({ connectionString: throwawayDatabaseUrl(), ssl: false });
@@ -381,7 +383,7 @@ describeMigration('legacy password-migration preflight', () => {
     expect(`${result.stdout}\n${result.stderr}`).toMatch(
       /not possible if the table is not empty|password/i
     );
-  });
+  }, 180_000);
 });
 
 /**
