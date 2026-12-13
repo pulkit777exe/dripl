@@ -32,6 +32,7 @@ test('persists a private drawing and revokes its open socket after sign-out', as
 
   const frames: RoomFrame[] = [];
   page.on('websocket', socket => {
+    if (new URL(socket.url()).pathname.startsWith('/_next/')) return;
     socket.on('framereceived', ({ payload }) => {
       frames.push(JSON.parse(payload.toString()) as RoomFrame);
     });

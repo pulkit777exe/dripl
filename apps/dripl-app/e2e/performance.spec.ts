@@ -1,4 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { DEFAULT_ZOOM_SETTINGS, wheelZoomFactor } from '../utils/zoomUtils';
 
 const writeStdout = (message: string): void => {
   process.stdout.write(`${message}\n`);
@@ -150,17 +151,18 @@ function describeStaticFrames(summary: StaticFrameSummary | null): string {
   );
 }
 
-async function layerInk(page: Page): Promise<Array<{ index: number; ink: number }>> {
+async function layerInk(page: Page): Promise<Array<{ layer: string; ink: number }>> {
   return page.evaluate(() =>
-    Array.from(document.querySelectorAll('canvas')).map((canvas, index) => {
+    Array.from(document.querySelectorAll<HTMLCanvasElement>('canvas[data-layer]')).map(canvas => {
+      const layer = canvas.dataset.layer ?? 'unknown';
       const ctx = canvas.getContext('2d');
-      if (!ctx) return { index, ink: -1 };
+      if (!ctx) return { layer, ink: -1 };
       const { width, height } = canvas;
-      if (!width || !height) return { index, ink: -1 };
+      if (!width || !height) return { layer, ink: -1 };
       const data = ctx.getImageData(0, 0, width, height).data;
       let ink = 0;
       for (let i = 3; i < data.length; i += 4) if ((data[i] ?? 0) > 8) ink += 1;
-      return { index, ink };
+      return { layer, ink };
     })
   );
 }
@@ -171,10 +173,6 @@ const SCENE_SIZES = (process.env.PERF_SCENE_SIZES ?? '1000,5000')
   .filter(value => Number.isInteger(value) && value > 0);
 
 const MAX_NEW_BITMAPS_PER_FRAME = 100;
-
-const MIN_ZOOM = 0.1;
-const ZOOM_FACTOR = 1.1;
-const ZOOM_OUT_FACTOR = 1 / ZOOM_FACTOR;
 
 function buildScene(): string {
   return JSON.stringify({
@@ -277,7 +275,7 @@ async function openSeededCanvas(page: Page, count: number): Promise<void> {
 }
 
 async function canvasBox(page: Page) {
-  const canvas = page.locator('canvas').last();
+  const canvas = page.locator('canvas[data-layer="interactive"]');
   await expect(canvas).toBeVisible();
   const box = await canvas.boundingBox();
   expect(box).not.toBeNull();
@@ -328,14 +326,14 @@ function describeSnapshot(snapshot: BrowserPerformanceSnapshot): string {
 
 async function zoomToFit(page: Page, centerX: number, centerY: number): Promise<void> {
   await page.mouse.move(centerX, centerY);
-  await page.keyboard.down('Control');
-  let zoom = 1;
-  while (zoom > MIN_ZOOM) {
-    await page.mouse.wheel(0, 120);
-    zoom *= ZOOM_OUT_FACTOR;
+  const wheelDelta = 120;
+  const steps = Math.ceil(
+    Math.log(DEFAULT_ZOOM_SETTINGS.minZoom) / Math.log(wheelZoomFactor(wheelDelta))
+  );
+  for (let step = 0; step < steps; step += 1) {
+    await page.mouse.wheel(0, wheelDelta);
     await page.waitForTimeout(40);
   }
-  await page.keyboard.up('Control');
   await page.waitForTimeout(250);
 }
 
@@ -466,13 +464,12 @@ test.describe('canvas performance evidence', () => {
             `\n    cache invalidations: ${invalidations}` +
             `\n    bitmap cache: entries=${bitmapCache.entries} ` +
             `bytes=${(bitmapCache.trackedBytes / (1024 * 1024)).toFixed(1)}MB` +
-            `\n    layer ink: ${ink.map(l => `#${l.index}=${l.ink}`).join(' ')}`
+            `\n    layer ink: ${ink.map(l => `${l.layer}=${l.ink}`).join(' ')}`
         );
 
         if (frameStats && frameStats.maxDrawn > 0) {
-          expect(ink[0]?.ink ?? -1, 'static layer blanked with a non-empty scene').toBeGreaterThan(
-            0
-          );
+          const staticInk = ink.find(sample => sample.layer === 'static')?.ink ?? -1;
+          expect(staticInk, 'static layer blanked with a non-empty scene').toBeGreaterThan(0);
         }
 
         if (frameStats) {
