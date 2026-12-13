@@ -10,7 +10,6 @@ import type { DriplElement } from '@dripl/common';
 
 import * as imageTools from '@/utils/tools/image';
 
-
 let uploadSpy: MockInstance<typeof imageTools.uploadImageToServer>;
 let loadSpy: MockInstance<typeof imageTools.loadImage>;
 
@@ -161,7 +160,7 @@ interface Overrides {
   maybeRevertToSelectTool?: ReturnType<typeof vi.fn<(tool: ActiveTool) => void>>;
 }
 
-function setup(readOnly = false, overrides: Overrides = {}) {
+function setup(readOnly = false, overrides: Overrides = {}, reactStrictMode = false) {
   const elements = overrides.elements ?? [];
   seed(elements);
   const store = useCanvasStore.getState();
@@ -193,7 +192,7 @@ function setup(readOnly = false, overrides: Overrides = {}) {
     applyFrameGrouping: overrides.applyFrameGrouping ?? vi.fn(),
     spatialIndex: spatialIndexFor(elements),
   };
-  return { ...renderHook(() => useCanvasPointerEvents(props)), props };
+  return { ...renderHook(() => useCanvasPointerEvents(props), { reactStrictMode }), props };
 }
 
 beforeEach(() => {
@@ -877,7 +876,7 @@ describe('image tool', () => {
     });
     const inputs = captureFileInput();
     const maybeRevertToSelectTool = vi.fn<(tool: ActiveTool) => void>();
-    const { result } = setup(false, { maybeRevertToSelectTool });
+    const { result } = setup(false, { maybeRevertToSelectTool }, true);
     useCanvasStore.setState({ activeTool: 'image' });
 
     act(() => {
@@ -913,6 +912,39 @@ describe('image tool', () => {
       result.current.handlePointerDown(pointerEvent(300, 200));
     });
     await choose(inputs[0]!, new File(['x'], 'pick.png', { type: 'image/png' }));
+
+    expect(useCanvasStore.getState().elements).toHaveLength(0);
+  });
+
+  it('ignores an upload from before the controller resumed', async () => {
+    let finishUpload!: (url: string) => void;
+    uploadSpy.mockReturnValue(
+      new Promise(resolve => {
+        finishUpload = resolve;
+      })
+    );
+    loadSpy.mockResolvedValue({
+      src: 'https://cdn.example/old.png',
+      naturalWidth: 10,
+      naturalHeight: 10,
+      displayWidth: 10,
+      displayHeight: 10,
+    });
+    const inputs = captureFileInput();
+    const { result } = setup();
+    useCanvasStore.setState({ activeTool: 'image' });
+
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(300, 200));
+    });
+    const pending = choose(inputs[0]!, new File(['x'], 'old.png', { type: 'image/png' }));
+    expect(uploadSpy).toHaveBeenCalledOnce();
+    act(() => {
+      result.current.controller.dispose();
+      result.current.controller.resume();
+    });
+    finishUpload('https://cdn.example/old.png');
+    await pending;
 
     expect(useCanvasStore.getState().elements).toHaveLength(0);
   });
@@ -954,7 +986,10 @@ describe('frame hand-off', () => {
   it('drags a selected frame and its children together', () => {
     const frame = element('frame', { type: 'frame', x: 0, y: 0, width: 400, height: 400 });
     const child = rect('child', 40, 40, { frameId: frame.id });
-    const { result } = setup(false, { elements: [frame, child], getElementsAtPosition: () => [frame] });
+    const { result } = setup(false, {
+      elements: [frame, child],
+      getElementsAtPosition: () => [frame],
+    });
 
     act(() => {
       result.current.handlePointerDown(pointerEvent(0, 0));
@@ -970,7 +1005,10 @@ describe('frame hand-off', () => {
   it('detaches an independently dragged child on release and restores membership on undo', () => {
     const frame = element('frame', { type: 'frame', x: 0, y: 0, width: 400, height: 400 });
     const child = rect('child', 40, 40, { frameId: frame.id, groupId: 'independent' });
-    const { result } = setup(false, { elements: [frame, child], getElementsAtPosition: () => [child] });
+    const { result } = setup(false, {
+      elements: [frame, child],
+      getElementsAtPosition: () => [child],
+    });
 
     act(() => {
       result.current.handlePointerDown(pointerEvent(40, 40));
@@ -982,10 +1020,17 @@ describe('frame hand-off', () => {
     const after = useCanvasStore.getState();
     expect(after.selectedIds).toEqual(new Set([child.id]));
     expect(after.elementsById.get('frame')?.x).toBe(0);
-    expect(after.elementsById.get('child')).toMatchObject({ x: 440, frameId: undefined, groupId: 'independent' });
+    expect(after.elementsById.get('child')).toMatchObject({
+      x: 440,
+      frameId: undefined,
+      groupId: 'independent',
+    });
 
     act(() => useCanvasStore.getState().undo());
-    expect(useCanvasStore.getState().elementsById.get('child')).toMatchObject({ x: 40, frameId: frame.id });
+    expect(useCanvasStore.getState().elementsById.get('child')).toMatchObject({
+      x: 40,
+      frameId: frame.id,
+    });
   });
 
   it('hands a finished frame to the grouping pass and nothing else', () => {

@@ -274,8 +274,10 @@ export function useCanvasPointerEvents({
   controllerRef.current.updateDeps(depsRef.current);
 
   useEffect(() => {
+    const controller = controllerRef.current;
+    controller?.resume();
     return () => {
-      controllerRef.current?.dispose();
+      controller?.dispose();
     };
   }, []);
 

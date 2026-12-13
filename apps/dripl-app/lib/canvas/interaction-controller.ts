@@ -364,6 +364,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     this.rollbackHistory = null;
   }
   private disposed = false;
+  private lifecycleVersion = 0;
   private touchNavigation = false;
   private activePenId: number | null = null;
 
@@ -549,12 +550,15 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const { x, y } = this.deps.getCanvasCoordinates(e);
     const files = Array.from(e.dataTransfer.files);
 
+    const lifecycleVersion = this.lifecycleVersion;
     await dropImageFiles(files, { x, y }, {
       uploadImage: (file) => this.deps.assets.uploadImage(file),
       loadImageDims: (src, maxSize) => this.deps.assets.loadImageDims(src, maxSize),
       makeId: () => this.deps.assets.makeId(),
       onElement: element => {
-        if (!this.disposed && !this.deps.readOnly) this.deps.addElement(element);
+        if (!this.disposed && this.lifecycleVersion === lifecycleVersion && !this.deps.readOnly) {
+          this.deps.addElement(element);
+        }
       },
       onError: (error) => {
         logError('Failed to add image to canvas:', error);
@@ -706,6 +710,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (currentTool === 'image') {
+      const lifecycleVersion = this.lifecycleVersion;
       const input = document.createElement('input');
       input.type = 'file';
       input.accept = 'image/*';
@@ -732,7 +737,9 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
               opacity: 1,
               src: imageUrl,
             } as DriplElement;
-            if (this.disposed || this.deps.readOnly) return;
+            if (this.disposed || this.lifecycleVersion !== lifecycleVersion || this.deps.readOnly) {
+              return;
+            }
             this.deps.addElement(element);
             if (this.deps.store.getSnapshot().activeTool === 'image') {
               this.deps.maybeRevertToSelectTool('image');
@@ -1599,9 +1606,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (canvas) canvas.setPointerCapture(e.pointerId);
   };
 
+  resume(): void {
+    this.disposed = false;
+  }
+
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.lifecycleVersion += 1;
     if (this.eraserFlushId !== null && this.deps.env.hasAnimationFrame()) {
       this.deps.env.cancelFrame(this.eraserFlushId);
     }
