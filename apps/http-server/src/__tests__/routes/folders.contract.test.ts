@@ -7,6 +7,7 @@ vi.mock('@dripl/db', async () => {
 
 import { db } from '@dripl/db';
 import { foldersRouter } from '../../routes/folders';
+import { FolderService } from '../../services/folderService';
 import {
   buildApp,
   del,
@@ -274,33 +275,23 @@ describe('DELETE /api/folders/:id', () => {
     });
   });
 
-  it('maps a too-deep hierarchy to 409 FOLDER_HIERARCHY_TOO_DEEP', async () => {
-    const { MAX_FOLDER_DEPTH } = await import('../../services/folderService');
-    fakeDb().seed('folder', {
-      id: 'child',
-      userId: OWNER_ID,
-      name: 'Child',
-      parentId: FOLDER_ID,
+  it('maps a too-deep hierarchy to 409 FOLDER_HIERARCHY_TOO_DEEP', async ({ onTestFinished }) => {
+    const deleteFolder = vi
+      .spyOn(FolderService, 'deleteFolderCascade')
+      .mockResolvedValueOnce({ kind: 'too_deep' });
+    onTestFinished(() => {
+      deleteFolder.mockRestore();
     });
-    for (let depth = 0; depth <= MAX_FOLDER_DEPTH; depth += 1) {
-      fakeDb().seed('folder', {
-        id: `deep-${depth}`,
-        userId: OWNER_ID,
-        name: `Deep ${depth}`,
-        parentId: depth === 0 ? 'child' : `deep-${depth - 1}`,
-      });
-    }
 
     const response = await del(app, `/api/folders/${FOLDER_ID}`, OWNER_ID);
 
+    expect(deleteFolder).toHaveBeenCalledExactlyOnceWith(OWNER_ID, FOLDER_ID);
     expect(response.status).toBe(409);
     expect(response.body).toEqual({
       error: 'FOLDER_HIERARCHY_TOO_DEEP',
       message: 'Folder hierarchy is too deep to delete safely',
       statusCode: 409,
     });
-    expect(rowOf(FOLDER_ID)).toBeDefined();
-    expect(fakeDb().rows('file')).toHaveLength(0);
   });
 
   it('answers 500 when the service throws', async () => {

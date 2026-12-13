@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { FolderService } from '../../services/folderService';
+import { FolderService, MAX_FOLDER_DEPTH } from '../../services/folderService';
 import { db } from '@dripl/db';
 
 vi.mock('@dripl/db', () => ({
@@ -22,7 +22,7 @@ const folder = (id: string, parentId: string | null = null) => ({ id, parentId }
 
 describe('FolderService', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   describe('assertParentFolder', () => {
@@ -117,6 +117,26 @@ describe('FolderService', () => {
   });
 
   describe('deleteFolderCascade', () => {
+    function mockFolderChain(levels: number): string[] {
+      const folderIds = Array.from({ length: levels }, (_, index) => `folder-${index}`);
+      const childByParent = new Map(
+        folderIds.slice(1).map((child, index) => [folderIds[index]!, { id: child }])
+      );
+      vi.mocked(db.folder.findFirst).mockResolvedValue({ id: folderIds[0] } as never);
+      vi.mocked(db.folder.findMany).mockImplementation(({ where } = {}) => {
+        const parent = where?.parentId;
+        if (!parent || typeof parent !== 'object' || !Array.isArray(parent.in)) {
+          throw new Error('Expected a parentId frontier for the folder lookup');
+        }
+        const children = parent.in.flatMap(id => {
+          const child = childByParent.get(id);
+          return child ? [child] : [];
+        });
+        return Promise.resolve(children) as never;
+      });
+      return folderIds;
+    }
+
     it('returns not_found without touching the database', async () => {
       vi.mocked(db.folder.findFirst).mockResolvedValue(null);
       const result = await FolderService.deleteFolderCascade('u', 'a');
@@ -136,6 +156,32 @@ describe('FolderService', () => {
       expect(db.$transaction).toHaveBeenCalledOnce();
       const ops = vi.mocked(db.$transaction).mock.calls[0]?.[0];
       expect(ops).toHaveLength(2);
+    });
+
+    it('deletes every folder when the hierarchy reaches the depth limit', async () => {
+      const ids = mockFolderChain(MAX_FOLDER_DEPTH);
+
+      await expect(FolderService.deleteFolderCascade('u', ids[0]!)).resolves.toEqual({
+        kind: 'ok',
+      });
+      expect(db.folder.deleteMany).toHaveBeenCalledExactlyOnceWith({
+        where: { userId: 'u', id: { in: ids } },
+      });
+      expect(db.file.deleteMany).toHaveBeenCalledExactlyOnceWith({
+        where: { userId: 'u', folderId: { in: ids } },
+      });
+      expect(db.$transaction).toHaveBeenCalledOnce();
+    });
+
+    it('refuses a hierarchy one level beyond the limit without deleting anything', async () => {
+      const ids = mockFolderChain(MAX_FOLDER_DEPTH + 1);
+
+      await expect(FolderService.deleteFolderCascade('u', ids[0]!)).resolves.toEqual({
+        kind: 'too_deep',
+      });
+      expect(db.folder.deleteMany).not.toHaveBeenCalled();
+      expect(db.file.deleteMany).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
     });
   });
 });

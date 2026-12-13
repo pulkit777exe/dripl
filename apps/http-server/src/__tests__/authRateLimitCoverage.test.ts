@@ -1,4 +1,3 @@
-
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -33,7 +32,15 @@ describe('AUTH_RATE_LIMITED_PATHS accounts for every credential-guessing route',
 
   it('leaves no unauthenticated POST on authRouter uncovered except logout', () => {
     for (const layer of authRouter.stack) {
-      const route = (layer as unknown as { route?: { path?: string; methods?: Record<string, boolean>; stack?: Array<{ name?: string; handle?: { name?: string } }> } }).route;
+      const route = (
+        layer as unknown as {
+          route?: {
+            path?: string;
+            methods?: Record<string, boolean>;
+            stack?: Array<{ name?: string; handle?: { name?: string } }>;
+          };
+        }
+      ).route;
       if (!route || !route.methods?.post) continue;
       const full = `/api/auth${route.path}`;
       const carriesOwnAuth = (route.stack ?? []).some(
@@ -49,18 +56,8 @@ describe('AUTH_RATE_LIMITED_PATHS accounts for every credential-guessing route',
   });
 });
 
-const PROBES: ReadonlyArray<readonly [path: string, body: Record<string, unknown>]> = [
-  ['/api/auth/login', { email: 'probe-login@example.test', password: 'wrong' }],
-  ['/api/auth/register', { email: 'probe-register@example.test', password: 'password123' }],
-  ['/api/auth/forgot-password', { email: 'probe-forgot@example.test' }],
-  ['/api/auth/reset-password', { token: 'probe-token', password: 'password123' }],
-  ['/api/auth/verify-email', { token: 'probe-token' }],
-  ['/api/auth/resend-verification', { email: 'probe-resend@example.test' }],
-  ['/api/auth/google', { token: 'probe-token' }],
-];
-
 describe('the composed app throttles every listed route', () => {
-  for (const [path, body] of PROBES) {
+  for (const path of EXPECTED_PATHS) {
     it(`answers 429 on the 11th rapid POST to ${path}`, async () => {
       vi.resetModules();
       const { createApp } = await import('../app');
@@ -72,9 +69,9 @@ describe('the composed app throttles every listed route', () => {
           .post(path)
           .set('Cookie', [`csrf-token=${CSRF_TOKEN}`])
           .set('x-csrf-token', CSRF_TOKEN)
-          .send(body);
+          .send({});
         if (attempt < 10) {
-          expect(response.status, `attempt ${attempt + 1} to ${path}`).not.toBe(429);
+          expect(response.status, `attempt ${attempt + 1} to ${path}`).toBe(400);
         } else {
           eleventh = response;
         }

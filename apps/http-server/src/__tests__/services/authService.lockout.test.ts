@@ -15,7 +15,7 @@ import { db } from '@dripl/db';
 import { hashToken } from '../../lib/tokenHash';
 import { AuthService } from '../../services/authService';
 
-const HASH = bcrypt.hashSync('correct-horse-battery', 4);
+const HASH = 'stored-password-hash';
 const PASSWORD = 'correct-horse-battery';
 const WRONG = 'not-the-password';
 
@@ -49,6 +49,7 @@ let compare: ReturnType<typeof vi.spyOn>;
 beforeEach(() => {
   vi.useFakeTimers();
   compare = vi.spyOn(bcrypt, 'compare');
+  compare.mockResolvedValue(false);
 });
 
 afterEach(() => {
@@ -174,13 +175,18 @@ describe('an address that cannot log in is never counted as an attempt', () => {
     expect(compare).toHaveBeenCalledTimes(8);
 
     everyAddressIsAnAccount();
-    compare.mockResolvedValue(false);
-    const real = freshAddress();
     const answers = [];
     for (let attempt = 0; attempt < 6; attempt += 1) {
-      answers.push((await AuthService.login(real, WRONG)).type);
+      answers.push((await AuthService.login(unknown, WRONG)).type);
     }
-    expect(answers.at(-1)).toBe('account_locked');
+    expect(answers).toEqual([
+      'invalid_password',
+      'invalid_password',
+      'invalid_password',
+      'invalid_password',
+      'invalid_password',
+      'account_locked',
+    ]);
   });
 
   it('does not count an unverified account', async () => {
@@ -194,6 +200,12 @@ describe('an address that cannot log in is never counted as an attempt', () => {
     }
 
     expect(compare).toHaveBeenCalledTimes(8);
+
+    vi.mocked(db.user.findUnique).mockResolvedValue(
+      accountRow({ id: 'user-unverified', email: address, emailVerified: true })
+    );
+    compare.mockResolvedValue(true);
+    expect(await AuthService.login(address, PASSWORD)).toMatchObject({ type: 'success' });
   });
 });
 
