@@ -82,6 +82,7 @@ function rect(overrides: Partial<DriplElement> = {}): DriplElement {
 
 beforeEach(() => {
   resetElementBitmapCacheForTest();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(tolerantContext);
 });
 
 afterEach(() => {
@@ -98,14 +99,14 @@ describe('viewport culling', () => {
         coord(10, 300),
         coord(-Math.PI, Math.PI),
         fc.constantFrom(0.25, 0.5, 1, 2, 4),
-        (_x, _y, width, height, angle, zoom) => {
-          const viewport: StaticSceneViewport = { x: 0, y: 0, width: 800, height: 600, zoom };
+        (x, y, width, height, angle, zoom) => {
+          const viewport: StaticSceneViewport = { x, y, width: 800, height: 600, zoom };
           const worldLeft = -viewport.x / zoom;
           const worldTop = -viewport.y / zoom;
           const element = rect({ x: worldLeft + 60, y: worldTop + 60, width, height, angle });
 
           const stats = renderFrame([element], viewport);
-          expect(stats.candidates).toBe(1);
+          expect(stats).toMatchObject({ candidates: 1, elementsDrawn: 1 });
         }
       ),
       { numRuns: 300 }
@@ -336,6 +337,10 @@ describe('grid rendering', () => {
 });
 
 describe('frame stats honesty', () => {
+  beforeEach(() => {
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null);
+  });
+
   it('reports only the timing phases that actually ran', () => {
     let captured: StaticSceneFrameStats | null = null;
     renderStaticScene(hostCanvas(), [rect()], VIEWPORT, {

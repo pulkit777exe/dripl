@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DriplElement } from '@dripl/common';
 import { createMockCanvasContext } from '@dripl/test-utils';
 
@@ -95,6 +95,13 @@ const member = () =>
 
 beforeEach(() => {
   resetElementBitmapCacheForTest();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
+    () => recordingContext().ctx
+  );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 describe('frame clipping', () => {
