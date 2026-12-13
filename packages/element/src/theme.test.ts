@@ -73,8 +73,6 @@ describe('removeDarkModeFilter', () => {
   });
 
   it('recovers chromatic colors as far as clipping permits', () => {
-    // Excalidraw's reverse filter is an approximation: the forward matrix
-    // clips channels, so a saturated color cannot be recovered exactly.
     expect(removeDarkModeFilter(applyDarkModeFilter('#ff0000', 'dark'))).toBe('#b73636');
     expect(removeDarkModeFilter(applyDarkModeFilter('#00ff00', 'dark'))).toBe('#27cd27');
     expect(removeDarkModeFilter(applyDarkModeFilter('#0000ff', 'dark'))).toBe('#1d1d57');

@@ -10,17 +10,6 @@ import {
 } from '@/utils/export/normalize';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * The import normalizer: the boundary where an untrusted `.dripl` payload becomes a
- * live canvas element.
- *
- * Every branch here either rejects something or substitutes a default, so the tests are
- * written as "this input is refused" and "this input yields this default" rather than
- * as round-trip snapshots. A snapshot would pass for a payload that happened to be
- * normalized wrongly in the same way the fixture was built.
- */
-
-/** A minimal valid rectangle, so each test can vary exactly one field. */
 const rect = (over: Record<string, unknown> = {}) => ({
   id: 'e1',
   type: 'rectangle',
@@ -37,8 +26,6 @@ const imported = (over: Record<string, unknown> = {}, files: Record<string, unkn
 describe('isJsonRecord', () => {
   it('accepts a plain object and rejects the look-alikes', () => {
     expect(isJsonRecord({})).toBe(true);
-    // An array is an object, and a null-typed value would throw on property access
-    // downstream, so both must be excluded.
     expect(isJsonRecord([])).toBe(false);
     expect(isJsonRecord(null)).toBe(false);
     expect(isJsonRecord('x')).toBe(false);
@@ -54,13 +41,6 @@ describe('finiteNumber', () => {
     expect(finiteNumber('7', 0)).toBe(7);
   });
 
-  /**
-   * `finiteNumber` is `Number(value)` guarded by `Number.isFinite`, so whether the
-   * fallback applies is decided entirely by `Number()`'s coercion rules. Spelled out as
-   * an explicit table rather than `it.each` of bare values, because `it.each` spreads an
-   * array argument into separate parameters -- a `[]` case silently becomes a
-   * zero-argument case and asserts against `undefined` instead of `[]`.
-   */
   it.each([
     { input: Number.NaN, expected: -1, why: 'NaN is not finite' },
     { input: Number.POSITIVE_INFINITY, expected: -1, why: 'infinity is not finite' },
@@ -69,9 +49,6 @@ describe('finiteNumber', () => {
     { input: undefined, expected: -1, why: 'Number(undefined) is NaN' },
     { input: {}, expected: -1, why: 'Number({}) is NaN' },
     { input: [1, 2], expected: -1, why: "'1,2' is unparseable" },
-    // The coercions below all look like they should fall back and do not. Recorded
-    // because a null or empty-array geometry field becomes a real number rather than
-    // the default the caller asked for.
     { input: null, expected: 0, why: 'Number(null) is 0' },
     { input: false, expected: 0, why: 'Number(false) is 0' },
     { input: [], expected: 0, why: "[].toString() is '', so 0" },
@@ -84,9 +61,6 @@ describe('finiteNumber', () => {
   });
 
   it('throws for a Symbol, because Number() does', () => {
-    // Not a fallback case: `Number(symbol)` raises a TypeError rather than returning
-    // NaN, so it propagates out of normalization instead of degrading. Recorded so the
-    // boundary between "falls back" and "throws" is explicit.
     expect(() => finiteNumber(Symbol('x'), -1)).toThrow(TypeError);
   });
 });
@@ -127,8 +101,6 @@ describe('normalizePoints', () => {
   });
 
   it('rejects a point with a non-finite coordinate', () => {
-    // `finiteNumber(x, NaN)` makes the sentinel indistinguishable from a real NaN, so
-    // this is the only thing standing between a NaN coordinate and the canvas.
     expect(
       normalizePoints(
         [
@@ -159,7 +131,6 @@ describe('normalizePoints', () => {
   });
 
   it('rejects an absurdly long point list', () => {
-    // The cap exists so a hostile file cannot allocate without bound on import.
     const many = Array.from({ length: 20_001 }, () => [0, 0]);
     expect(normalizePoints(many, 1)).toBeNull();
   });
@@ -176,8 +147,6 @@ describe('isSafeImageSource', () => {
   });
 
   it('rejects a protocol-relative path', () => {
-    // `//evil.example/x.png` is not a path, it is a host. Allowing it would let an
-    // imported file point an <img> at an attacker's server.
     expect(isSafeImageSource('//evil.example/x.png')).toBe(false);
   });
 
@@ -247,13 +216,9 @@ describe('normalizeImportedElement — rejection', () => {
   });
 
   it('rejects a linear element with no usable points', () => {
-    // A line or arrow without points renders as nothing but still occupies the scene,
-    // so it is refused at the boundary instead.
     expect(imported({ type: 'line', points: undefined })).toBeNull();
     expect(imported({ type: 'line', points: [] })).toBeNull();
     expect(imported({ type: 'arrow', points: 'nope' })).toBeNull();
-    // freedraw and path need only one point; line and arrow need a segment, so those
-    // are the ones refused for having a single point.
     expect(imported({ type: 'freedraw', points: [[0, 0]] })).not.toBeNull();
     expect(imported({ type: 'path', points: [[0, 0]] })).not.toBeNull();
     expect(imported({ type: 'line', points: [[0, 0]] })).toBeNull();
@@ -276,14 +241,11 @@ describe('normalizeImportedElement — defaults', () => {
     expect(out).not.toBeNull();
     expect(out!.x).toBe(0);
     expect(out!.y).toBe(0);
-    // Width and height are clamped at zero rather than left negative.
     expect(out!.width).toBe(0);
     expect(out!.height).toBe(100);
   });
 
   it('gives a line a 1px default extent instead of 100px', () => {
-    // `width`/`height` must be omitted: the 1-vs-100 default only applies to a missing
-    // value, so passing the base rectangle's 20x30 would never reach it.
     const out = normalizeImportedElement(
       {
         id: 'e1',
@@ -316,7 +278,6 @@ describe('normalizeImportedElement — defaults', () => {
     const b = imported({});
     expect(a!.id).toBeTruthy();
     expect(b!.id).toBeTruthy();
-    // Two imports of the same idless payload must not collide in one scene.
     expect(a!.id).not.toBe(b!.id);
   });
 
@@ -395,8 +356,6 @@ describe('normalizeImportedElement — legacy field names', () => {
 
 describe('normalizeImportedElement — bound elements', () => {
   it('keeps only arrow and text bindings', () => {
-    // A bound element of any other type is meaningless to the renderer, and importing
-    // it would leave a dangling reference in the scene graph.
     const out = imported({
       boundElements: [
         { id: 'b1', type: 'arrow' },
@@ -446,10 +405,6 @@ describe('normalizeImportedElement — arrows', () => {
     expect(arrow({ arrowStyle: 'curved', elbowed: true })!.arrowStyle).toBe('curved');
   });
 
-  // Arrowhead values come from a closed enum in `@dripl/common`
-  // (`triangle | dot | bar | diamond | none`). A fixture using anything else is rejected
-  // by `ElementSchema` at the very end of normalization, so the whole element comes back
-  // null and the assertion never runs.
   it('builds arrowHeads from the legacy start/end fields', () => {
     expect(arrow({ startArrowhead: 'triangle', endArrowhead: 'bar' })!.arrowHeads).toEqual({
       start: 'triangle',
@@ -468,8 +423,6 @@ describe('normalizeImportedElement — arrows', () => {
   });
 
   it('rejects an arrowhead value outside the schema enum', () => {
-    // The legacy field is not validated before being copied, so a bad value is caught
-    // only by the final schema parse -- which discards the entire element.
     expect(arrow({ startArrowhead: 'arrow' })).toBeNull();
   });
 
@@ -552,7 +505,6 @@ describe('normalizeImportedElement — images', () => {
   it('mirrors a data-URL src into dataUrl', () => {
     const out = imported({ type: 'image', src: 'data:image/png;base64,AAAA' });
     expect(out!.src).toBe('data:image/png;base64,AAAA');
-    // Both spellings set, because the renderer and the uploader read different ones.
     expect(out!.dataUrl).toBe('data:image/png;base64,AAAA');
   });
 

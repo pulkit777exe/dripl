@@ -144,9 +144,6 @@ export function ExtraToolsDropdown({
         menu?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not([disabled])') ?? []
       );
 
-    // Move focus into the menu when it is opened from the keyboard. The menu
-    // remains a small, predictable roving-focus surface rather than leaving
-    // focus on the trigger behind the popover.
     getItems()[0]?.focus();
 
     const handleMenuKeyDown = (event: KeyboardEvent) => {
@@ -256,7 +253,6 @@ export function ExtraToolsDropdown({
   };
 
   const handleEmbedSubmit = (url: string, title?: string) => {
-    // Store the URL and title in the canvas store for the embed tool
     const store = useCanvasStore.getState();
     store.setPendingEmbed?.(url, title);
     setActiveTool('embed');

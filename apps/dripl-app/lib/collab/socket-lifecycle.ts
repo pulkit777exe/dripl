@@ -12,14 +12,6 @@ interface Ref<T> {
   current: T;
 }
 
-/**
- * Socket open/close lifecycle — extracted from `useCollaboration`.
- *
- * The hook owns refs, timers, and the `connect()` recursion; everything
- * decided at open/close time lives here as functions over an explicit
- * context, so reconnect/backoff/heartbeat behavior is unit-testable
- * without mocked sockets driving the full hook.
- */
 export interface SocketLifecycleContext {
   roomId: string;
   wsRef: Ref<WebSocket | null>;
@@ -40,9 +32,7 @@ export interface SocketLifecycleContext {
   clearElementLocks: () => void;
   send: (message: ClientMessage) => void;
   flushElementBroadcast: () => void;
-  /** True while this socket is still the live one (not disposed/superseded). */
   isCurrentSocket: (ws: WebSocket) => boolean;
-  /** Schedule `connect()` after the backoff delay. */
   scheduleReconnect: (delayMs: number) => void;
 }
 
@@ -57,8 +47,6 @@ function startHeartbeat(ws: WebSocket, ctx: SocketLifecycleContext): void {
   stopHeartbeat(ctx);
   ctx.heartbeatTimerRef.current = window.setInterval(() => {
     ctx.send({ type: 'ping' });
-    // Healing tick (frontend-only, protocol-compatible): see
-    // lib/collab/healing.ts. Best-effort; the next tick retries.
     try {
       if (!ctx.isCurrentSocket(ws)) return;
       if (ws.readyState !== WebSocket.OPEN) return;
@@ -75,12 +63,11 @@ function startHeartbeat(ws: WebSocket, ctx: SocketLifecycleContext): void {
         ctx.flushElementBroadcast();
       }
     } catch {
-      // Healing is best-effort; the next tick retries.
+      /* ignore bad frame */
     }
   }, HEARTBEAT_INTERVAL_MS);
 }
 
-/** Wire a freshly opened socket: request admission and start heartbeat. */
 export function handleSocketOpen(ws: WebSocket, ctx: SocketLifecycleContext): void {
   if (!ctx.isCurrentSocket(ws)) {
     ws.close();
@@ -96,14 +83,9 @@ export function handleSocketOpen(ws: WebSocket, ctx: SocketLifecycleContext): vo
     color: ctx.colorRef.current,
   });
 
-  // Scene messages are replayed only after the server has acknowledged
-  // the join with `sync_room_state`. Sending them immediately after the
-  // join frame races the server's async authorization/load handler and
-  // can silently drop offline edits.
   startHeartbeat(ws, ctx);
 }
 
-/** Handle a socket close: deny, give up, or back off and reconnect. */
 export function handleSocketClose(ws: WebSocket, code: number, ctx: SocketLifecycleContext): void {
   if (ctx.wsRef.current !== ws) return;
   if (code === ACCESS_DENIED_CLOSE_CODE) {

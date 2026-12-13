@@ -21,11 +21,6 @@ function openHelp() {
   return { ...utils, onClose };
 }
 
-/**
- * Resolve a shortcut as written in the help modal. The key may itself be `+`
- * or `-`, so the trailing key is taken as the text after the last modifier
- * separator rather than by splitting on every `+`.
- */
 function resolveHelpShortcut(shortcut: string) {
   const lower = shortcut.toLowerCase();
   const cmdOrCtrl = /\bctrl\b/.test(lower);
@@ -34,7 +29,6 @@ function resolveHelpShortcut(shortcut: string) {
 
   let key = lower.trim();
   key = key.replace(/\b(ctrl|shift|cmd|meta|alt)\s*\+?\s*/g, '').trim();
-  // "Ctrl + +" leaves a trailing '+' as the key itself.
   if (key === '+' || key === '-' || key === '=' || key === '_') {
     key = shortcut.trim().slice(-1);
   }
@@ -93,8 +87,6 @@ describe('HelpModal', () => {
     fireEvent.click(document.querySelector('.t-modal') as HTMLElement);
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    // The parent flips `isOpen`, which drives the close animation; the modal
-    // stays mounted until it finishes.
     act(() => {
       rerender(<HelpModal isOpen={false} onClose={onClose} />);
     });
@@ -157,7 +149,6 @@ describe('HelpModal shortcut accuracy', () => {
     ];
 
     for (const [label, expectedKind] of accurate) {
-      // Resolve from the shortcut text rendered next to the label.
       const shortcut = readShortcut(label);
       for (const key of shortcut.split(' or ')) expect(resolveHelpShortcut(key)).toBe(expectedKind);
     }
@@ -165,11 +156,6 @@ describe('HelpModal shortcut accuracy', () => {
 
 });
 
-/**
- * Each shortcut row is a flex div holding the tool name and a monospace
- * shortcut chip. Several labels double as shortcut text ("Delete — Delete"),
- * so rows are matched on their first child's exact text.
- */
 function readShortcut(label: string): string {
   const rows = Array.from(document.querySelectorAll<HTMLElement>('div.justify-between'));
   const row = rows.find(r => r.firstElementChild?.textContent === label);

@@ -6,11 +6,6 @@ import { capPointerSamples, MAX_PENDING_POINTER_SAMPLES } from '@/lib/canvas/poi
 
 export type QueuedPointerMove = React.PointerEvent<HTMLCanvasElement>;
 
-/**
- * React releases synthetic-event fields after the DOM handler returns. Pointer
- * moves are intentionally deferred to the next animation frame, so retain the
- * small set of values the interaction layer consumes before queueing them.
- */
 function snapshotNativePointerMove(
   event: PointerEvent,
   target: EventTarget | null,
@@ -89,16 +84,6 @@ function snapshotPointerMove(event: React.PointerEvent<HTMLCanvasElement>): Queu
   } as QueuedPointerMove;
 }
 
-/**
- * Pointer-move coalescing queue — extracted from `InteractiveCanvas`.
- *
- * Moves are deferred to the next animation frame (React releases
- * synthetic-event fields after the handler returns, so values are snapshotted
- * before queueing). Freehand/eraser gestures preserve coalesced native samples,
- * capped per frame. Other gestures keep the latest position per pointer.
- * `flushPointerMove`
- * drains synchronously for pointer-down/up paths that must not wait a frame.
- */
 export function usePointerMoveQueue(
   onPointerMove: ((event: QueuedPointerMove) => void) | undefined,
   preservePointerSamples: boolean
@@ -132,11 +117,6 @@ export function usePointerMoveQueue(
     }
   }, []);
 
-  /**
-   * Discard queued moves without delivering them. The pointer-cancel path
-   * rolls the gesture back, so a queued move must not land afterwards and
-   * re-arm what was just cancelled.
-   */
   const dropPointerMove = useCallback(() => {
     if (pointerMoveFrameRef.current !== null) {
       cancelAnimationFrame(pointerMoveFrameRef.current);
@@ -178,7 +158,6 @@ export function usePointerMoveQueue(
       ) {
         pending[0] = latest;
       } else {
-        // A second contact must not discard a pending move for the first.
         pendingPointerMovesRef.current = [
           ...pending.filter(sample => sample.pointerId !== latest.pointerId),
           latest,

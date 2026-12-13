@@ -1,24 +1,7 @@
-/**
- * THE AUTHORISATION BOUNDARY OF THE FILE API.
- *
- * Every case here is written as a pair: a principal, a resource that belongs to
- * the *other* principal, and the answer that must come back. The resource pairs
- * are named in the test titles because "the 404 test" is not reviewable later;
- * "outsider reading owner's file" is.
- *
- * The fake database evaluates the `where` clause the service builds, so these
- * assertions are about the query that actually ran, not about a stub's canned
- * answer. See `test-utils/fakePrisma.ts`.
- */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
-  // Dynamic import inside the factory: `vi.mock` is hoisted above the file's own
-  // imports, so a top-level binding is not in scope yet. The factory and the test
-  // share `fakeDb`'s singleton, which is what keeps the seeded rows and the code
-  // under test looking at the same store -- and the production revocation
-  // functions, bound to that same store.
   const { fakeDbModule } = await import('../test-utils/fakeDbModule');
   return fakeDbModule();
 });
@@ -40,11 +23,6 @@ import {
 import { fakeDb, resetFakeDb } from '../test-utils/fakePrisma';
 
 const app = buildApp([{ path: '/api/files', router: filesRouter }]);
-/**
- * The bare router, so the route's own `if (!req.userId)` guard is observable.
- * Without `auth: false` this app would answer 401 from the middleware and the
- * handler's guard line would never execute.
- */
 const unguardedApp = buildApp([{ path: '/api/files', router: filesRouter }], {
   csrf: false,
   auth: false,
@@ -62,8 +40,6 @@ const STORED_CONTENT = JSON.stringify([
 
 function seedTwoUsers(): void {
   resetFakeDb();
-  // `authMiddleware` refuses a token whose subject has no stored generation, so
-  // both principals need a `User` row for these cases to reach the routes at all.
   seedSessionUser(OWNER_ID);
   seedSessionUser(OUTSIDER_ID);
   fakeDb().seed('file', {
@@ -102,7 +78,6 @@ function seedTwoUsers(): void {
   });
 }
 
-/** Every write the fake database accepted, oldest first. */
 function rowOf(table: string, id: string): Record<string, unknown> | undefined {
   return fakeDb()
     .rows(table)
@@ -121,7 +96,6 @@ describe('files authorisation — outsider against owner resources', () => {
       message: 'File not found',
       statusCode: 404,
     });
-    // The owner's scene must not appear anywhere in the response.
     expect(JSON.stringify(response.body)).not.toContain('el-1');
     expect(JSON.stringify(response.body)).not.toContain('Owner canvas');
   });
@@ -177,8 +151,6 @@ describe('files authorisation — outsider against owner resources', () => {
     });
 
     expect(response.status).toBe(404);
-    // The owner's existing share state is untouched: a denied attempt must not
-    // rotate or clear someone else's token.
     expect(rowOf('file', OWNER_FILE)?.shareToken).toBe(OWNER_TOKEN);
     expect(rowOf('file', OWNER_FILE)?.sharePermission).toBe('view');
   });
@@ -210,9 +182,6 @@ describe('files authorisation — outsider against owner resources', () => {
   });
 
   it('PATCH /api/files/:id — the owner cannot move their file into the outsider folder', async () => {
-    // The mirror image of the previous case, and the one a real hierarchy bug
-    // produces: ownership of the FILE is not ownership of the FOLDER it is
-    // being moved into.
     const response = await patch(app, `/api/files/${OWNER_FILE}`, OWNER_ID, {
       folderId: OUTSIDER_FOLDER,
     });
@@ -223,8 +192,6 @@ describe('files authorisation — outsider against owner resources', () => {
   });
 
   it('POST /api/files — the owner can create inside their own folder', async () => {
-    // The control for the two cases above. Without it, "404 for every folderId"
-    // would satisfy the suite while file creation was simply broken.
     const response = await post(app, '/api/files', OWNER_ID, {
       name: 'legitimate',
       folderId: OWNER_FOLDER,
@@ -302,9 +269,6 @@ describe('files authorisation — credential rejection', () => {
   });
 
   it('the route carries its own guard, independent of the mount', async () => {
-    // `app.ts` mounts `authMiddleware` in front of the router. The router also
-    // checks `req.userId` itself; this asserts that second line is real by
-    // mounting the router with nothing in front of it.
     const response = await get(unguardedApp, `/api/files/${OWNER_FILE}`);
 
     expect(response.status).toBe(401);
@@ -316,9 +280,6 @@ describe('files authorisation — credential rejection', () => {
   });
 
   it('a valid token for the wrong resource answers 404, never 200 or 403', async () => {
-    // The distinction matters: 403 would confirm the file exists, which is
-    // itself a disclosure. This file API answers 404 for both "missing" and
-    // "not yours".
     const asOutsider = await get(app, `/api/files/${OWNER_FILE}`, OUTSIDER_ID);
     const asOwner = await get(app, `/api/files/${OWNER_FILE}`, OWNER_ID);
     const missing = await get(app, '/api/files/file-does-not-exist', OUTSIDER_ID);

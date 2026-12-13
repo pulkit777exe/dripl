@@ -14,14 +14,13 @@ export function getRoomDraftGeneration(): number {
 }
 
 export function clearRoomDrafts(): void {
-  // Existing collaboration hooks may still receive messages or unmount after sign-out.
   roomDraftGeneration++;
   try {
     for (const key of Object.keys(sessionStorage)) {
       if (key.startsWith(DRAFT_PREFIX)) sessionStorage.removeItem(key);
     }
   } catch {
-    // Keep signing out if the browser blocks access to storage.
+    /* storage unavailable */
   }
 }
 
@@ -34,7 +33,6 @@ interface RoomEdit {
   id: string;
   before: DriplElement | null;
   after: DriplElement | null;
-  // An outstanding batch may already be visible on the server even when its ACK was lost.
   submitted?: DriplElement | null;
 }
 
@@ -97,8 +95,6 @@ function collectEdits(
   return edits;
 }
 
-// Session storage is tab-scoped and best-effort. Keep the latest few room drafts
-// without copying the full scene or changing what a server acknowledgement means.
 export function saveRoomDraft(
   scope: RoomDraftScope,
   baseline: DriplElement[],
@@ -116,7 +112,6 @@ export function saveRoomDraft(
     const now = Date.now();
     const serialized = JSON.stringify({ savedAt: now, edits });
     if (serialized.length > MAX_DRAFT_CHARS || edits.length > MAX_SCENE_ELEMENTS * 2) {
-      // An obsolete recovery copy could undo a more recent local change.
       sessionStorage.removeItem(key);
       return;
     }
@@ -132,7 +127,7 @@ export function saveRoomDraft(
             };
             if (typeof draft.savedAt === 'number') savedAt = draft.savedAt;
           } catch {
-            // A corrupt draft is an eviction candidate.
+            /* unreadable draft */
           }
           return { entry, savedAt };
         })
@@ -145,12 +140,10 @@ export function saveRoomDraft(
     }
     sessionStorage.setItem(key, serialized);
   } catch {
-    // Storage can be disabled or full. Never let recovery break the live editor,
-    // or leave an older draft that would misrepresent the current local intent.
     try {
       sessionStorage.removeItem(key);
     } catch {
-      // Storage is unavailable.
+      /* best effort */
     }
   }
 }
@@ -197,7 +190,6 @@ export function recoverRoomDraft(
       }
 
       if (after) {
-        // Never revive a previously confirmed element removed by another editor.
         if (
           (!current && (before || next.size >= MAX_SCENE_ELEMENTS)) ||
           !shouldAcceptElement(after, current)

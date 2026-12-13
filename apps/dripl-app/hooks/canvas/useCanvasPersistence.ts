@@ -198,8 +198,6 @@ export function useCanvasPersistence(
 
     const stagePendingSave = () => {
       if (!dirty || gestureInProgress() || checkpoint.retired) return;
-      // Keep a copy scoped to this tab until the asynchronous transaction
-      // completes. A reload can recover it without writing to the shared save.
       void flush();
       stageRecovery();
     };
@@ -220,7 +218,6 @@ export function useCanvasPersistence(
     return () => {
       clearTimeout(timeout);
       unsubscribe();
-      // Capture before the next route replaces the shared canvas store.
       stagePendingSave();
       disposed = true;
       window.removeEventListener('pagehide', stagePendingSave);

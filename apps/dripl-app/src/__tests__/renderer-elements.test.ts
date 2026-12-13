@@ -17,15 +17,6 @@ import {
 } from './helpers/canvas-recorder';
 import { bareElement, linear } from './helpers/elements';
 
-/**
- * `renderer/elements.ts` is the whole element draw pass: a dispatcher, one
- * renderer per shape, the arrowhead geometry and the text metrics cache.
- *
- * `imageCache` is replaced per test because the real one reaches for `Image`,
- * which jsdom does not implement. Everything else is exercised against the
- * recording context.
- */
-
 const imageCacheState = vi.hoisted(() => ({
   entries: new Map<string, { loaded: boolean; image: unknown }>(),
   load: vi.fn<(src: string) => Promise<unknown>>(),
@@ -40,7 +31,6 @@ vi.mock('@dripl/element/image-cache', () => ({
 
 const ZOOM = 1;
 
-/** Roughness 0 collapses the hand-drawn pass to one stroke, so counts are exact. */
 function clean(element: DriplElement): DriplElement {
   return { ...element, roughness: 0 } as DriplElement;
 }
@@ -78,7 +68,6 @@ describe('renderElement: lifecycle', () => {
   it('restores the drawing state it borrowed, leaving opacity and transform untouched', () => {
     rec.ctx.globalAlpha = 0.42;
     renderElement(rec.ctx, bareElement('a', { opacity: 0.1, angle: 1 }), ZOOM);
-    // Everything the renderer set inside save() is gone again.
     expect(rec.style().globalAlpha).toBe(0.42);
     expect(translates(rec)).toHaveLength(2);
   });
@@ -192,8 +181,6 @@ describe('renderRectangle', () => {
     );
     const fill = rec.calls('fill')[0]!;
     expect(rects(rec)[0]).toEqual([7, 8, 9, 10]);
-    // The renderer defaults to the dark theme, so the stored red is displayed
-    // through Excalidraw's filter rather than written raw to the context.
     expect(fill.style.fillStyle).toBe('#ff9090');
   });
 
@@ -204,7 +191,6 @@ describe('renderRectangle', () => {
   });
 
   it('passes negative width/height straight to ctx.rect rather than normalising', () => {
-    // Normalisation happens in the tools; a flipped element must still draw.
     renderElement(rec.ctx, clean(bareElement('a', { x: 10, y: 10, width: -4, height: -6 })), ZOOM);
     expect(rects(rec)).toEqual([[10, 10, -4, -6]]);
   });
@@ -213,7 +199,6 @@ describe('renderRectangle', () => {
     renderElement(rec.ctx, bareElement('a', { roughness: 1 }), ZOOM);
     expect(rects(rec)).toHaveLength(3);
     const [first, second, third] = rects(rec);
-    // roughJitterOffset: 0, -0.35, +0.70 at zoom 1 (0.7/zoom * pass / 2, sign by parity).
     expect(first![0]).toBe(0);
     expect(second![0]).toBeCloseTo(-0.35, 10);
     expect(third![0]).toBeCloseTo(0.7, 10);
@@ -397,7 +382,6 @@ describe('renderPathLike: freedraw smoothing', () => {
   });
 
   it('smooths interior points as quadratics anchored at segment midpoints', () => {
-    // points (0,0) (10,0) (20,0): one interior point, control (10,0), end (15,0).
     renderElement(
       rec.ctx,
       clean(
@@ -426,7 +410,6 @@ describe('renderPathLike: freedraw smoothing', () => {
       ),
       ZOOM
     );
-    // Two interior points -> two quadratics.
     expect(rec.countOf('quadraticCurveTo')).toBe(2);
     expect(rec.calls('quadraticCurveTo')[0]!.args).toEqual([10, 0, 15, 0]);
     expect(rec.calls('quadraticCurveTo')[1]!.args).toEqual([20, 0, 25, 0]);
@@ -463,17 +446,12 @@ describe('renderPathLike: arrow styles', () => {
   });
 
   it('curves with a control point an eighth chord-length to the left of the midpoint', () => {
-    // first (0,0) last (40,0): midpoint (20,0), dx=40 dy=0, length=40.
-    // control = (20 + (-0/40)*40*0.5*0.25, 0 + (40/40)*40*0.5*0.25) = (20, 5),
-    // matching the shared calculateCurvedPath(curvature 0.5) the Rough.js
-    // path uses.
     renderElement(rec.ctx, clean(arrow({ arrowStyle: 'curved' })), ZOOM);
     expect(rec.calls('quadraticCurveTo')[0]!.args).toEqual([20, 5, 40, 0]);
     expect(lineTos(rec)).toEqual([]);
   });
 
   it('curves to the opposite side when the arrow points left', () => {
-    // first (40,0) last (0,0): dx=-40, dy=0 -> control (20, -5).
     renderElement(
       rec.ctx,
       clean(
@@ -553,11 +531,6 @@ describe('renderPathLike: arrow styles', () => {
 
 describe('renderPathLike: curved arrow with coincident endpoints', () => {
   it('falls back to a straight segment instead of emitting NaN control coordinates', () => {
-    // A curved arrow whose endpoints coincide makes the chord length zero, so
-    // `-dy / length` is 0/0. NaN coordinates are silently ignored by canvas,
-    // which would make the arrow vanish with no error anywhere. The arrowhead
-    // angle already falls back to the straight direction for the same reason,
-    // so the shaft has to agree with it.
     renderElement(
       rec.ctx,
       clean(
@@ -627,7 +600,6 @@ describe('renderPathLike: arrowheads', () => {
 
   it('draws an end triangle by default when arrowHeads is absent', () => {
     renderElement(rec.ctx, clean(arrow({ arrowHeads: undefined })), ZOOM);
-    // default { start: 'none', end: 'triangle' } -> exactly one filled polygon
     const fills = rec.calls('fill');
     expect(fills).toHaveLength(1);
     expect(moveTos(rec).at(-1)).toEqual([40, 0]);
@@ -660,14 +632,11 @@ describe('renderPathLike: arrowheads', () => {
   });
 
   it('renders a bar head as a single stroked segment perpendicular to the shaft', () => {
-    // Shaft (0,0)->(40,0), so the bar sits at the tip (40,0), spanning y -7..+7
-    // (shared arrowHeadLength: 10 + 2*2 = 14 for the default 2px stroke).
     renderElement(rec.ctx, clean(arrow({ arrowHeads: { start: 'none', end: 'bar' } })), ZOOM);
     expect(lineTos(rec)).toEqual([
       [40, 0],
       [40, -7],
     ]);
-    // One stroke for the shaft, one for the bar, and no fill for either.
     expect(rec.countOf('stroke')).toBe(2);
     expect(rec.countOf('fill')).toBe(0);
   });
@@ -691,7 +660,6 @@ describe('renderPathLike: arrowheads', () => {
       'stroke',
       'restore',
     ]);
-    // Same construction, one more vertex: a diamond head is a four-sided polygon.
     expect(sequence('diamond')).toEqual([
       ...shaft,
       'beginPath',
@@ -762,8 +730,6 @@ describe('renderText', () => {
     renderElement(rec.ctx, text(), ZOOM, 'light');
     const fill = rec.calls('fillText')[0]!;
     expect(fill.style.font).toBe('20px Inter');
-    // The default textAlign is the literal string 'left', not the canvas
-    // 'start' alias, and the baseline is pinned to the top so y is the glyph top.
     expect(fill.style.textAlign).toBe('left');
     expect(fill.style.textBaseline).toBe('top');
     expect(fill.style.fillStyle).toBe('#ff00ff');
@@ -775,9 +741,6 @@ describe('renderText', () => {
   });
 
   it('applies the same dark-mode ink remap as the committed bitmap', () => {
-    // Draft text used the raw stroke colour while the static path ran it
-    // through `applyDarkModeFilter`, so black text previewed black and turned
-    // light grey on commit.
     const black = text({ strokeColor: '#000000' });
     renderElement(rec.ctx, black, ZOOM);
     expect(rec.calls('fillText')[0]!.style.fillStyle).toBe('#ededed');
@@ -809,7 +772,6 @@ describe('renderText', () => {
   });
 
   it('centres vertically when verticalAlign is middle, never starting above the box', () => {
-    // totalHeight = 1 * 25; box height 10 -> (10 - 25) / 2 = -7.5, clamped to 0.
     renderElement(rec.ctx, text({ verticalAlign: 'middle', height: 10 }), ZOOM);
     expect(fillTexts(rec)[0]![2]).toBe(20);
   });
@@ -870,13 +832,11 @@ describe('renderText', () => {
   it('bounds the cache at 500 entries, evicting in insertion order', () => {
     const render = (value: string) => renderElement(rec.ctx, text({ text: value }), ZOOM);
 
-    // Fill the cache to exactly its limit; nothing has been evicted yet.
     for (let i = 0; i < 500; i += 1) render(`line ${i}`);
     rec.reset();
     render('line 0');
     expect(rec.countOf('measureText')).toBe(0);
 
-    // One more distinct entry tips it over, and the OLDEST entry is the one lost.
     rec.reset();
     render('one too many');
     expect(rec.countOf('measureText')).toBe(1);
@@ -884,7 +844,6 @@ describe('renderText', () => {
     render('line 0');
     expect(rec.countOf('measureText')).toBe(1);
 
-    // The most recent entry survived.
     rec.reset();
     render('one too many');
     expect(rec.countOf('measureText')).toBe(0);
@@ -940,9 +899,6 @@ describe('renderImage', () => {
   });
 
   it('gives a rejected image load a handler, so a broken url cannot become an unhandled rejection', () => {
-    // A real Promise subclass, so `this` stays a genuine Promise: recording
-    // whether `catch` was called proves renderImage handles the rejection
-    // itself. If it ever stopped, this fails.
     class LoadSpy extends Promise<unknown> {
       catchAttached = false;
       override catch<TResult = never>(
@@ -1002,8 +958,6 @@ describe('renderFrame', () => {
       ZOOM
     );
     const stroke = rec.calls('strokeRect')[0]!;
-    // Stored fallback is theme-neutral black; the default render theme is
-    // dark, so display applies Excalidraw's filter.
     expect(stroke.style.strokeStyle).toBe('#ededed');
     expect(stroke.style.lineWidth).toBe(2);
   });
@@ -1058,7 +1012,6 @@ describe('renderEmbed', () => {
     expect(rec.calls('strokeRect')[0]!.args).toEqual([0, 0, 200, 100]);
     const fill = rec.calls('fillRect')[0]!;
     expect(fill.args).toEqual([0, 0, 200, 100]);
-    // The default theme is dark; the stored placeholder surface is light.
     expect(fill.style.fillStyle).toBe('#161613');
   });
 
@@ -1079,7 +1032,6 @@ describe('renderEmbed', () => {
 
   it('draws a vector globe glyph above centre and the label below it', () => {
     renderElement(rec.ctx, clean(embed()), ZOOM);
-    // No emoji anywhere: the glyph is circle + meridian + equator geometry.
     expect(arcs(rec)).toHaveLength(1);
     expect(ellipses(rec)).toHaveLength(1);
     expect(fillTexts(rec)).toEqual([['https://a.dev/x', 100, 65]]);
@@ -1096,7 +1048,6 @@ describe('renderEmbed', () => {
   });
 
   it('truncates a label that is wider than the box', () => {
-    // 60 chars at 10px each = 600px against a 100px box (maxWidth = width - 20).
     rec = createRecordingContext({ defaultCharWidth: 10 });
     renderElement(rec.ctx, clean(embed({ url: 'x'.repeat(60), width: 100 })), ZOOM);
     expect(fillTexts(rec).at(-1)![0]).toBe(`${'x'.repeat(30)}...`);
@@ -1118,7 +1069,6 @@ describe('renderEmbed', () => {
 });
 
 describe('draw-list order', () => {
-  /** Every drawing op for one element, as a comparable signature. */
   function signature(ctx: RecordingContext): string[] {
     return ctx.ops.map(op => `${op.method}(${op.args.join(',')})`);
   }
@@ -1143,24 +1093,17 @@ describe('draw-list order', () => {
     ];
 
     const drawAll = (order: DriplElement[]) => {
-      // The text metrics cache is module-global, so each scene is measured from
-      // cold; otherwise the whole-scene run would omit a `measureText` that the
-      // per-element runs (done later) would still perform.
       clearTextMeasurementCache();
       const local = createRecordingContext({ textWidths: { Hello: 20 } });
       for (const element of order) renderElement(local.ctx, element, ZOOM);
       return signature(local);
     };
 
-    // Each element's own contribution, measured alone.
     const perElement = scene.map(element => drawAll([element]));
     const forward = drawAll(scene);
 
-    // Rendering the whole scene is exactly the concatenation of the parts.
     expect(forward).toEqual(perElement.flat());
 
-    // Reordering permutes the concatenated blocks without changing any block.
-    // All 5! orderings, exhaustively.
     const orderings: number[][] = [];
     const permute = (rest: number[], prefix: number[]): void => {
       if (rest.length === 0) {
@@ -1192,9 +1135,6 @@ describe('draw-list order', () => {
     const shared = createRecordingContext();
     for (const element of elements) renderElement(shared.ctx, element, ZOOM);
 
-    // Slice the shared log at each element's save/restore boundary and compare
-    // with a private render. Any style, transform or path leaking from one
-    // element into the next shows up as a mismatch here.
     let cursor = 0;
     for (const element of elements) {
       const privateRun = createRecordingContext();

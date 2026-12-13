@@ -50,9 +50,6 @@ const metrics: Record<string, unknown>[] = [];
 for (const count of [1_000, 5_000]) {
   const elements = makeElements(count);
   const serialized = JSON.stringify(elements);
-  // 16 distinct-byte variants (3 warmup + 10 measured + margin): trailing
-  // whitespace changes the hash but not the parsed value, so every call
-  // below misses the memo and pays parse + full Zod walk.
   const coldVariants = Array.from(
     { length: 16 },
     (_, variant) => `${serialized.slice(0, -1)}${' '.repeat(variant + 1)}]`
@@ -63,13 +60,11 @@ for (const count of [1_000, 5_000]) {
       isValidSceneContent(elements);
     }),
     measure(`validate-string-cold-${count}`, 10, () => {
-      // Cold: the first-save cost.
       const next = coldVariants[coldCursor % coldVariants.length] as string;
       coldCursor += 1;
       isValidSceneString(next);
     }),
     measure(`validate-string-warm-${count}`, 10, () => {
-      // Warm: byte-identical repeat save — the memo-hit path.
       isValidSceneString(serialized);
     }),
     measure(`stringify-${count}`, 10, () => {
@@ -78,8 +73,6 @@ for (const count of [1_000, 5_000]) {
   );
 }
 
-// This is a CLI reporter, not application code, so it writes to stdout
-// directly rather than through the app logging boundary.
 process.stdout.write(
   `${JSON.stringify(
     {

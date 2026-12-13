@@ -18,8 +18,6 @@ export function extractBalancedArray(text: string): string | null {
   let inString = false;
   let escaped = false;
 
-  // Scan once. The previous implementation restarted at every unmatched '[',
-  // which made a response containing many opening brackets quadratic.
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index];
     if (inString) {
@@ -48,7 +46,7 @@ export function parseJsonCandidate(candidate: string): unknown[] | null {
     if (Array.isArray(parsed)) return parsed;
     if (isRecord(parsed) && Array.isArray(parsed.elements)) return parsed.elements;
   } catch {
-    // Try the next candidate. Model prose and Markdown fences are common.
+    /* try next candidate */
   }
   return null;
 }

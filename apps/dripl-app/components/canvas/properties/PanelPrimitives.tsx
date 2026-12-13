@@ -2,22 +2,11 @@
 
 import type { DriplElement } from '@dripl/common';
 
-/**
- * Shared panel primitives — extracted from `PropertiesPanel`.
- *
- * Presentational buttons/labels plus the swatch palettes and the section
- * prop contract. Sections live in sibling files and subscribe to only the
- * store values they render, so a style change re-renders one section
- * instead of the whole panel.
- */
-
 export interface PanelSectionProps {
   selectedElement: DriplElement | null | undefined;
   updateProp: (property: string, value: unknown) => void;
 }
 
-// Re-exported from the palette module so existing panel imports stay stable;
-// the values themselves are Excalidraw's theme-neutral quick picks.
 export { BACKGROUND_COLORS, STROKE_COLORS } from '@/lib/canvas/colors';
 
 export const ARRANGE_BUTTON_CLASS = 'h-7 rounded text-[11px] transition-colors hover:opacity-80';

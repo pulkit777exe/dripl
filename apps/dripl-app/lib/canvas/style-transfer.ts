@@ -1,12 +1,5 @@
 import type { DriplElement } from '@dripl/common';
 
-/**
- * Style transfer (copy/paste styles) — pure snapshot builders extracted
- * for the feature. The clipboard itself lives in `useStyleTransfer`
- * (memory-only, per tab); the bulk apply lives in the store as
- * `applyStyleToElements` (one history entry).
- */
-
 export type StrokeStyleName = 'solid' | 'dashed' | 'dotted';
 export type FillStyleName =
   'hachure' | 'solid' | 'zigzag' | 'cross-hatch' | 'dots' | 'dashed' | 'zigzag-line';
@@ -32,7 +25,6 @@ export interface CurrentStyleInput {
   currentFillStyle: FillStyleName;
 }
 
-/** Snapshot the element's visual style, falling back to current defaults. */
 export function snapshotStyleFromElement(
   element: DriplElement,
   fallback: CurrentStyleInput
@@ -73,10 +65,6 @@ export function snapshotStyleFromElement(
   return snapshot;
 }
 
-/**
- * Project a snapshot onto a target element. Fonts apply to text elements
- * only so shapes never collect stray font props (keeps exports clean).
- */
 export function projectStyleForElement(
   snapshot: ElementStyleSnapshot,
   target: DriplElement

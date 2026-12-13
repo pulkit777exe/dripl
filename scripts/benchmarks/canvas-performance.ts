@@ -87,8 +87,6 @@ const metrics = [
   }),
 ];
 
-// This is a CLI reporter, not application code, so it writes to stdout
-// directly rather than through the app logging boundary.
 process.stdout.write(
   `${JSON.stringify(
     {

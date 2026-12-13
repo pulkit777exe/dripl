@@ -4,16 +4,6 @@ import { ImageStoreError, InvalidImageKeyError } from '../../storage/imageStore'
 import { sha256Hex, SHA256_OF_EMPTY_PAYLOAD } from '../../storage/sigv4';
 import type { S3Fetch, S3FetchInit } from '../../storage/s3ImageStore';
 
-/**
- * The S3 driver with no bucket, no network and no credentials.
- *
- * The seam that makes this possible is `fetch`: the driver signs a request and
- * hands the result to whatever function it was given, so a test can assert on
- * the exact bytes this code produced — URL, headers, payload hash, body — with
- * nothing mocked except the socket. Mocking the driver instead would only
- * prove the mock works.
- */
-
 const SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
 const ACCESS_KEY = 'AKIAIOSFODNN7EXAMPLE';
 const SESSION_TOKEN = 'FQoGZXIvYXdzEBYaTHISisNotARealToken0000000';
@@ -45,7 +35,6 @@ function scriptedFetch(script: ScriptedResponse[]): { fetch: S3Fetch; calls: Cap
   return { fetch, calls };
 }
 
-/** Run an operation that is expected to fail and hand back the typed error. */
 async function failure(promise: Promise<unknown>): Promise<ImageStoreError> {
   try {
     await promise;
@@ -72,7 +61,6 @@ function makeStore(
   });
 }
 
-/** Pull the three signed pieces back out of an `Authorization` header. */
 function parseAuthorization(header: string) {
   const match =
     /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/([^/]+)\/([^/]+), SignedHeaders=([^,]+), Signature=([0-9a-f]{64})$/.exec(
@@ -109,8 +97,6 @@ describe('s3 image store — the signed request it actually sends', () => {
     expect(signed.terminator).toBe('aws4_request');
     expect(signed.signedHeaders).toBe('content-type;host;x-amz-content-sha256;x-amz-date');
 
-    // The payload hash must be over the bytes on the wire, and the bytes on the
-    // wire must be the image, untransformed.
     expect(init.headers['x-amz-content-sha256']).toBe(sha256Hex(PNG));
     expect(Buffer.compare(init.body as Buffer, PNG)).toBe(0);
     expect(init.headers['content-type']).toBe('image/png');
@@ -152,8 +138,6 @@ describe('s3 image store — the signed request it actually sends', () => {
       await signatureFor({}, '00000000-0000-4000-8000-000000000000.png'),
     ];
 
-    // Four different requests, four different signatures: nothing about the
-    // signature is constant except the algorithm and the key.
     expect(new Set(signatures).size).toBe(4);
   });
 
@@ -165,7 +149,6 @@ describe('s3 image store — the signed request it actually sends', () => {
     const virtual = scriptedFetch([{ status: 200 }]);
     await makeStore(virtual.fetch, { forcePathStyle: false }).put(KEY, PNG, 'image/png');
     expect(virtual.calls[0]!.url).toBe(`https://dripl-images.s3.eu-west-1.amazonaws.com/${KEY}`);
-    // The bucket is in the hostname, so it must not also be in the path.
     expect(new URL(virtual.calls[0]!.url).pathname).toBe(`/${KEY}`);
   });
 
@@ -180,7 +163,6 @@ describe('s3 image store — the signed request it actually sends', () => {
       const { fetch, calls } = scriptedFetch([{ status: 200 }]);
       await makeStore(fetch, { endpoint, region }).put(KEY, PNG, 'image/png');
       expect(calls[0]!.url).toBe(`${endpoint}/dripl-images/${KEY}`);
-      // The same code path signs all three; only the endpoint and region differ.
       expect(parseAuthorization(calls[0]!.init.headers.authorization!).region).toBe(region);
       expect(parseAuthorization(calls[0]!.init.headers.authorization!).service).toBe('s3');
     }
@@ -321,8 +303,6 @@ describe('s3 image store — failure behaviour', () => {
       await expect(store.put(key, PNG, 'image/png')).rejects.toBeInstanceOf(InvalidImageKeyError);
       await expect(store.delete(key)).rejects.toBeInstanceOf(InvalidImageKeyError);
     }
-    // Not one request was attempted, so a traversal-shaped id cannot become a
-    // URL path segment even before the route's own validation is considered.
     expect(calls).toHaveLength(0);
   });
 
@@ -336,17 +316,6 @@ describe('s3 image store — failure behaviour', () => {
 });
 
 describe('s3 image store — credential material never leaves the Authorization header', () => {
-  /**
-   * The classic way this goes wrong is a credential in a URL: a presigned link
-   * that ends up in browser history, a `Referer` header, or an access log. The
-   * second classic is an error message built by interpolating a request line,
-   * which then gets logged and shipped to whatever error tracker is configured.
-   *
-   * So this test collects every string the driver emits — the URL of every
-   * request, every header value, and the message of every error it can produce
-   * — and asserts that the secret access key appears in none of them, and that
-   * the access key id appears only inside the `Authorization` header.
-   */
   it('never emits the secret key, and never emits an identifier outside Authorization', async () => {
     const credentials = () => ({
       accessKeyId: ACCESS_KEY,
@@ -374,8 +343,6 @@ describe('s3 image store — credential material never leaves the Authorization 
 
     await store.put(KEY, PNG, 'image/png');
     await store.get(KEY);
-    // Every status this driver can produce an error for, plus a transport
-    // failure, so no error path escapes the sweep below.
     const errorMessages: string[] = [];
     for (const call of [
       () => store.get(KEY),
@@ -410,7 +377,6 @@ describe('s3 image store — credential material never leaves the Authorization 
       expect(message).not.toContain(ACCESS_KEY);
     }
 
-    // The one place the access key id is allowed to appear.
     for (const call of calls) {
       const authorization = call.init.headers.authorization!;
       expect(authorization).toContain(ACCESS_KEY);
@@ -418,7 +384,6 @@ describe('s3 image store — credential material never leaves the Authorization 
         if (name !== 'authorization') expect(value).not.toContain(ACCESS_KEY);
       }
     }
-    // And the session token is confined to the header the protocol names.
     for (const call of calls) {
       for (const [name, value] of Object.entries(call.init.headers)) {
         if (name !== 'x-amz-security-token') expect(value).not.toContain(SESSION_TOKEN);
@@ -427,8 +392,6 @@ describe('s3 image store — credential material never leaves the Authorization 
   });
 
   it('redacts credentials that an upstream error message happens to contain', async () => {
-    // A fetch implementation that echoes the request into its error text is
-    // exactly the leak this guards, and it is outside this module's control.
     const { fetch } = scriptedFetch([
       new Error(`request failed for key ${SECRET} with token ${SESSION_TOKEN}`),
     ]);
@@ -446,7 +409,6 @@ describe('s3 image store — credential material never leaves the Authorization 
     expect(error.message).toContain('[redacted]');
     expect(error.message).not.toContain(SECRET);
     expect(error.message).not.toContain(SESSION_TOKEN);
-    // It stays diagnosable: what the error was, and where it went.
     expect(error.message).toContain('s3.eu-west-1.amazonaws.com');
     expect(error.message).toContain('GET');
   });

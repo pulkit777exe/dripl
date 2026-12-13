@@ -8,8 +8,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Let RTL unmount first: these modals portal into document.body, and
-  // clearing it by hand leaves React trying to detach nodes that are gone.
   cleanup();
   vi.useRealTimers();
 });
@@ -27,7 +25,6 @@ function openModal() {
 describe('EmbedUrlModal', () => {
   it('renders nothing until the open animation starts', () => {
     const { container } = render(<EmbedUrlModal isOpen onClose={vi.fn()} onSubmit={vi.fn()} />);
-    // Portalled, so the render container stays empty.
     expect(container).toBeEmptyDOMElement();
     expect(screen.getByText('Add web link')).toBeInTheDocument();
     expect(document.querySelector('.t-modal')?.className).not.toContain('is-open');
@@ -85,22 +82,15 @@ describe('EmbedUrlModal', () => {
     const input = screen.getByPlaceholderText('https://example.com');
     fireEvent.change(input, { target: { value: 'not a url' } });
 
-    // The field is `type="url"`, so the browser refuses to submit at all:
-    // the form's submit handler never runs and the user gets the native
-    // validation bubble instead.
     expect(input.closest('form')!.checkValidity()).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Place link' }));
 
     expect(onSubmit).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
-    // Consequence: the component's own "Enter a valid HTTP or HTTPS URL." branch is
-    // unreachable from the UI. See the report.
     expect(screen.queryByText('Enter a valid HTTP or HTTPS URL.')).not.toBeInTheDocument();
   });
 
   it('would report an invalid URL if the submit handler ran', () => {
-    // Direct invocation of the same logic the handler performs, proving the
-    // guard itself is correct even though native validation fronts it.
     const { onSubmit, onClose } = openModal();
     fireEvent.change(screen.getByPlaceholderText('https://example.com'), {
       target: { value: 'not a url' },
@@ -139,7 +129,6 @@ describe('EmbedUrlModal', () => {
     fireEvent.change(screen.getByPlaceholderText('My Website'), { target: { value: 'Stale' } });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
-    // Close: the modal unmounts only after the close animation completes.
     act(() => {
       rerender(<EmbedUrlModal isOpen={false} onClose={vi.fn()} onSubmit={onSubmit} />);
     });
@@ -149,8 +138,6 @@ describe('EmbedUrlModal', () => {
     });
     expect(screen.queryByPlaceholderText('https://example.com')).not.toBeInTheDocument();
 
-    // Reopen: the fields come back empty rather than pre-filled with the
-    // values from the previous visit.
     act(() => {
       rerender(<EmbedUrlModal isOpen onClose={vi.fn()} onSubmit={onSubmit} />);
       vi.advanceTimersToNextFrame();

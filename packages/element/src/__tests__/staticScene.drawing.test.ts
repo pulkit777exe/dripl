@@ -37,11 +37,6 @@ function rect(overrides: Partial<DriplElement> = {}): DriplElement {
   } as DriplElement;
 }
 
-/**
- * jsdom cannot allocate a 2D context, so the per-element offscreen canvas always
- * fails to build here. That is the `failed` path, and it is exercised explicitly
- * in the culling suite.
- */
 interface Recorded {
   rotate: number[];
   translate: { x: number; y: number }[];
@@ -105,11 +100,6 @@ beforeEach(() => {
 });
 
 describe('deferred-element placeholder', () => {
-  // A deferred element is drawn directly as a crude box so the frame stays
-  // complete. Everything below pins that it lands in the right place, at the
-  // right size, colour, rotation, and opacity — a placeholder in the wrong
-  // place is a visible jump on the following frame.
-
   function deferredFrame(elements: DriplElement[]): Recorded {
     const { canvas, recorded } = recordingHost();
     renderStaticScene(
@@ -147,8 +137,6 @@ describe('deferred-element placeholder', () => {
   });
 
   it('honours the legacy fillColor field when backgroundColor is absent', () => {
-    // Legacy and imported scenes carry `fillColor`; dropping it makes every
-    // deferred element outline-only, which is a visible flash on a dense scene.
     const legacy = rect({
       id: 'a',
       backgroundColor: undefined,
@@ -182,7 +170,6 @@ describe('deferred-element placeholder', () => {
         maxNewBitmapsPerFrame: 0,
       }
     );
-    // The dark-theme run is the second one; assert it produced an outline.
     expect(recorded.strokeRect).toHaveLength(1);
     expect(light.strokeRect).toHaveLength(1);
   });
@@ -193,7 +180,6 @@ describe('deferred-element placeholder', () => {
     ]);
     expect(recorded.globalAlpha).toContain(0.5);
     expect(recorded.rotate).toContain(Math.PI / 5);
-    // Centre of a 30x40 box at (10,20) is (25,40).
     expect(recorded.translate).toContainEqual({ x: 25, y: 40 });
     expect(recorded.translate).toContainEqual({ x: -25, y: -40 });
   });
@@ -205,13 +191,9 @@ describe('deferred-element placeholder', () => {
   });
 
   it('never defers an element that already has a cached bitmap', () => {
-    // The budget is a per-frame allocation budget, not a rendering budget. A
-    // cached element must still be blitted once the budget is spent, or the
-    // scene would blank out as the cache warmed up.
     const element = rect({ id: 'a' });
     seedCacheEntryForTest(element);
     const recorded = deferredFrame([element]);
-    // A cached bitmap is blitted, not outlined, so no placeholder is drawn.
     expect(recorded.strokeRect).toHaveLength(0);
   });
 });
@@ -249,7 +231,6 @@ describe('canvas bootstrap', () => {
   });
 
   it('leaves the backing store alone when the dimensions have not changed', () => {
-    // Resizing a canvas clears it, so doing it every frame is a flicker source.
     const style = { width: '800px', height: '600px' };
     const canvas = {
       getContext: () => createMockCanvasContext(),
@@ -282,8 +263,6 @@ describe('canvas bootstrap', () => {
 
 describe('invalidation instrumentation and cache reset', () => {
   it('counts invalidations so an O(scene) regression is visible', () => {
-    // This counter exists because the previous implementation walked every
-    // cached element on every mutation, which was invisible from the output.
     expect(getInvalidateCallCount()).toBe(0);
 
     const element = rect({ id: 'a' });
@@ -299,23 +278,16 @@ describe('invalidation instrumentation and cache reset', () => {
   });
 
   it('clearStaticSceneCache empties the eviction order and the byte total', () => {
-    // The parallel id map and the eviction order hold *strong* references, so
-    // dropping only the WeakMap would still pin every element ever drawn.
     for (let i = 0; i < 50; i += 1) seedCacheEntryForTest(rect({ id: `e${i}` }));
     expect(getElementBitmapCacheStatsForTest().entries).toBe(50);
 
     clearStaticSceneCache();
 
     expect(getElementBitmapCacheStatsForTest()).toEqual({ entries: 0, trackedBytes: 0 });
-    // An id that was cached before the clear no longer resolves to an element,
-    // which is the whole point of clearing the index.
     expect(() => invalidateElementCache('e0')).not.toThrow();
   });
 
   it('publishes the ceiling it enforces', () => {
-    // The byte budget and the entry limit are a correctness guard against a tab
-    // taking multiple gigabytes of bitmap, so the published values must be the
-    // enforced ones.
     expect(ELEMENT_BITMAP_CACHE_LIMITS.byteBudget).toBe(128 * 1024 * 1024);
     expect(ELEMENT_BITMAP_CACHE_LIMITS.entryLimit).toBe(20_000);
     expect(DEFAULT_MAX_NEW_BITMAPS_PER_FRAME).toBeGreaterThan(0);
@@ -324,8 +296,6 @@ describe('invalidation instrumentation and cache reset', () => {
 
 describe('bitmap byte accounting', () => {
   it('holds the byte ceiling no matter how many elements are cached', () => {
-    // Seeded stubs avoid allocating hundreds of megabytes of real canvas, which
-    // is the point of the seed helper existing.
     fc.assert(
       fc.property(
         fc.array(fc.integer({ min: 1, max: 4000 }), { minLength: 1, maxLength: 60 }),
@@ -334,7 +304,6 @@ describe('bitmap byte accounting', () => {
           let index = 0;
           for (const size of sizes) {
             index += 1;
-            // A 4000x4000 stub entry is 64 MB, so a handful crosses 128 MB.
             seedCacheEntryForTest(rect({ id: `e${index}` }), size, size);
           }
           const stats = getElementBitmapCacheStatsForTest();
@@ -348,16 +317,12 @@ describe('bitmap byte accounting', () => {
   });
 
   it('never lets the tracked total drift above what is actually cached', () => {
-    // Regeneration must subtract the entry it replaces. If it did not, the
-    // ceiling would be reached by an empty cache and every bitmap would be
-    // evicted immediately.
     resetElementBitmapCacheForTest();
     const element = rect({ id: 'a' });
     seedCacheEntryForTest(element, 500, 500);
     const seeded = getElementBitmapCacheStatsForTest().trackedBytes;
     expect(seeded).toBe(500 * 500 * 4);
 
-    // Seeding the same element again replaces its entry rather than adding one.
     seedCacheEntryForTest(element, 500, 500);
     expect(getElementBitmapCacheStatsForTest().trackedBytes).toBe(seeded);
     expect(getElementBitmapCacheStatsForTest().entries).toBe(1);
@@ -374,7 +339,6 @@ describe('bitmap byte accounting', () => {
 });
 
 describe('OffscreenCanvas preference', () => {
-  /** Tolerant of any method Rough.js reaches for, like the culling suite. */
   function tolerant(): CanvasRenderingContext2D {
     const base = createMockCanvasContext() as unknown as Record<string, unknown>;
     return new Proxy(base, {
@@ -386,9 +350,6 @@ describe('OffscreenCanvas preference', () => {
   }
 
   it('uses OffscreenCanvas when the runtime provides one', () => {
-    // The per-element canvas is allocated once per visible element per cold
-    // frame. A DOM canvas means a DOM node per element, which is the reason the
-    // offscreen path exists at all.
     let constructed = 0;
     class StubOffscreenCanvas {
       width: number;
@@ -429,7 +390,6 @@ describe('OffscreenCanvas preference', () => {
   });
 
   it('allocates at the logical size the renderer will blit back into', () => {
-    // 100x100 element plus 10px padding on each side, at dpr 2.
     const sizes: [number, number][] = [];
     class StubOffscreenCanvas {
       width: number;
@@ -470,9 +430,6 @@ describe('OffscreenCanvas preference', () => {
   });
 
   it('reuses a cached bitmap instead of reallocating one', () => {
-    // Two frames with no version change must allocate once. A regression here
-    // is the difference between a 1.7us blit and a 76us generation per element,
-    // which is the entire reason the cache and its version check exist.
     let constructed = 0;
     class StubOffscreenCanvas {
       width: number;
@@ -558,7 +515,6 @@ describe('OffscreenCanvas preference', () => {
     draw('dark');
     expect(constructed).toBe(2);
 
-    // And back again, so a theme toggle is not a one-way trip.
     draw('light');
     expect(constructed).toBe(3);
     vi.unstubAllGlobals();
@@ -601,22 +557,9 @@ describe('OffscreenCanvas preference', () => {
     const afterFirst = getElementBitmapCacheStatsForTest();
     expect(afterFirst.entries).toBe(1);
 
-    // A mutated element is a new object, so this is a fresh cache key.
-    //
-    // In production the superseded object is dropped by `mutateElement`'s
-    // id-keyed invalidation — but this test drives `renderStaticScene` directly,
-    // so no invalidation happens and `getOrCreateElementCanvas` has to drop the
-    // object it supersedes itself. It used not to, which is why this assertion
-    // said 2: `bitmapOrder` holds strong references by necessity, so the old
-    // object and its bitmap stayed accounted for until a ceiling evicted them.
-    // `bench/cache-retention.ts` measures what that cost: five rounds of
-    // replacing every element object in a 1,200-element viewport left 3,270
-    // entries and 81 MB of a 128 MB budget holding objects the scene could no
-    // longer draw.
     draw({ ...first, version: 2 });
     const afterSecond = getElementBitmapCacheStatsForTest();
     expect(afterSecond.entries).toBe(1);
-    // One live entry of the same size, not two: the total still tracks reality.
     expect(afterSecond.trackedBytes).toBe(afterFirst.trackedBytes);
     expect(constructed).toBe(2);
     vi.unstubAllGlobals();

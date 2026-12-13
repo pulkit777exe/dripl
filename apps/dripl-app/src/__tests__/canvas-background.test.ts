@@ -52,8 +52,6 @@ describe('resolveCanvasBackground', () => {
   });
 
   it('does not filter the theme default a second time', () => {
-    // The dark default is already dark; filtering it would turn the canvas
-    // light and defeat the whole point of the default.
     expect(resolveCanvasBackground(null, 'dark')).toBe('#1C1A17');
     expect(resolveCanvasBackground(null, 'dark')).not.toBe('#d8d6d4');
   });

@@ -3,7 +3,6 @@
 import { FileCode, FileJson, FileSpreadsheet, FileText, Image as ImageIcon } from 'lucide-react';
 import type { ExportFormat } from './exportTypes';
 
-/** Format grid (PNG/SVG/JSON/Dripl/CSV/PDF) with the active highlight. */
 export function ExportFormatPicker({
   selectedFormat,
   onSelect,
@@ -37,11 +36,6 @@ export function ExportFormatPicker({
   );
 }
 
-/**
- * Button labels double as the file extension the user gets on download, so
- * `.dripl` (the native, reopenable scene) stays distinguishable from `.json`
- * (a bare element array with no app state).
- */
 const FORMAT_LABELS: Record<ExportFormat, string> = {
   png: 'PNG',
   svg: 'SVG',

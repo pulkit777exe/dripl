@@ -11,10 +11,8 @@ import type { CollaboratorCursor } from '@/renderer/interactiveScene';
 interface DualCanvasProps {
   containerRef: React.RefObject<HTMLDivElement>;
   elements: DriplElement[];
-  /** Viewport candidates from the spatial index for the static layer. */
   visibleElements?: readonly DriplElement[];
   selectedIds: Set<string>;
-  /** The in-progress draft element. NOT part of elements[]. */
   draftElement: DriplElement | null;
   eraserPath: Point[];
   viewport: Viewport;
@@ -44,20 +42,6 @@ interface DualCanvasProps {
   cursor?: string;
 }
 
-/**
- * DualCanvas — a static layer under an interactive layer.
- *
- * StaticCanvas (z-1, pointer-events: none):
- *   Renders committed scene elements. Only re-renders when elements,
- *   viewport, grid, or theme change. Pointer events fall through.
- *
- * InteractiveCanvas (z-2, pointer-events: auto):
- *   Renders selection boxes, draft elements, cursors, marquee.
- *   Receives all pointer events for user interaction.
- *
- * This separation ensures panning/zooming only touches the interactive
- * canvas, while expensive element rendering is isolated to the static layer.
- */
 const DualCanvas: React.FC<DualCanvasProps> = ({
   containerRef,
   elements,
@@ -95,7 +79,6 @@ const DualCanvas: React.FC<DualCanvasProps> = ({
         pointerEvents: 'none',
       }}
     >
-      {/* Static layer — committed elements only, no pointer events */}
       <CanvasErrorBoundary name="StaticCanvas">
         <StaticCanvas
           containerRef={containerRef}
@@ -109,7 +92,6 @@ const DualCanvas: React.FC<DualCanvasProps> = ({
         />
       </CanvasErrorBoundary>
 
-      {/* Interactive layer — selection, cursors, draft, receives pointer events */}
       <CanvasErrorBoundary name="InteractiveCanvas">
         <InteractiveCanvas
           containerRef={containerRef}
@@ -141,12 +123,6 @@ const DualCanvas: React.FC<DualCanvasProps> = ({
   );
 };
 
-/**
- * Memoize DualCanvas to prevent re-renders when props haven't changed.
- * The child canvases (StaticCanvas, InteractiveCanvas) have their own
- * React.memo with surgical equality checks, so they skip rendering
- * even when DualCanvas re-renders but their specific props are unchanged.
- */
 const areEqual = (prev: DualCanvasProps, next: DualCanvasProps): boolean => {
   return (
     prev.elements === next.elements &&

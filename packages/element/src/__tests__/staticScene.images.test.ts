@@ -171,8 +171,6 @@ describe('image element draw path', () => {
     ControlledImage.instances.at(-1)?.succeed();
     await pending;
     const { stats } = renderFrame([image()]);
-    // The per-element offscreen canvas is the largest single allocation in a
-    // cold frame, so an image element must not create one.
     expect(stats.bitmapsGenerated).toBe(0);
     expect(stats.elementsDrawn).toBe(1);
   });
@@ -202,9 +200,6 @@ describe('image element draw path', () => {
   });
 
   it('does not start a second request on the next frame', async () => {
-    // The placeholder path is the one that retries, because it only runs when
-    // there is no cached entry. Once the entry exists the loop must stop, or a
-    // slow image costs a new `Image` per frame forever.
     renderFrame([image()]);
     expect(ControlledImage.instances).toHaveLength(1);
 
@@ -222,7 +217,6 @@ describe('image element draw path', () => {
     await drain();
 
     const { recorded } = renderFrame([image()]);
-    // The error tint, not the pending placeholder.
     expect(recorded.fillRect).toHaveLength(1);
     expect(recorded.fillRect[0]?.style).toBe('rgba(255,0,0,0.1)');
     expect(ControlledImage.instances).toHaveLength(1);
@@ -253,7 +247,6 @@ describe('image element draw path', () => {
 
     expect(recorded.globalAlpha).toContain(0.4);
     expect(recorded.rotate).toContain(Math.PI / 3);
-    // The rotation is about the element's own centre.
     expect(recorded.translate).toContainEqual({ x: 70, y: 65 });
     expect(recorded.translate).toContainEqual({ x: -70, y: -65 });
   });

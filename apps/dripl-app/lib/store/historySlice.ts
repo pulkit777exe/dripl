@@ -34,11 +34,6 @@ function changedFields(before: DriplElement, after: DriplElement): string[] {
   );
 }
 
-/**
- * Apply the received changes to both history stacks without capturing an undo step.
- * Remote values win shared fields; historical values of unrelated fields stay intact.
- * A remote add or edit is kept even in older snapshots that lacked the element.
- */
 export function rebaseHistory(
   state: Pick<CanvasStoreState, 'past' | 'future' | 'elementsById'>,
   next: ReadonlyMap<string, DriplElement>
@@ -75,7 +70,6 @@ export function rebaseHistory(
         else delete patched[key];
       }
       reorder ||= keys.includes('fractionalIndex');
-      // Keep the server's freshness floor even when unrelated historical fields differ.
       if ((element.version ?? 0) >= (historical.version ?? 0)) {
         patched.version = element.version;
         patched.versionNonce = element.versionNonce;
@@ -98,7 +92,6 @@ function restoreSnapshot(snapshot: DriplElement[], current: ReadonlyMap<string, 
     invalidateElementCache(element.id);
     return {
       ...element,
-      // The server gives a deletion marker one version above the last record.
       version: live
         ? Math.max(element.version ?? 0, live.version ?? 0) + 1
         : (element.version ?? 0) + 2,

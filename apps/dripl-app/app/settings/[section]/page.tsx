@@ -18,11 +18,6 @@ import {
 import Image from 'next/image';
 import { useAuth } from '@/app/context/AuthContext';
 
-/**
- * Window event `CookieConsent` listens for to open its preferences modal. Named
- * here as well as there because the two live in different trees and cannot share
- * a module without coupling the settings page to the layout-level banner.
- */
 const OPEN_PREFERENCES_EVENT = 'dripl:open-cookie-preferences';
 
 type SectionId = 'profile' | 'password' | 'font' | 'plan' | 'account' | 'cookies';
@@ -80,20 +75,12 @@ function ProfileSettings() {
   const handleSave = async () => {
     setLoading(true);
     setSuccess(false);
-    // Cleared on entry, matching `PasswordSettings`. Without it a previous failure
-    // sits next to a fresh attempt, so the user sees the old message while the new
-    // save is in flight and cannot tell which one they are looking at.
     setError('');
     try {
       await updateProfile(name || undefined);
       await refreshUser();
       setSuccess(true);
     } catch (err) {
-      // This had no `catch` at all: a rejected `updateProfile` became an unhandled
-      // promise rejection, `success` stayed false, and the card rendered neither an
-      // acknowledgement nor a failure. The user could not tell the save had failed
-      // at all -- and since the field keeps what they typed, retrying was the only
-      // way to find out. `PasswordSettings` below has always had this.
       setError(err instanceof Error ? err.message : 'Failed to update profile.');
     } finally {
       setLoading(false);
@@ -103,7 +90,6 @@ function ProfileSettings() {
   return (
     <SectionCard title="Account" description="Manage how your name appears across Dripl.">
       <div className="space-y-5">
-        {/* Profile image + name */}
         <div className="flex items-center gap-4">
           <div className="h-16 w-16 rounded-xl overflow-hidden bg-white border border-[#E4E0D9] flex items-center justify-center flex-shrink-0">
             {user?.image ? (
@@ -130,7 +116,6 @@ function ProfileSettings() {
           </div>
         </div>
 
-        {/* Name input */}
         <div>
           <label className="block text-[12px] font-medium text-[#6B6860] mb-1.5">
             What should Dripl call you?
@@ -373,13 +358,6 @@ function AccountSettings() {
   );
 }
 
-/**
- * Cookie preferences are edited inside the banner's own modal rather than here.
- * Restating the toggles would give consent two sources of truth, so this section
- * only has to make the existing one reachable — and it has to, because the banner
- * is suppressed for anyone who has already consented, which is precisely the
- * audience that wants to change their mind.
- */
 function CookieSettings() {
   return (
     <SectionCard title="Cookies" description="Control the cookies Dripl is allowed to use.">

@@ -12,19 +12,6 @@ import {
 import { createCountingHost, tallyTotal, type CallTally } from './counting-canvas';
 import { makeScene, withVersion, type SceneMix } from './scene';
 
-/**
- * Count-based render-path benchmark.
- *
- * Runs `renderStaticScene` against the counting canvas host and reports, per
- * frame, how many 2D-context calls landed on the visible surface, how many
- * landed inside per-element bitmap generation, and how many backing stores were
- * allocated. Those are the numbers that survive a change of machine; the
- * millisecond column is reported alongside them only so its own noise floor is
- * visible, never on its own as a claim.
- *
- * Run it with `pnpm --filter @dripl/element bench:render`.
- */
-
 const VIEWPORT = { width: 1280, height: 720 } as const;
 const CULL_PADDING = 20;
 
@@ -44,39 +31,18 @@ interface FrameMeasurement {
   bitmapsReused: number;
   bitmapsDeferred: number;
   elementsSkipped: number;
-  /** Calls on the on-screen context: blits, clear, grid, transforms. */
   visibleCalls: number;
-  /** `drawImage` on the on-screen context, i.e. cached-bitmap blits. */
   visibleBlits: number;
-  /** Calls issued inside per-element offscreen canvases (Rough.js drawing). */
   offscreenCalls: number;
-  /** Backing stores allocated this frame. */
   offscreenCanvases: number;
-  /** `width * height` summed over backing stores allocated this frame. */
   offscreenPixels: number;
-  /** Cache totals after the frame. */
   cacheEntries: number;
   cacheTrackedBytes: number;
-  /** Wall clock for the frame, milliseconds. Secondary evidence only. */
   ms: number;
-  /** Offscreen call breakdown, for attributing generation cost by method. */
   offscreenBreakdown: CallTally;
-  /** Visible-surface call breakdown, for attributing per-blit cost by method. */
   visibleBreakdown: CallTally;
 }
 
-/**
- * Viewport culling, done here rather than through RBush.
- *
- * `renderStaticScene` takes the candidate list as an argument, so the harness
- * only has to produce it. RBush lives in `apps/dripl-app` and is not a
- * dependency of this package; importing it would mean adding a dependency to
- * make a benchmark run, which is exactly what this exercise rules out. A linear
- * scan over the scene once per viewport change is cheap and, more importantly,
- * is *outside* the measured window: the per-frame path under test never sees it.
- * The RBush query itself is already recorded — 0.0169 ms median over 10,000
- * elements — in `docs/performance-benchmark.md`.
- */
 function cull(elements: readonly DriplElement[], viewport: SceneViewport): DriplElement[] {
   const zoom = Math.max(viewport.zoom, 1e-4);
   const left = -viewport.x / zoom - CULL_PADDING;
@@ -164,14 +130,6 @@ interface ScenarioResult {
   frames: FrameMeasurement[];
 }
 
-/**
- * The five frame shapes the editor actually produces.
- *
- * `docs/performance-benchmark.md` records that "frames that allocate hundreds of
- * bitmaps are the expensive ones, while the interactive layer stays at a 0.00 ms
- * median". These scenarios are the count-level version of that observation, one
- * per phase in the browser capture.
- */
 function runScenarios(input: {
   elementCount: number;
   zoom: number;
@@ -186,7 +144,6 @@ function runScenarios(input: {
     const visible = cull(elements, viewport);
     const config = baseConfig(input.zoom);
 
-    // Cold: nothing cached, so every candidate allocates a backing store.
     resetElementBitmapCacheForTest();
     const cold = measureFrame({
       label: 'cold',
@@ -198,9 +155,6 @@ function runScenarios(input: {
       config,
     });
 
-    // Convergence: the per-frame allocation budget caps generation at 100, so a
-    // 945-candidate cold scene needs several frames before the last element has
-    // a bitmap. Frames in between are a mixture of real blits and placeholders.
     const convergence: FrameMeasurement[] = [];
     for (let attempt = 0; attempt < input.maxConvergenceFrames; attempt += 1) {
       const frame = measureFrame({
@@ -216,8 +170,6 @@ function runScenarios(input: {
       if (frame.bitmapsDeferred === 0) break;
     }
 
-    // Steady state: the frame after convergence. Everything is a cached blit, so
-    // this is the shape of every frame that does not expose new elements.
     const steady = measureFrame({
       label: 'steady',
       canvas: host.canvas,
@@ -228,8 +180,6 @@ function runScenarios(input: {
       config,
     });
 
-    // Pan: 100 screen pixels down. The overlap is already cached; the newly
-    // exposed row is not.
     const panned: SceneViewport = { ...viewport, y: viewport.y + 100 };
     const pan = measureFrame({
       label: 'pan',
@@ -241,9 +191,6 @@ function runScenarios(input: {
       config: baseConfig(input.zoom),
     });
 
-    // Drag: one element's version bumped, so exactly one bitmap is regenerated.
-    // `mutateElement` drops the previous object by id before the frame runs, so
-    // this is one regeneration rather than two live cache entries.
     const draggedId = elements[0]?.id as string;
     const original = elements[0] as DriplElement;
     const dragged = withVersion(original, (original.version ?? 1) + 1, 3);
@@ -258,8 +205,6 @@ function runScenarios(input: {
       config,
     });
 
-    // Smooth zoom: the animation runs with `shouldCacheIgnoreZoom`, so a cached
-    // bitmap is reused across frames even though the zoom changes underneath.
     resetElementBitmapCacheForTest();
     const zoomFrames: FrameMeasurement[] = [];
     for (let frame = 0; frame < input.zoomFrames; frame += 1) {
@@ -373,8 +318,6 @@ function main(): void {
     }
   }
 
-  // This is a CLI reporter, not application code, so it writes to stdout
-  // directly rather than through the app logging boundary.
   process.stdout.write(
     `${JSON.stringify(
       {

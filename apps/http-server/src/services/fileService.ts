@@ -11,20 +11,12 @@ import { resolveShareExpiry } from '../lib/shareExpiry';
 
 export const FREE_PLAN_FILE_LIMIT = 3;
 
-/**
- * The scene's single serialization per save. Routes measure this exact string
- * for the 413 guard and hand it down, so validation and parsing reuse it
- * instead of each serializing the object again. Non-string input (legacy
- * callers, tests) serializes here — verdicts match the object path (see
- * createFile).
- */
 function toContentString(content: unknown): string {
   return typeof content === 'string' ? content : JSON.stringify(content);
 }
 
 function nextListCursor(last: { id: string; timestamp: Date }, next?: Date): string {
   const timestamp = last.timestamp.toISOString();
-  // Keep the historical cursor unless the unseen row has the same timestamp.
   return next?.getTime() === last.timestamp.getTime() ? `${timestamp}~${last.id}` : timestamp;
 }
 
@@ -122,7 +114,6 @@ export class FileService {
     const isCursorBased = position !== undefined;
     const skip = isCursorBased ? 0 : Math.max(0, (page - 1) * limit);
 
-    // Count the whole filtered set, without the cursor predicate.
     const countWhere = {
       userId,
       ...(typeof folderId === 'string' ? { folderId } : {}),
@@ -249,13 +240,6 @@ export class FileService {
       return { kind: 'folder_not_found' } as const;
     }
 
-    // The route hands over the already-serialized scene (it measured the
-    // same string for the 413 guard), so validation runs on the string form
-    // through the memoized validator and the record parses from it directly:
-    // one serialization per save instead of three. A caller passing an
-    // object takes the legacy path with identical verdicts — stringify /
-    // parse round-trips preserve everything the schema can observe (NaN and
-    // undefined array holes fail on both sides), so the two forms agree.
     const rawContent = content !== undefined ? content : [];
     const contentString = toContentString(rawContent);
     if (!isValidSceneString(contentString)) {
@@ -285,9 +269,6 @@ export class FileService {
     if (!file) return null;
 
     const parsedContent = parseStoredFileContent(file.content);
-    // Stored string at hand: memoized verdict, same boolean as validating
-    // the parsed elements (whole-string parse covers both array and
-    // envelope stored forms).
     const elements = isValidSceneString(file.content) ? parsedContent.elements : [];
 
     return {
@@ -329,9 +310,6 @@ export class FileService {
       return { kind: 'folder_not_found' } as const;
     }
 
-    // Same single-serialization rule as createFile above: the route passes
-    // the measured string, validation is memoized on it, and the record
-    // parses from it directly.
     const contentString = content !== undefined ? toContentString(content) : undefined;
     if (contentString !== undefined && !isValidSceneString(contentString)) {
       return { kind: 'invalid_scene' } as const;
@@ -342,9 +320,6 @@ export class FileService {
       contentString !== undefined ? parseStoredFileContent(contentString) : existingContent;
     const nextContent = {
       ...requestedContent,
-      // Owner saves carry the current scene but normally do not carry the
-      // encrypted share envelope. Merge it from the stored row so a live
-      // share cannot silently downgrade to plaintext after the next save.
       encryptedPayload: requestedContent.encryptedPayload ?? existingContent.encryptedPayload,
       encryptedAt: requestedContent.encryptedAt ?? existingContent.encryptedAt,
       appState: requestedContent.appState ?? existingContent.appState ?? null,
@@ -364,9 +339,6 @@ export class FileService {
           content !== undefined
             ? serializeStoredFileContent({
                 elements: nextContent.elements,
-                // Preserve an already-issued encrypted share snapshot. Otherwise
-                // the next owner save silently makes every existing share URL
-                // lose its decryption payload.
                 encryptedPayload: nextContent.encryptedPayload,
                 encryptedAt: nextContent.encryptedAt,
                 appState: nextContent.appState ?? null,
@@ -413,10 +385,6 @@ export class FileService {
     ).replace(/\/$/, '');
     const baseShareUrl = `${baseUrl}/share/${token}`;
     const parsedContent = parseStoredFileContent(file.content);
-    // Object form deliberately: parseStoredFileContent is lenient (corrupt
-    // rows decode to an empty scene), and the pinned behavior for those rows
-    // is to proceed, not refuse. Changing that verdict is a product call,
-    // not a performance fix, so this guard stays off the memo path.
     if (!isValidSceneContent(parsedContent.elements)) {
       return { kind: 'invalid_scene' } as const;
     }

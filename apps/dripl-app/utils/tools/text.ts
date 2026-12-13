@@ -14,9 +14,6 @@ export function createTextElement(
     'type' | 'x' | 'y' | 'width' | 'height' | 'text' | 'fontSize' | 'fontFamily'
   > & { id: string }
 ): TextElement {
-  // Estimate text dimensions per line: the renderers lay out one fillText per
-  // line at a 1.25 pitch, so sizing off the whole string (or a single line)
-  // misplaces verticalAlign middle/bottom against the stored box.
   const lines = state.text.split('\n');
   const estimatedWidth = Math.max(0, ...lines.map(line => line.length * (state.fontSize * 0.6)));
   const estimatedHeight = lines.length * state.fontSize * 1.25;

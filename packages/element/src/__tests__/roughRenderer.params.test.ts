@@ -14,12 +14,6 @@ vi.mock('../image-cache', () => ({
   },
 }));
 
-/**
- * With `roughness: 0` Rough.js emits exact geometry, so the path operations can
- * be asserted against values derived by hand. At the default roughness every
- * coordinate is jittered by a seeded random offset, which would make any
- * geometric assertion a test of the RNG rather than of the mapping.
- */
 function base(overrides: Partial<DriplElement> = {}): DriplElement {
   return {
     id: 'e1',
@@ -53,7 +47,6 @@ interface RecordedCalls {
 }
 
 interface TraceContext {
-  /** Everything the renderer drew, in call order. */
   readonly calls: RecordedCalls;
   font: string;
   textAlign: string;
@@ -64,16 +57,6 @@ interface TraceContext {
   composite: string;
 }
 
-/**
- * Rough.js draws into whatever context it is handed, and every primitive it
- * reaches for must exist. A Proxy returning no-ops for unknown members keeps the
- * suite from breaking whenever Rough.js reaches for a new one — the same
- * tolerance the existing suite applies.
- *
- * Drawing methods live on the proxy target and the record of their use lives on
- * `calls`, because a canvas property and the trace of its use share a name
- * (`ctx.translate` is both).
- */
 function makeContext(): TraceContext {
   const calls: RecordedCalls = {
     save: 0,
@@ -117,8 +100,6 @@ function makeContext(): TraceContext {
     drawImage: (...args: unknown[]) => void calls.drawImage.push(args),
   };
 
-  // `scalars` is read live rather than snapshotted: the renderer writes
-  // `ctx.font` and the test reads it back, so a copy would read empty.
   return new Proxy(methods, {
     get(t, property) {
       if (property === 'calls') return calls;
@@ -166,7 +147,6 @@ function optionsOf(drawable: Drawable | undefined): Record<string, unknown> {
   return (drawable as unknown as { options: Record<string, unknown> }).options;
 }
 
-/** Rough.js tags each drawable with the primitive name that produced it. */
 function primitiveOf(drawable: Drawable | undefined): string {
   return (drawable as unknown as { shape: string }).shape;
 }
@@ -181,28 +161,11 @@ interface RoughSet {
   ops: Op[];
 }
 
-/**
- * The stroke pass's operations, which carry the geometry.
- *
- * A shape with a fill produces a `fillPath` set first (straight `lineTo` ops)
- * and the `path` stroke set after it, so taking `sets[0]` would read the fill
- * outline instead of the drawn one.
- */
 function opsOf(drawable: Drawable | undefined): Op[] {
   const sets = (drawable as unknown as { sets?: RoughSet[] }).sets ?? [];
   return sets.find(set => set.type === 'path')?.ops ?? sets[0]?.ops ?? [];
 }
 
-/**
- * The vertices of the single-pass outline.
- *
- * Rough.js strokes every edge twice for the hand-drawn double line, and the two
- * strokes of an edge are adjacent, so the op list is a sequence of
- * `move(start) bcurveTo(end)` pairs in which each pair appears twice. Dropping
- * the repeated pairs and collapsing the shared vertex between one edge's end and
- * the next edge's start leaves the outline once. Closed shapes return to the
- * first vertex at the end, and that repeat is dropped too.
- */
 function movePoints(drawable: Drawable | undefined): number[][] {
   const ops = opsOf(drawable);
   const points: number[][] = [];
@@ -245,15 +208,10 @@ function movePoints(drawable: Drawable | undefined): number[][] {
   return points;
 }
 
-/** The endpoint of a `bcurveTo`: the last two numbers of its control data. */
 function curveEnd(drawable: Drawable | undefined, index: number): number[] {
   return opsOf(drawable)[index]?.data.slice(-2) ?? [];
 }
 
-/**
- * Component-wise comparison. The geometry is computed with trigonometry, so an
- * exact `toEqual` fails on 1e-15 noise while still catching a real sign error.
- */
 function expectPoint(actual: number[] | undefined, expected: number[]): void {
   expect(actual).toBeDefined();
   expect(actual).toHaveLength(expected.length);
@@ -262,7 +220,6 @@ function expectPoint(actual: number[] | undefined, expected: number[]): void {
   }
 }
 
-/** A whole outline, vertex count included. */
 function expectPath(actual: number[][], expected: number[][]): void {
   expect(actual).toHaveLength(expected.length);
   for (let i = 0; i < expected.length; i += 1) {
@@ -284,17 +241,12 @@ describe('element to Rough.js primitive mapping', () => {
     expect(
       primitiveOf(render(base({ type: 'line', points } as Partial<DriplElement>)).drawn[0])
     ).toBe('linearPath');
-    // Freedraw bypasses Rough.js entirely (Excalidraw parity): the stroke is a
-    // filled perfect-freehand outline, so no Drawable is generated. The
-    // outline math is covered in `freedraw.test.ts`.
     expect(render(base({ type: 'freedraw', points } as Partial<DriplElement>)).drawn).toHaveLength(
       0
     );
   });
 
   it('generates the freedraw outline unrotated — rotation is compositing', () => {
-    // `drawElement` rotates the finished bitmap around the element's centre;
-    // baking the angle here as well made a rotated stroke render at 2θ.
     const points = [
       { x: 0, y: 0 },
       { x: 30, y: 40 },
@@ -317,9 +269,6 @@ describe('element to Rough.js primitive mapping', () => {
   });
 
   it('centres the ellipse on the box rather than on its origin', () => {
-    // `ellipse(w/2, h/2, w, h)`. Passing `(0, 0, w, h)` would put the ellipse a
-    // half-box up and to the left of its rectangle, so the first on-curve point
-    // is the right edge at mid-height rather than the top-right corner.
     const moves = movePoints(render(base({ type: 'ellipse', width: 120, height: 80 })).drawn[0]);
     expect(moves[0]).toEqual([120, 40]);
     expect(moves).not.toContainEqual([120, 0]);
@@ -354,8 +303,6 @@ describe('element to Rough.js primitive mapping', () => {
   });
 
   it('renders nothing for a path element with fewer than two points', () => {
-    // A line the user has started but not finished has one point; there is no
-    // path to generate, and an empty drawable must not reach `rc.draw`.
     for (const points of [[], [{ x: 1, y: 1 }]]) {
       expect(render(base({ type: 'line', points } as Partial<DriplElement>)).drawn).toHaveLength(0);
     }
@@ -374,8 +321,6 @@ describe('element to Rough.js primitive mapping', () => {
   });
 
   it('balances every save with a restore', () => {
-    // An unbalanced scope leaks the global alpha or composite operation into
-    // whatever the caller draws next.
     for (const element of [
       base(),
       base({ type: 'text', text: 'a\nb' } as Partial<DriplElement>),
@@ -415,7 +360,6 @@ describe('generateShape option mapping', () => {
   });
 
   it('derives the hachure gap from the stroke width, defaulting when unset', () => {
-    // Excalidraw parity: hachureGap = strokeWidth * 4.
     expect(optionsOf(render(base({ strokeWidth: 3 })).drawn[0]).hachureGap).toBe(12);
     expect(
       optionsOf(
@@ -432,7 +376,6 @@ describe('generateShape option mapping', () => {
   it('disables multi-stroke for non-solid strokes and compensates the width', () => {
     const dashed = optionsOf(render(base({ strokeStyle: 'dashed' })).drawn[0]);
     expect(dashed.disableMultiStroke).toBe(true);
-    // +0.5 so dashes read at the same weight as solid strokes.
     expect(dashed.strokeWidth).toBe(2.5);
     const solid = optionsOf(render(base({ strokeStyle: 'solid' })).drawn[0]);
     expect(solid.disableMultiStroke).toBe(false);
@@ -447,7 +390,6 @@ describe('generateShape option mapping', () => {
   });
 
   it('maps each stroke style to its dash pattern, and leaves solid undashed', () => {
-    // Excalidraw parity: dashed [8, 8 + w], dotted [1.5, 6 + w] (base w = 2).
     expect(optionsOf(render(base({ strokeStyle: 'dashed' })).drawn[0]).strokeLineDash).toEqual([
       8, 10,
     ]);
@@ -457,7 +399,6 @@ describe('generateShape option mapping', () => {
     expect(
       optionsOf(render(base({ strokeStyle: 'solid' })).drawn[0]).strokeLineDash
     ).toBeUndefined();
-    // An unset style must behave as solid, not as a missing one.
     expect(
       optionsOf(
         render(base({ strokeStyle: undefined } as unknown as Partial<DriplElement>)).drawn[0]
@@ -466,8 +407,6 @@ describe('generateShape option mapping', () => {
   });
 
   it('omits the fill entirely for a transparent background', () => {
-    // Rough.js treats an absent `fill` differently from `fill: undefined`, and
-    // a stray transparent fill changes which sketch sets get generated.
     expect(
       optionsOf(render(base({ backgroundColor: 'transparent' })).drawn[0]).fill
     ).toBeUndefined();
@@ -490,8 +429,6 @@ describe('generateShape option mapping', () => {
   });
 
   it('derives a stable seed from the element id when none is set', () => {
-    // Without this the sketch visibly reshuffles every time the bitmap is
-    // regenerated, which a cache eviction or a theme change causes.
     const seedless = { id: 'stable', seed: undefined } as unknown as Partial<DriplElement>;
     const first = optionsOf(render(base(seedless)).drawn[0]).seed;
     const second = optionsOf(render(base(seedless)).drawn[0]).seed;
@@ -519,9 +456,6 @@ describe('arrow routing', () => {
   });
 
   it('routes a curved arrow through a control point offset perpendicular to it', () => {
-    // `calculateCurvedPath(start, end, 0.5)`: the control point is the midpoint
-    // displaced by `length * curvature * 0.25` along the perpendicular. For a
-    // horizontal 120-long arrow that is 15 units straight down.
     const curved = withoutHeads({ ...straight, arrowStyle: 'curved' });
     const ops = opsOf(render(curved).drawn[0]);
     expect(ops[0]?.data).toEqual([0, 0]);
@@ -538,13 +472,10 @@ describe('arrow routing', () => {
         { x: 5, y: 5 },
       ],
     });
-    // A zero-length segment collapses to the single point, so the path carries
-    // no arc-length to displace a control point along.
     expect(movePoints(render(degenerate).drawn[0])).toEqual([[5, 5]]);
   });
 
   it('bends an elbow arrow toward the longer axis', () => {
-    // A wide gap routes through the start's y; a tall gap through the start's x.
     const wide = withoutHeads({
       ...straight,
       arrowStyle: 'elbow',
@@ -575,8 +506,6 @@ describe('arrow routing', () => {
   });
 
   it('falls back to a straight path for a curved or elbow arrow with three points', () => {
-    // The curved and elbow branches require exactly two points; a multi-segment
-    // polyline is a polyline.
     for (const arrowStyle of ['curved', 'elbow'] as const) {
       const threePoints = withoutHeads({
         ...straight,
@@ -610,7 +539,6 @@ describe('arrowheads', () => {
 
   it('defaults to a triangle at the end and nothing at the start', () => {
     const trace = render(arrow({}));
-    // Path plus one end head.
     expect(trace.drawn).toHaveLength(2);
     expect(primitiveOf(trace.drawn[1])).toBe('polygon');
   });
@@ -622,7 +550,6 @@ describe('arrowheads', () => {
   });
 
   it('draws each supported head type with the primitive that suits it', () => {
-    // `dot` is a circle and `bar` is a line; the rest are polygons.
     expect(primitiveOf(render(arrow({ arrowHeads: { end: 'dot' } })).drawn[1])).toBe('circle');
     expect(primitiveOf(render(arrow({ arrowHeads: { end: 'bar' } })).drawn[1])).toBe('line');
     expect(primitiveOf(render(arrow({ arrowHeads: { end: 'triangle' } })).drawn[1])).toBe(
@@ -632,10 +559,6 @@ describe('arrowheads', () => {
   });
 
   it('sizes and places a triangle head from the stroke width', () => {
-    // `headLength = 10 + strokeWidth * 2` = 14 for a 2px stroke. For a
-    // horizontal arrow the unit direction is (1, 0), so the perpendicular is
-    // (0, 1) and the two rear corners sit `headLength` back and `0.4 * headLength`
-    // either side of the shaft.
     const trace = render(arrow({ strokeWidth: 2, arrowHeads: { end: 'triangle' } }));
     expectPath(movePoints(trace.drawn[1]), [
       [100, 0],
@@ -645,8 +568,6 @@ describe('arrowheads', () => {
   });
 
   it('sizes a bar head from the stroke width', () => {
-    // The bar is perpendicular through the tip, so its span is the full head
-    // length: 12 for a 1px stroke, 28 for a 9px stroke.
     const span = (strokeWidth: number): number => {
       const trace = render(arrow({ strokeWidth, arrowHeads: { end: 'bar' } }));
       const y1 = opsOf(trace.drawn[1])[0]?.data[1] as number;
@@ -658,9 +579,6 @@ describe('arrowheads', () => {
   });
 
   it('points the head back along the shaft, whichever way the shaft runs', () => {
-    // A right-to-left arrow must get its head on the left of the tip, which is
-    // the sign of the direction vector. Getting it wrong puts the head inside
-    // the line.
     const leftward = render(
       arrow({
         points: [
@@ -679,8 +597,6 @@ describe('arrowheads', () => {
 
   it('draws a start head pointing away from the line', () => {
     const trace = render(arrow({ arrowHeads: { start: 'triangle', end: 'none' } }));
-    // The start head's direction is reversed, so it sits to the right of the
-    // first point rather than to its left.
     expectPath(movePoints(trace.drawn[1]), [
       [0, 0],
       [14, -5.6],
@@ -689,10 +605,6 @@ describe('arrowheads', () => {
   });
 
   it('still orients a head for a zero-length arrow, along +x', () => {
-    // `atan2(0, 0)` is 0, so the direction degenerates to (1, 0) and a head is
-    // drawn pointing right. That is also what makes `drawArrowhead`'s own
-    // `length === 0` guard unreachable from here: cos and sin of a real angle
-    // are never both zero.
     const trace = render(
       arrow({
         points: [
@@ -738,12 +650,9 @@ describe('arrow label cutout', () => {
   });
 
   it('erases with destination-out only for the duration of the cutout', () => {
-    // The path is drawn after the cutout, so it must not inherit the erase mode
-    // or the arrow disappears as well as its label.
     const label = base({ id: 'label-1', type: 'text', x: 130, y: 205 }) as unknown as DriplElement;
     const trace = render(arrowElement, [arrowElement, label]);
     expect(trace.ctx.calls.fillRect).toHaveLength(1);
-    // One extra save/restore pair beyond the function's own scope.
     expect(trace.ctx.calls.restore).toBeGreaterThanOrEqual(2);
   });
 
@@ -807,8 +716,6 @@ describe('text elements', () => {
   });
 
   it('offsets vertically for middle and bottom alignment', () => {
-    // 2 lines at fontSize 20 occupies 50px of content (1.25 pitch, matching
-    // the interactive draft renderer so commit changes nothing).
     const middle = text({
       text: 'a\nb',
       fontSize: 20,
@@ -872,11 +779,6 @@ describe('text elements', () => {
   });
 
   it('never touches globalAlpha: compositing belongs to the caller', () => {
-    // The generator used to set `ctx.globalAlpha` from `element.opacity`, and
-    // `drawElement` sets it again when the finished bitmap is blitted — the
-    // two multiplied, so a stored opacity of 0.5 rendered as 0.25. Opacity is
-    // now applied only where a result is placed: `drawElement` at blit,
-    // `renderDraftElement` around a direct draw.
     expect(text({ opacity: 0.3 } as Partial<DriplElement>).ctx.calls.globalAlpha).toEqual([]);
     expect(
       text({ opacity: undefined } as unknown as Partial<DriplElement>).ctx.calls.globalAlpha
@@ -896,8 +798,6 @@ describe('image elements', () => {
       height: 44,
     } as Partial<DriplElement>) as unknown as DriplElement;
 
-    // Seed the live imageCache the renderer reads (same lookup the static
-    // bitmap path uses).
     imageCacheState.entries.set('a.png', { image: decoded, loaded: true, error: false });
     try {
       const trace = render(element);
@@ -944,7 +844,6 @@ describe('frame elements', () => {
       { x: 0, y: 0, width: 200, height: 120 },
       { x: 20, y: 20, width: 160, height: 80 },
     ]);
-    // The dash is set and then cleared, so nothing after the frame inherits it.
     expect(trace.ctx.calls.setLineDash).toEqual([[5, 5], []]);
   });
 
@@ -986,8 +885,6 @@ describe('embed elements', () => {
     const trace = embed({ url: 'https://x.test' });
     expect(trace.ctx.calls.strokeRect).toEqual([{ x: 0, y: 0, width: 200, height: 100 }]);
     expect(trace.ctx.calls.fillRect).toEqual([{ x: 0, y: 0, width: 200, height: 100 }]);
-    // The glyph is vector geometry (covered in embed.test.ts); the only text
-    // is the label below it.
     expect(trace.ctx.calls.fillText.map(t => t.text)).toEqual(['https://x.test']);
     expect(trace.ctx.calls.fillText[0]?.y).toBe(65);
   });
@@ -1005,8 +902,6 @@ describe('embed elements', () => {
   });
 
   it('truncates a label that cannot fit the box', () => {
-    // The stub context reports width 10 for everything, which fits, so the
-    // truncation branch needs a context that reports a real measurement.
     const element = base({
       type: 'embed',
       width: 60,
@@ -1046,14 +941,10 @@ describe('embed elements', () => {
     );
 
     const label = labels[0];
-    // `maxWidth = width - 20 = 40`; the stub reports 6px per char, so the label
-    // overflows and is cut to 30 characters plus an ellipsis.
     expect(label).toBe(`${'https://example.test/a/very/long/path'.slice(0, 30)}...`);
   });
 
   it('restores the text alignment it changed', () => {
-    // The globe is centred, so the embed has to hand the context back as it
-    // found it or the next element inherits centre alignment.
     const trace = embed({ url: 'https://x.test' });
     expect(trace.ctx.textAlign).toBe('start');
     expect(trace.ctx.textBaseline).toBe('alphabetic');
@@ -1076,8 +967,6 @@ describe('arrowEndpointGeometry', () => {
   });
 
   it('uses the bezier tangent at each end of a curved shaft', () => {
-    // (0,0)->(40,0): control (20,5) via calculateCurvedPath(curvature 0.5).
-    // End tangent (40-20, 0-5), start tangent (0-20, 0-5) — normalized.
     const geometry = arrowEndpointGeometry(
       [
         { x: 0, y: 0 },
@@ -1093,8 +982,6 @@ describe('arrowEndpointGeometry', () => {
   });
 
   it('uses axis direction for elbow shafts', () => {
-    // Wide routes horizontal-then-vertical: leaves horizontally, arrives
-    // vertically. Tall is the mirror.
     const wide = arrowEndpointGeometry(
       [
         { x: 0, y: 0 },
@@ -1168,7 +1055,6 @@ describe('renderDraftElement', () => {
     }) as unknown as DriplElement;
     const trace = draft(arrow, [arrow, label]);
     expect(trace.ctx.calls.fillRect).toEqual([{ x: 30, y: 5, width: 40, height: 20 }]);
-    // Shaft plus end head still draw.
     expect(trace.drawn).toHaveLength(2);
   });
 
@@ -1185,10 +1071,6 @@ describe('renderDraftElement', () => {
   });
 
   it('draws the arrowhead in the same local space as the shaft', () => {
-    // The caller supplies the world transform. The shaft translates by the
-    // element origin; the head must do the same. It previously drew
-    // world-space points after translating by -x,-y, so an arrow starting at
-    // (500, 400) rendered its head near (200, 0) until commit snapped it back.
     const arrow = {
       ...base({ type: 'arrow', x: 500, y: 400 }),
       points: [
@@ -1209,10 +1091,6 @@ describe('renderDraftElement', () => {
   });
 
   it('applies opacity and rotation itself for the delegated types', () => {
-    // text, image and freedraw drafts are delegated to `renderRoughElement`,
-    // which no longer applies either — if the draft wrapper stops applying
-    // them too, a rotated or faded in-progress stroke renders straight and
-    // opaque while the static path shows it tilted and translucent.
     const points = [
       { x: 0, y: 0 },
       { x: 30, y: 40 },
@@ -1239,8 +1117,6 @@ describe('shape cache interaction', () => {
   });
 
   it('regenerates rather than reading the cache when exporting', () => {
-    // An export must render the committed state, not whatever was cached while
-    // the user was mid-drag. Observable as a fresh object each time.
     const element = base({ id: 'exported' });
     expect(render(element, [], 'light', true).drawn[0]).not.toBe(
       render(element, [], 'light', true).drawn[0]
@@ -1248,8 +1124,6 @@ describe('shape cache interaction', () => {
   });
 
   it('does not populate the cache from an export', () => {
-    // Otherwise the next live frame would read a drawable produced by the export
-    // path, which bypasses the version contract entirely.
     const element = base({ id: 'export-then-live' });
     render(element, [], 'light', true);
     expect(render(element).drawn[0]).toBe(render(element).drawn[0]);

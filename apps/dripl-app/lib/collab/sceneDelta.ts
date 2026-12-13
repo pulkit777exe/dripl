@@ -11,15 +11,9 @@ export interface SceneDelta {
   added: DriplElement[];
   updated: DriplElement[];
   deleted: string[];
-  /** Move-only updates: translation merged by receivers onto their own copy. */
   moved: MovedElement[];
 }
 
-/**
- * Two element records carry the same applied mutation when both version and
- * versionNonce match. Version is bumped with a fresh nonce on every mutation
- * (see @dripl/element mutateElement), so equality means no newer edit.
- */
 export function isSameVersion(a: DriplElement, b: DriplElement): boolean {
   return (
     typeof a.version === 'number' &&
@@ -31,14 +25,8 @@ export function isSameVersion(a: DriplElement, b: DriplElement): boolean {
   );
 }
 
-/**
- * Fields a move-delta carries; everything else must be identical for the
- * compact form to apply. `updated` is masked too: it is a render timestamp,
- * not scene content, and the receiver keeps its own.
- */
 const MOVE_MASKED_KEYS = new Set(['x', 'y', 'version', 'versionNonce', 'updated']);
 
-/** Strip the move-delta fields so the remainder is comparable as content. */
 function contentKey(element: DriplElement): string {
   const record = element as unknown as Record<string, unknown>;
   const content: Record<string, unknown> = {};
@@ -48,30 +36,11 @@ function contentKey(element: DriplElement): string {
   return JSON.stringify(content);
 }
 
-/**
- * Whether the change from `prev` to `next` is a pure translation with
- * freshness markers present. Points arrays are compared by value (a drag
- * rebuilds them), but only when the origin actually moved — otherwise the
- * stringify is skipped entirely.
- */
 export function isMoveOnlyUpdate(prev: DriplElement, next: DriplElement): boolean {
   if (next.x === prev.x && next.y === prev.y) return false;
   if (typeof next.version !== 'number' || typeof next.versionNonce !== 'number') return false;
   return contentKey(prev) === contentKey(next);
 }
-/**
- * Diff a previous scene against the pending scene into a wire delta.
- *
- * Identity rule: an element whose reference is unchanged is treated as
- * unchanged. An element replaced under a new reference but carrying the same
- * version/versionNonce is also unchanged — this skips harmless re-renders
- * (e.g. transient render state replaced without a mutation) while the
- * server's version fence remains authoritative for real conflicts.
- *
- * A changed element whose only content difference is translation travels as
- * a move-delta (`moved`) instead of a full record: drags are the hottest
- * broadcast path and their points arrays never change mid-drag.
- */
 export function computeSceneDelta(prev: DriplElement[], pending: DriplElement[]): SceneDelta {
   const prevMap = new Map(prev.map(el => [el.id, el]));
   const nextMap = new Map(pending.map(el => [el.id, el]));
@@ -109,7 +78,6 @@ export function computeSceneDelta(prev: DriplElement[], pending: DriplElement[])
   return { added, updated, deleted, moved };
 }
 
-/** Take one batch that fits both the WS byte limit and the per-array record limit. */
 export function takeSceneDeltaBatch(
   delta: SceneDelta,
   clientMsgId: string
@@ -150,11 +118,6 @@ export function takeSceneDeltaBatch(
   return { message: { type: 'scene-delta', clientMsgId, added, updated, deleted, moved }, hasMore };
 }
 
-/**
- * Replay only local changes relative to the last outbound baseline. Server
- * additions are retained, and a missing server record cannot be resurrected
- * by an edit to an element that was already in that baseline.
- */
 export function rebasePendingScene(
   previous: DriplElement[],
   pending: DriplElement[],

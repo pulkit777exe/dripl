@@ -21,12 +21,6 @@ import type { UserConnection } from './types';
 
 export const LOCK_HEARTBEAT_TIMEOUT_MS = 10_000;
 
-/**
- * Single-pass sweep bodies, extracted verbatim from `index.ts`. Each tick is
- * exported so the interval logic in this file is the only untested part; the
- * bodies below run against the real store with a mocked `@dripl/db` in
- * `src/__tests__/lifecycle.test.ts`.
- */
 export function runHeartbeatTick(clients: Iterable<WebSocket>): void {
   for (const ws of clients) {
     const user = (ws as WebSocket & { __user?: UserConnection }).__user;
@@ -74,28 +68,10 @@ export function runAuthorizationSweep(): void {
         user
           .revalidate()
           .catch(error => {
-            // Fail OPEN, matching `roomOwnership.ts`. A revalidation that
-            // *throws* means the check could not be performed — the database was
-            // unreachable — which is not the same statement as "access was
-            // revoked". This used to return `false`, making the two
-            // indistinguishable, so a momentary Postgres blip closed 4003 on every
-            // socket in every room and dropped every live collaborator in the
-            // deployment. ADR-002 already decided this trade for the room lease
-            // ("a demonstrably held lease fails closed; a transport error fails
-            // open ... turning a Redis outage into a product outage is a worse
-            // failure than the divergence it risks"); authorization was simply
-            // not following it.
-            //
-            // A throw leaves `currentRoomAccess` untouched, so the previous
-            // decision stands, and the next sweep retries one
-            // `AUTHORIZATION_SWEEP_INTERVAL_MS` later — a genuinely revoked user
-            // is still cut off promptly once the database recovers.
             logger.error({ event: 'ws_authorization_refresh_failed', roomId: room.roomId, error });
             return null;
           })
           .then(verdict => {
-            // `false` is a decision; `null` is the absence of one. Only the
-            // former may close a socket.
             if (verdict === false && user.ws.readyState === WebSocket.OPEN) {
               user.ws.close(4003, 'Room access revoked');
             }
@@ -113,8 +89,6 @@ export async function runPeriodicSave(): Promise<void> {
   const expiredRoomIds = new Set<string>();
 
   for (const [roomId, room] of activeRooms) {
-    // Delete markers expire after 24h; the 15s tick is plenty frequent
-    // enough that no dedicated interval is needed.
     sweepExpiredTombstones(room, now);
     if (room.users.size > 0) {
       roomLastEmptyAt.delete(roomId);
@@ -141,8 +115,6 @@ export async function runPeriodicSave(): Promise<void> {
             }))
           );
         }
-        // Defer GC until any final save has completed. If the save fails or a
-        // new mutation arrives, the room remains available for a later retry.
         expiredRoomIds.add(roomId);
       }
     }
@@ -165,9 +137,6 @@ export async function runPeriodicSave(): Promise<void> {
     if (isRedisAvailable()) {
       unsubscribeFromRoom(roomId);
     }
-    // Hand the room back rather than letting it sit pinned to this process for
-    // the rest of the lease TTL: the room is clean and non-dirty here, so
-    // everything is persisted and a peer can safely reload it from Postgres.
     void releaseRoom(roomId);
   }
 }
@@ -199,10 +168,6 @@ export async function runReconciliation(): Promise<void> {
   for (const [roomId, room] of rooms) {
     if (room.users.size === 0) continue;
     if (room.saving) continue;
-    // A clean room's memory matches the last successful write (dirty is only
-    // cleared when mutationVersion is unchanged after a write), so there is
-    // nothing to diverge from: skip the per-minute DB read. Only dirty rooms
-    // — writes in flight, failed, or conflicted — pay for verification.
     if (!room.dirty) continue;
 
     try {

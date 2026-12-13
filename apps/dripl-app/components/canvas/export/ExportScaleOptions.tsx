@@ -3,11 +3,6 @@
 import { Square } from 'lucide-react';
 import type { ExportFormat, ExportScale } from './exportTypes';
 
-/**
- * Scale picker: fixed 1–4x buttons, custom dimensions toggle, and the
- * selection-only toggle. Hidden for document formats (JSON/Dripl/PDF),
- * which ignore raster scale.
- */
 export function ExportScaleOptions({
   selectedFormat,
   scale,

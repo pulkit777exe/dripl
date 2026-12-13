@@ -13,7 +13,6 @@ function rect(id: string, x: number, y: number, width = 100, height = 80): Dripl
     height,
     strokeColor: '#000000',
     backgroundColor: 'transparent',
-    // Zero stroke keeps getElementBounds equal to the declared frame.
     strokeWidth: 0,
     opacity: 1,
     version: 1,
@@ -113,7 +112,6 @@ describe('SelectionOverlay single selection', () => {
     });
 
     const frame = container.firstElementChild as HTMLElement;
-    // Centre (200, 130) → 200*2+30 = 430, 130*2+10 = 270.
     expect(frame.style.left).toBe('430px');
     expect(frame.style.top).toBe('270px');
     expect(frame.style.width).toBe('400px');
@@ -127,8 +125,6 @@ describe('SelectionOverlay single selection', () => {
       selectedIds: ['a'],
     });
     const frame = container.firstElementChild as HTMLElement;
-    // jsdom normalises the transform string; compare against the same shape the
-    // component emits so a dropped or transposed rotate is still caught.
     expect(frame.style.transform).toBe(`translate(-50%, -50%) rotate(${Math.PI / 4}rad)`);
   });
 
@@ -174,7 +170,6 @@ describe('SelectionOverlay multi selection', () => {
       panY: 0,
     });
 
-    // Two individual frames, then the combined box.
     const frames = Array.from(container.querySelectorAll<HTMLElement>('div[style*="border"]'));
     const box = frames.find(el => el.style.border.includes('dashed'))!;
     expect(box.style.left).toBe('0px');
@@ -195,10 +190,8 @@ describe('SelectionOverlay multi selection', () => {
     const box = Array.from(container.querySelectorAll<HTMLElement>('div[style*="border"]')).find(
       el => el.style.border.includes('dashed')
     )!;
-    // minX 100 → 100*0.5+20 = 70; minY 100 → 100*0.5+10 = 60.
     expect(box.style.left).toBe('70px');
     expect(box.style.top).toBe('60px');
-    // (400-100) * 0.5 = 150 wide, (350-100) * 0.5 = 125 tall.
     expect(box.style.width).toBe('150px');
     expect(box.style.height).toBe('125px');
   });
@@ -256,15 +249,12 @@ describe('SelectionOverlay linear elements', () => {
       panY: 0,
     });
 
-    // Bounds with the default end-triangle head (headLength 14 for a 2px
-    // stroke): x 86..214, y 36..114.
     const container_ = container.firstElementChild as HTMLElement;
     expect(container_.style.left).toBe('172px');
     expect(container_.style.top).toBe('72px');
     expect(container_.style.width).toBe('256px');
     expect(container_.style.height).toBe('156px');
 
-    // First point world (100, 50) → (100-86)*2 = 28 from the box left.
     const start = container.querySelector('.dripl-linear-handle') as HTMLElement;
     expect(start.style.left).toBe('22px');
     expect(start.style.top).toBe('22px');
@@ -281,8 +271,6 @@ describe('SelectionOverlay linear elements', () => {
   it('does not draw a stroke border around a polyline', () => {
     const { container } = renderOverlay({ elements: [line], selectedIds: ['arrow-1'] });
     const container_ = container.firstElementChild as HTMLElement;
-    // The single-selection path for a shape sets a 1.5px solid border; the
-    // linear path deliberately sets none so only the point handles show.
     expect(container_.style.borderStyle).toBe('');
     expect(container_.style.borderWidth).toBe('');
   });

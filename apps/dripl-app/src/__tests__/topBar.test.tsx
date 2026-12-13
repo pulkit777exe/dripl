@@ -283,7 +283,6 @@ describe('TopBar sharing', () => {
     await waitFor(() => {
       expect(router.push).toHaveBeenCalledWith('/canvas/room-7');
     });
-    // A successful start closes the modal.
     expect(screen.queryByTestId('share-modal')).not.toBeInTheDocument();
   });
 

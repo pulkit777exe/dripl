@@ -41,9 +41,6 @@ shareRouter.post(
   shareLimiter,
   defineRoute({
     auth: 'required',
-    // Parsed manually inside the handler rather than via `body:` so the 400
-    // keeps its historical no-`details` envelope (`sendError`, not the
-    // zod-flatten shape `defineRoute` validation would answer).
     errors: {
       not_found: 'File not found',
       forbidden: 'You do not have permission to share this file',
@@ -73,20 +70,12 @@ shareRouter.post(
 );
 
 shareRouter.get('/:token/ws-ticket', shareLimiter, async (req, res) => {
-  // Intentionally NOT on defineRoute: `appErrorClassification.test.ts` and
-  // `appComposition.test.ts` drive this route with a rejecting
-  // `db.file.findUnique` to prove a thrown route error reaches the terminal
-  // handler (`http_server_error`, stack attached). defineRoute would catch the
-  // throw itself and answer the same 500 with a route event instead, moving
-  // the fault from the server branch to a route log line.
   res.set('Cache-Control', 'no-store');
   const token = Array.isArray(req.params.token) ? req.params.token[0] : req.params.token;
   if (!token) {
     sendError(res, 400, 'INVALID_PAYLOAD', 'Share token is required');
     return;
   }
-  // Length guard before the DB: issued tokens are ~32 chars, so an overlong
-  // value is hostile. Answers the same 404 a miss gets — wire-identical.
   if (token.length > 512) {
     sendError(res, 404, 'NOT_FOUND', 'Share link not found');
     return;
@@ -129,7 +118,6 @@ shareRouter.get(
         sendError(res, 400, 'INVALID_PAYLOAD', 'Share token is required');
         return;
       }
-      // Same length guard as the ws-ticket bridge above: same 404 as a miss.
       if (token.length > 512) {
         sendError(res, 404, 'NOT_FOUND', 'Share link not found');
         return;

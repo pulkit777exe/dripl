@@ -58,13 +58,6 @@ export async function start() {
   }
 }
 
-// JSON scene snapshots/deltas are the wire protocol. A previous revision kept
-// a dormant Yjs adapter behind YJS_WIRE_ENABLED=false; it gated only reads
-// while the write path duplicated every element into a Y.Doc, so it was
-// removed outright (2026-09-27) rather than left to rot. Reintroducing Yjs is
-// a protocol project, not a flag flip — see
-// docs/collaboration-crdt-e2ee-decision.md.
-
 function handleRedisMessage(roomId: string, payload: unknown): void {
   const room = rooms.get(roomId);
   if (!room) return;
@@ -92,10 +85,6 @@ function handleRedisMessage(roomId: string, payload: unknown): void {
     case 'element-update':
     case 'scene-update':
     case 'scene-delta': {
-      // Apply the remote mutation to this process's room before forwarding it.
-      // Broadcasting without applying leaves replicas with stale state and can
-      // make the next join/save resurrect an older scene. Fan-out carries the
-      // filtered accepted delta, not the original payload.
       const result = applyRemoteSceneMessage(room, msg as unknown as Record<string, unknown>);
       if (result.changed && result.delta) broadcast(room, result.delta, undefined);
       break;
@@ -108,27 +97,8 @@ function handleRedisMessage(roomId: string, payload: unknown): void {
   }
 }
 
-/**
- * We were serving a room and the ownership lease is gone: it expired during a
- * Redis partition, or a peer proved it still holds the room. Another instance
- * is the authority for this room now, so the only safe move is to stop — not to
- * save, not to keep editing, not to answer the next join from memory.
- *
- * The local `RoomState` is dropped **without persisting**. The fenced Postgres
- * write would still reject a clobber in most cases, but "most cases" is the
- * whole problem: a lapsed owner writing is precisely how two instances produce
- * a scene neither of them would have produced alone. Anything not yet
- * persisted is lost, which is bounded by the save debounce/period and is the
- * same loss a restart already had.
- *
- * Clients are closed with 4010 (retryable elsewhere) rather than left on a
- * frozen room: a socket whose messages now resolve to a room that no longer
- * exists would look alive and silently accept nothing.
- */
 function handleRoomOwnershipLost(roomId: string): void {
   const room = rooms.get(roomId);
-  // Close first, then drop state: `ws.close` runs the connection's close
-  // handler asynchronously, and that handler still expects the room to exist.
   for (const client of wss.clients) {
     if (wsToRoomMap.get(client) === roomId) client.close(4010, 'Room moved to another instance');
   }
@@ -169,15 +139,6 @@ const PERIODIC_SAVE_INTERVAL_MS = Number(process.env.PERIODIC_SAVE_INTERVAL_MS) 
 let shuttingDown = false;
 
 export const server = createServer(async (req, res) => {
-  // Liveness, deliberately distinct from the readiness probe below. It answers
-  // exactly one question — is this event loop still turning — and performs no
-  // I/O, so it cannot fail for a reason that restarting the process would fix.
-  // `/health` is the opposite: it is a *readiness* probe, because it requires
-  // Postgres and answers 503 when the database is unreachable. Pointing a
-  // process supervisor's restart policy at `/health` conflates the two, and for
-  // this server the difference is data loss rather than latency: every room is
-  // authoritative in memory (ADR-002), so a restart triggered by a transient
-  // Postgres blip discards unsaved edits and drops every connected client.
   if (req.url === '/live') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ status: 'ok', uptime: process.uptime(), ts: Date.now() }));
@@ -218,14 +179,6 @@ export const server = createServer(async (req, res) => {
   }
 });
 
-// `http.Server` is an EventEmitter too, and `listen` reports a bind failure
-// (`EADDRINUSE`, `EACCES`) by emitting `'error'`. Unhandled, that is a fatal
-// uncaught exception — the correct outcome, but reported as a bare Node stack
-// dump with no service name and no `event`, so a port clash on deploy is
-// indistinguishable from a crash loop. Listening for it and exiting explicitly
-// keeps the crash behaviour identical (exit code 1) and makes the reason
-// greppable. This is also the only error on this process that is *allowed* to
-// be fatal: nothing about it is survivable.
 server.on('error', err => {
   logger.error({ event: 'ws_http_server_error', err });
   process.exit(1);
@@ -259,26 +212,6 @@ export const wss = new WebSocketServer({
   },
 });
 
-// `EventEmitter` throws on an `'error'` event that has no listener, and `ws`
-// emits `'error'` on a socket for ordinary transport-level failures — most
-// importantly `receiverOnError` / `senderOnError`, which fire for a frame the
-// client sent that the receiver could not parse (an invalid-UTF8 text frame,
-// a malformed compressed frame) and for a failed outbound deflate. With no
-// listener that is not a per-connection failure, it is an uncaught exception:
-// one packet from one client killed the process and discarded every in-memory
-// `RoomState` in it. Verified against ws@8.22.0 with the options above — a
-// single masked text frame of `[0xff,0xfe,0xfd]` prints
-// "Emitted 'error' event on WebSocket instance" and exits the process before
-// any ticket is ever validated.
-//
-// So: log the transport error, let `ws` run its own close handshake (it already
-// does, immediately after emitting), and never let it reach the process-level
-// throw. `warn`, not `error`, and no Sentry — these are operational events
-// caused by a peer, not faults in this process.
-//
-// The server-level listener is precautionary: ws@8.22.0 does not currently
-// emit `'error'` on `WebSocketServer` at all, but the event is part of its
-// declared surface and an unhandled one would be fatal here too.
 wss.on('error', err => {
   logger.error({ event: 'ws_server_error', err });
 });
@@ -291,13 +224,6 @@ wss.on('connection', (ws: WebSocket, req: IncomingMessage) => {
       error: err instanceof Error ? err.message : String(err),
     });
   });
-  // `ws` is an EventEmitter and does not await listeners, so an `async` one
-  // that rejects becomes an unhandled rejection — which Node turns into the
-  // same fatal uncaught exception as above (an emitter only routes a rejected
-  // listener to `'error'` when it was constructed with
-  // `{ captureRejections: true }`, and `ws` does not). Registering a
-  // synchronous listener and floating the work keeps that failure mode inside
-  // `handleConnection`, which owns its own catch.
   void handleConnection(ws, req);
 });
 
@@ -318,9 +244,6 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
     ws.close(1012, 'Server restarting');
     return;
   }
-  // The connection callback authenticates asynchronously. Buffer the small
-  // burst a browser can send immediately after `open` so join/mutation packets
-  // are not dropped before the validated handler is installed.
   const earlyMessages: { raw: Buffer; isBinary: boolean }[] = [];
   let earlyMessageBytes = 0;
   const onEarlyMessage = (raw: Buffer, isBinary: boolean) => {
@@ -356,8 +279,6 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
     logger.warn({ event: 'ws_auth_rejected', reason: 'invalid_ticket' });
     return;
   }
-  // Keep a non-null local for the nested serialized message handler; TypeScript
-  // cannot preserve the outer closure's discriminated-union narrowing.
   const principal = ticketPrincipal;
 
   const authUserId = principal.kind === 'user' ? principal.userId : null;
@@ -365,9 +286,6 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
     principal.kind === 'user' ? principal.userId : `share:${principal.fileId}:${principal.token}`;
   setRateLimitIdentity(ws, rateLimitIdentity);
 
-  // The per-socket session owns room membership, identity and access: join,
-  // leave and the revalidation thunks live in `session.ts`, and this function
-  // keeps only the wiring around them.
   const session = createConnectionSession({
     ws,
     principal,
@@ -386,9 +304,6 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
     isShuttingDown: () => shuttingDown,
   });
 
-  // The ws EventEmitter does not await async listeners. Serialize messages per
-  // connection so a burst cannot reorder a join, delta, and delete while a
-  // room is being loaded or a remote Redis mutation is being applied.
   let messageQueue = Promise.resolve();
   let queuedMessages = 0;
   let queuedMessageBytes = 0;
@@ -428,17 +343,6 @@ async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> 
   });
 }
 
-// Every sweep is `unref()`ed, so none of them is a reason for the process to
-// stay alive on its own. That is safe in production because a *listening*
-// `http.Server` is a ref'd handle: once `listen()` below succeeds, the process
-// lives for exactly as long as it is serving, and these timers simply ride
-// along. It matters on the import path — this module is the composition root,
-// and the `NODE_ENV === 'test'` guard at the bottom skips `listen()` but not
-// these. Before, importing `index.ts` without calling `stopForTests()` left
-// four ref'd timers behind and the process never exited; the five integration
-// suites that `await import('../index')` depended entirely on their `afterAll`
-// to clear them. `unref()` is what makes "import the server" a side-effect-free
-// operation rather than one that silently changes the event loop's lifetime.
 const heartbeat = setInterval(() => {
   runHeartbeatTick(wss.clients);
 }, HEARTBEAT_INTERVAL_MS);
@@ -478,7 +382,6 @@ async function shutdown() {
   clearInterval(reconciliation);
   clearInterval(authorizationSweep);
 
-  // Stop accepting new HTTP/WebSocket work before the final persistence pass.
   const httpClosePromise = new Promise<void>(resolve => {
     if (!server.listening) {
       resolve();
@@ -491,9 +394,6 @@ async function shutdown() {
   const savedRoomIds = new Set<string>();
   let saveFailed = false;
 
-  // Save rooms with pending debounced saves. awaitSettledPersist waits out
-  // an in-flight periodic write instead of double-writing alongside it,
-  // and skips already-clean rooms (stale timeouts) without a write.
   const settleOutcome = (roomId: string, outcome: PersistOutcome): void => {
     if (outcome !== 'saved' && outcome !== 'clean') {
       saveFailed = true;
@@ -511,9 +411,6 @@ async function shutdown() {
     }
   }
 
-  // Also save any dirty rooms not already queued — including ones whose
-  // periodic write is still in flight (previously skipped without waiting,
-  // risking exit before the write completed).
   for (const [roomId, room] of rooms.entries()) {
     if (!savedRoomIds.has(roomId) && room.dirty) {
       savePromises.push(
@@ -532,24 +429,14 @@ async function shutdown() {
   const savesCompleted = await Promise.race([Promise.all(savePromises).then(() => true), timeout]);
   if (!savesCompleted) saveFailed = true;
 
-  // Closing clients after the save pass prevents new mutations from racing the
-  // final snapshot. The close is bounded because a peer may not answer the
-  // WebSocket close handshake.
   for (const client of wss.clients) client.close(1001, 'Server shutting down');
   await Promise.race([
     new Promise<void>(resolve => wss.close(() => resolve())),
     new Promise<void>(resolve => setTimeout(resolve, 2_000)),
   ]);
   await httpClosePromise;
-  // Only after the save pass: releasing first would let a peer take the room
-  // and reload it from Postgres while this process still had unsaved edits.
-  // `process.exit` follows immediately, so this is best-effort by construction —
-  // which is fine, because lease expiry alone is sufficient for a handover.
   await releaseAllRooms();
   await db.$disconnect();
-  // The one record that this exit was deliberate: without it a graceful
-  // SIGTERM drain is indistinguishable from a crash in the log. Best-effort
-  // by construction (`process.exit` follows), like everything above.
   logger.info({ event: 'ws_server_shutdown', saveFailed });
   process.exit(saveFailed ? 1 : 0);
 }
@@ -576,11 +463,7 @@ export async function stopForTests(): Promise<void> {
   saveTimeouts.clear();
   roomLastEmptyAt.clear();
   userToRoomMap.clear();
-  // `wsToRoomMap` is keyed by socket, so a stale entry lets the heartbeat read
-  // a roomId for a socket that has already been reaped.
   wsToRoomMap.clear();
-  // Leases too: a suite that restarts the server in-process would otherwise
-  // leave a live lease (and its renewal timer) pointing at the old run.
   await releaseAllRooms();
   await db.$disconnect();
   shuttingDown = false;
@@ -594,10 +477,6 @@ process.on('SIGTERM', () => {
 });
 
 if (process.env.NODE_ENV !== 'test' || process.env.RUN_WS_INTEGRATION === 'true') {
-  // `start()` swallows its one expected failure (no database) by exiting, but a
-  // throw from `server.listen` below would surface as a bare unhandled
-  // rejection with nothing in the log. Route both to the logger and fail the
-  // boot explicitly rather than leaving a process that serves nothing.
   start()
     .then(() => {
       server.listen(WS_PORT, () => {

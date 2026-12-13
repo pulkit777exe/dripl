@@ -1,61 +1,13 @@
-/**
- * A counting canvas host for the render path.
- *
- * WHY THIS EXISTS, AND WHY IT IS THE PRIMARY HARNESS
- * ----------------------------------------------------
- * The static scene path (`renderStaticScene`) runs in a browser: `<canvas>`,
- * Rough.js, per-element offscreen bitmaps. jsdom cannot allocate a 2D context
- * at all — `HTMLCanvasElement.prototype.getContext` throws "Not implemented",
- * which is why `generateElementCanvas` returns `null` under the existing test
- * suite and every test there exercises the `failed` branch rather than the real
- * draw. Adding `node-canvas` to make a benchmark work is not on the table.
- *
- * So the harness stubs the boundary instead: a `Proxy` that turns *every* 2D
- * context method into a counter. That choice is deliberate.
- *
- * - It measures **call counts and allocation counts**, which are integers.
- *   Wall-clock milliseconds on a shared machine move by 2-3x between identical
- *   runs; a draw-call count does not move at all. For "did this change remove
- *   work", a count is a stronger signal than a stopwatch.
- * - A `Proxy` counts methods the harness has never heard of. Rough.js reaches
- *   for `bezierCurveTo`, `quadraticCurveTo`, `arc`, `ellipse`, `setLineDash`,
- *   `clip` and more depending on shape and options; a hand-written method list
- *   would silently under-count whatever it forgot, which is the one failure mode
- *   that makes a benchmark lie.
- * - It separates the two costs that matter and that frame timings conflate:
- *   calls on the **visible** context (blits, clear, grid) versus calls on the
- *   **offscreen** contexts (Rough.js path generation). The existing docs record
- *   ~76 us to generate a bitmap against ~1.7 us to blit one, so "how many calls
- *   land where" is the measurement that says which one you are paying.
- *
- * WHAT IT DOES NOT MEASURE
- * ------------------------
- * It measures no pixels, no rasterization cost, and no GPU work. Every call is
- * O(1) here and O(rasterized area) in a browser. It therefore cannot rank two
- * implementations that issue the *same* number of calls but rasterize different
- * areas. It is the right tool for call-count and allocation claims and the wrong
- * tool for "is this frame under 16.7 ms"; that still needs the browser.
- */
-
-/** Method name -> number of calls issued in the current window. */
 export type CallTally = Record<string, number>;
 
 export interface CountingHost {
-  /** The on-screen canvas. Its context receives blits, clears and the grid. */
   readonly canvas: HTMLCanvasElement;
-  /** Calls issued against the on-screen context. */
   readonly visible: CallTally;
-  /** Calls issued against every offscreen (per-element bitmap) context. */
   readonly offscreen: CallTally;
-  /** Offscreen canvases allocated since the last `reset()`. */
   offscreenCanvases: number;
-  /** Sum of `width * height` over offscreen canvases allocated since `reset()`. */
   offscreenPixels: number;
-  /** Zero the tallies and the allocation counters, keeping the same contexts. */
   reset(): void;
-  /** Total calls in a tally, for a single comparable number. */
   total(tally: CallTally): number;
-  /** Restore the `OffscreenCanvas` global this host replaced. */
   dispose(): void;
 }
 
@@ -69,10 +21,6 @@ export function tallyTotal(tally: CallTally): number {
   return total;
 }
 
-/**
- * Deterministic stand-in for `measureText`, proportional to length so text
- * layout is stable across runs. The exact width is irrelevant to call counts.
- */
 function measureText(text: string): TextMetrics {
   return {
     width: text.length * 8,
@@ -87,11 +35,6 @@ function measureText(text: string): TextMetrics {
   } as TextMetrics;
 }
 
-/**
- * Methods that must return a usable value rather than being a plain counted
- * call. Everything the harness has not heard of still gets counted, which is
- * the property that keeps the tally honest.
- */
 const VALUE_RETURNING = new Set<string>([
   'measureText',
   'getLineDash',
@@ -103,17 +46,8 @@ const VALUE_RETURNING = new Set<string>([
   'getTransform',
 ]);
 
-/** Properties that must not be counted: promise probing and constructor lookup. */
 const NON_CALL_PROPS = new Set<string>(['then', 'constructor']);
 
-/**
- * Wrap a plain object of no-op canvas methods so every call is counted.
- *
- * `tally` is captured by closure, not read from the proxy, so one context can be
- * re-windowed by `reset()` without losing its identity — which the cache
- * scenarios need, since the visible context must survive across frames the way a
- * real one does.
- */
 export function makeCountingContext(tally: CallTally): CanvasRenderingContext2D {
   const base: Record<string, unknown> = {
     canvas: null,
@@ -170,21 +104,11 @@ export function makeCountingContext(tally: CallTally): CanvasRenderingContext2D 
 }
 
 export interface CountingHostOptions {
-  /** CSS pixels of the on-screen canvas. */
   width?: number;
   height?: number;
-  /** Device pixel ratio written into the on-screen canvas' backing store. */
   dpr?: number;
 }
 
-/**
- * A complete counting canvas environment: one on-screen canvas, a counted
- * `OffscreenCanvas`, and per-surface call tallies.
- *
- * `generateElementCanvas` branches on `typeof OffscreenCanvas !== 'undefined'`,
- * so `dispose()` has to put the global back. A leaked stub would silently
- * change which code path a later scenario measures.
- */
 export function createCountingHost(options: CountingHostOptions = {}): CountingHost {
   const width = options.width ?? 1280;
   const height = options.height ?? 720;

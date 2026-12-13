@@ -4,44 +4,14 @@ import { useCanvasStore } from '@/lib/store';
 import { TopBar } from '@/components/canvas/TopBar';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * `components/canvas/TopBar.tsx` is the canvas chrome's owner of share/collab
- * state, the settings `Menu`, the language preference, and the keyboard map.
- * The pre-existing `topBar.test.tsx` covers the store-independent surface: the
- * chrome buttons, the language *read*, and the share/collab requests.
- *
- * This file covers the four things that were left, all of which live in callbacks
- * the previous suite's `Menu`/`ShareModal` stubs never invoked:
- *
- *   - the three menu actions that dispatch window `CustomEvent`s
- *     (`dripl:find-on-canvas`, `dripl:open-command-palette`, `dripl:open-help`)
- *     and the language *write*;
- *   - `closeMenu` as handed to `useTopBarFileOps` via `onActionDone`;
- *   - `handleLeaveSession`, which is the only writer of `shouldLeaveRoom`;
- *   - the `stopPropagation` on the two chrome buttons' `mousedown`, which is what
- *     stops a canvas pointer-down from deselecting when the user opens the menu.
- *
- * The stubs below use the components' real prop types rather than bare shapes, so
- * a rename of a `Menu` or `ShareModal` prop breaks compilation here.
- */
 
 const auth = vi.hoisted(() => ({ user: null as { name?: string } | null }));
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 
-/**
- * The props of the most recent `Menu` render. Capturing them is what lets the
- * suite assert *identity* of the forwarded file-op callbacks rather than only
- * that something was rendered.
- */
 const lastMenuProps = vi.hoisted(() => ({
   current: null as null | { onResetCanvas: unknown; onSaveToFile: unknown; onOpenFile: unknown },
 }));
 
-/**
- * A `Menu` stub that exposes every callback TopBar hands it, plus the props it
- * reads back. The real `Menu` is a dropdown that renders into a portal; what is
- * asserted here is the wiring, not the menu's own layout.
- */
 vi.mock('@/components/canvas/Menu', () => ({
   Menu: ({
     isOpen,
@@ -128,7 +98,6 @@ vi.mock('@/components/canvas/ShareModal', () => ({
 vi.mock('@/app/context/AuthContext', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
 
-/** Records what `useTopBarFileOps` was handed, and can fire `onActionDone`. */
 const fileOps = vi.hoisted(() => ({
   handleResetCanvas: vi.fn(),
   handleSaveToFile: vi.fn(),
@@ -201,7 +170,6 @@ function openShareModal() {
   fireEvent.click(screen.getByRole('button', { name: 'Share' }));
 }
 
-/** A listener for a window-level CustomEvent TopBar dispatches. */
 function listenFor(name: string) {
   const spy = vi.fn();
   window.addEventListener(name, spy);
@@ -211,8 +179,6 @@ function listenFor(name: string) {
 beforeEach(() => {
   auth.user = null;
   router.push.mockClear();
-  // Every counter here is asserted against an exact call count, so a leaked count
-  // from a previous test would read as a real double-fire.
   vi.clearAllMocks();
   fileOps.onActionDone = null;
   lastMenuProps.current = null;
@@ -228,13 +194,6 @@ afterEach(() => {
 });
 
 describe('TopBar settings-menu toggle', () => {
-  // Regression: the menu button is a *toggle*, not an "open" button. Reading
-  // `!isMenuOpen` (i.e. always opening) leaves no way to dismiss the menu with
-  // the same button, so a user who opens it has to find the overlay -- and a
-  // mutation to `setIsMenuOpen(true)` passes every open-only assertion.
-  //
-  // The close half is asserted, not merely the absence: the second click must
-  // actually return the menu to the closed state.
   it('closes the menu when the same button is clicked again', () => {
     render(<TopBar />);
 
@@ -244,17 +203,12 @@ describe('TopBar settings-menu toggle', () => {
     openMenu();
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
 
-    // And it can be re-opened, so this is a toggle rather than a one-way latch.
     openMenu();
     expect(screen.getByTestId('menu')).toBeInTheDocument();
   });
 });
 
 describe('TopBar find-on-canvas', () => {
-  // Regression: the find action is a *window event bridge*, not a prop drill --
-  // the find bar and the canvas both listen for it from outside the React tree.
-  // The payload carries the trimmed query, and the menu closes so the find bar
-  // is the only thing left on screen.
   it('dispatches the trimmed query as a window event and closes the menu', () => {
     vi.spyOn(window, 'prompt').mockReturnValue('  needle  ');
     const find = listenFor('dripl:find-on-canvas');
@@ -270,10 +224,6 @@ describe('TopBar find-on-canvas', () => {
     find.stop();
   });
 
-  // Regression: `!query` (the user pressed Cancel, so `prompt` returns null) and
-  // `!query.trim()` (they submitted only spaces) both bail out. Asserting the
-  // bail as "no event fired" is safe here because the listener is a counter on a
-  // synchronous dispatch, not a downstream effect.
   it('stays inert when the prompt is cancelled or blank', () => {
     const find = listenFor('dripl:find-on-canvas');
     render(<TopBar />);
@@ -287,17 +237,12 @@ describe('TopBar find-on-canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'menu find' }));
     expect(find.spy).not.toHaveBeenCalled();
 
-    // Neither bail closes the menu -- only a real query dismisses it.
     expect(screen.getByTestId('menu')).toBeInTheDocument();
     find.stop();
   });
 });
 
 describe('TopBar help and command palette from the menu', () => {
-  // Regression: the menu's help and palette entries dispatch the same window
-  // events as the keyboard shortcuts, so a listener registered by either path
-  // fires exactly once. Asserted as a call count because both are dispatched
-  // synchronously from the click.
   it('dispatches open-help and open-command-palette and closes the menu', () => {
     const help = listenFor('dripl:open-help');
     const palette = listenFor('dripl:open-command-palette');
@@ -320,10 +265,6 @@ describe('TopBar help and command palette from the menu', () => {
 });
 
 describe('TopBar language preference', () => {
-  // Regression: changing the language *writes* all three places the read path
-  // consults -- the component's own state (so the `Menu` label updates without a
-  // reload), `localStorage` (so the choice survives a reload), and
-  // `documentElement.lang` (so screen readers and `:lang()` rules follow).
   it('persists the chosen language to state, storage and the document', () => {
     render(<TopBar />);
     openMenu();
@@ -335,9 +276,6 @@ describe('TopBar language preference', () => {
     expect(document.documentElement.lang).toBe('fr');
   });
 
-  // Regression: the stored language is read on mount, so a reload restores it.
-  // This also pins that the read effect does not overwrite a stored value with
-  // the `'en'` default.
   it('restores a stored language on mount and offers it to the menu', () => {
     localStorage.setItem('dripl-language', 'de');
     render(<TopBar />);
@@ -349,11 +287,6 @@ describe('TopBar language preference', () => {
 });
 
 describe('TopBar onActionDone closes the menu', () => {
-  // Regression: `closeMenu` is handed to `useTopBarFileOps` as `onActionDone` and
-  // is called by the hook after every menu-initiated file action. The callback
-  // itself is this component's only contribution -- if the hook stopped calling
-  // it, or TopBar stopped passing it, the menu would stay open over the file
-  // picker and the user would have to dismiss it by hand.
   it('closes the menu when a file op reports it finished', () => {
     render(<TopBar />);
     openMenu();
@@ -365,11 +298,6 @@ describe('TopBar onActionDone closes the menu', () => {
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
   });
 
-  // Regression: the four file-op callbacks TopBar forwards are the hook's own
-  // functions, unmodified and un-swapped. Identity is the assertion: a wrapper
-  // (or a stale closure) would still render a working menu but would run the
-  // reset or save against a different store snapshot than the one the menu was
-  // rendered from.
   it('forwards the four file-op callbacks to the menu unchanged', () => {
     render(<TopBar />);
     openMenu();
@@ -380,7 +308,6 @@ describe('TopBar onActionDone closes the menu', () => {
       onOpenFile: fileOps.handleOpenFile,
     });
 
-    // Clicking through the menu reaches those same functions.
     fireEvent.click(screen.getByRole('button', { name: 'menu reset' }));
     fireEvent.click(screen.getByRole('button', { name: 'menu open file' }));
     fireEvent.click(screen.getByRole('button', { name: 'menu save file' }));
@@ -391,10 +318,6 @@ describe('TopBar onActionDone closes the menu', () => {
 });
 
 describe('TopBar leaving a collaboration session', () => {
-  // Regression: `handleLeaveSession` is the only writer of `shouldLeaveRoom`,
-  // and it must write it *and* navigate. Navigating without the flag re-joins the
-  // room the user just left; setting the flag without navigating strands them in
-  // the room.
   it('flags shouldLeaveRoom and navigates to the canvas list', () => {
     seed({ roomId: 'room-9', isConnected: true });
     render(<TopBar />);
@@ -406,8 +329,6 @@ describe('TopBar leaving a collaboration session', () => {
     expect(router.push).toHaveBeenCalledWith('/canvas');
   });
 
-  // Regression: the flag is cleared for the next session, so `seed()` per test is
-  // not the only thing keeping this honest -- assert the store's own setter ran.
   it('leaves the flag untouched until the action is taken', () => {
     seed({ roomId: 'room-9', isConnected: true });
     render(<TopBar />);
@@ -420,9 +341,6 @@ describe('TopBar leaving a collaboration session', () => {
 });
 
 describe('TopBar share modal props', () => {
-  // Regression: the modal receives the live session state from the store, not a
-  // snapshot taken when the modal opened. `isCollaborating` is what swaps the
-  // modal between "start a room" and "stop this room".
   it('passes the file id, room id, connection state and collaborators through', () => {
     const collaborators = new Map([
       ['u1', { id: 'u1' }],
@@ -440,9 +358,6 @@ describe('TopBar share modal props', () => {
     expect(modal).toHaveAttribute('data-collaborator-count', '2');
   });
 
-  // Regression: `fileId ?? ''` is the modal's "no file" signal -- a null file id
-  // must not reach the modal as the string "null", which would produce a share
-  // link scoped to a file that does not exist.
   it('passes an empty file id when no file is open', () => {
     render(<TopBar />);
     openShareModal();
@@ -450,9 +365,6 @@ describe('TopBar share modal props', () => {
     expect(screen.getByTestId('share-modal')).toHaveAttribute('data-file-id', '');
   });
 
-  // Regression: the menu's "live collaboration" entry opens the share modal
-  // *and* dismisses the menu, so the user does not end up with a dropdown stacked
-  // over the modal they just asked for.
   it('opens the share modal from the menu and dismisses the menu', () => {
     render(<TopBar />);
     openMenu();
@@ -466,14 +378,6 @@ describe('TopBar share modal props', () => {
 });
 
 describe('TopBar pointer-event isolation', () => {
-  // Regression: both chrome buttons call `stopPropagation` on `mousedown`, which
-  // is what stops the canvas's own pointer-down handler from running -- i.e. from
-  // clearing the current selection or starting a marquee -- when the user is
-  // only reaching for the menu or the share button.
-  //
-  // The wrapper's counter is the control: it proves the listener is live, so a
-  // `not.toHaveBeenCalled()` on the button means the propagation was actually
-  // stopped and not merely that nothing was listening.
   it('stops mousedown from the two chrome buttons reaching an ancestor', () => {
     const onWrapperMouseDown = vi.fn();
     render(
@@ -482,7 +386,6 @@ describe('TopBar pointer-event isolation', () => {
       </div>
     );
 
-    // Control: an unrelated mousedown inside the same wrapper does propagate.
     fireEvent.mouseDown(screen.getByRole('button', { name: 'Dripl plus' }));
     expect(onWrapperMouseDown).toHaveBeenCalledTimes(1);
 
@@ -495,8 +398,6 @@ describe('TopBar pointer-event isolation', () => {
     expect(onWrapperMouseDown).not.toHaveBeenCalled();
   });
 
-  // Regression: the *click* still opens the surface. The `stopPropagation` is on
-  // `mousedown` only; adding it to `click` would make the buttons inert.
   it('still opens the menu and the modal on click', () => {
     const onWrapperMouseDown = vi.fn();
     render(
@@ -514,9 +415,6 @@ describe('TopBar pointer-event isolation', () => {
 });
 
 describe('TopBar keyboard guard', () => {
-  // Regression: the shortcut handler bails unless a modifier is held. Without the
-  // guard, typing the letter "s" anywhere outside a field would save the file and
-  // the letter "/" would open the command palette.
   it('ignores unmodified key presses', () => {
     render(<TopBar />);
 
@@ -532,19 +430,12 @@ describe('TopBar keyboard guard', () => {
     palette.stop();
   });
 
-  // Regression: the field guard covers all three shapes a focusable target can
-  // take -- an `<input>`, a `<textarea>`, and a `contenteditable` element. Missing
-  // the contenteditable case makes Cmd+S save the file while the user is typing in
-  // the (contenteditable) text tool's inline editor.
   it('ignores shortcuts in inputs, textareas and contenteditable elements', () => {
     render(<TopBar />);
 
     const textarea = document.createElement('textarea');
     const editable = document.createElement('div');
     editable.contentEditable = 'true';
-    // jsdom does not implement `HTMLElement.isContentEditable` (it reads
-    // `undefined`), so the property the guard actually reads has to be supplied.
-    // Setting `contentEditable` alone would make the guard vacuous.
     Object.defineProperty(editable, 'isContentEditable', { configurable: true, value: true });
     const input = document.createElement('input');
     document.body.append(input, textarea, editable);
@@ -559,8 +450,6 @@ describe('TopBar keyboard guard', () => {
     editable.remove();
   });
 
-  // Regression: a key with no binding (and a modifier held) is a no-op -- the
-  // handler falls through every branch without acting.
   it('ignores an unbound modified key', () => {
     render(<TopBar />);
 
@@ -572,8 +461,6 @@ describe('TopBar keyboard guard', () => {
     expect(fileOps.handleExportImage).not.toHaveBeenCalled();
   });
 
-  // Regression: the export shortcut needs *both* Ctrl and Shift. Plain Cmd+E must
-  // not export, because Cmd+E is a browser/editor binding users expect to keep.
   it('requires shift for the export shortcut', () => {
     render(<TopBar />);
 
@@ -584,9 +471,6 @@ describe('TopBar keyboard guard', () => {
     expect(fileOps.handleExportImage).toHaveBeenCalledTimes(1);
   });
 
-  // Regression: the handler calls `preventDefault` on the keys it binds, so the
-  // browser does not also act on them (Cmd+S is Save Page in most browsers). The
-  // spy is installed before the dispatch, per the ordering trap.
   it('prevents the default browser action on every bound shortcut', () => {
     render(<TopBar />);
 
@@ -612,9 +496,6 @@ describe('TopBar keyboard guard', () => {
     expect(exportEvent.defaultPrevented).toBe(true);
   });
 
-  // Regression: the shortcut handlers are re-registered whenever the file-op
-  // callbacks change, and the *previous* listener is removed. A leaked listener
-  // would double-fire: two saves, or two modals.
   it('does not double-fire a shortcut after a re-render', () => {
     const { rerender } = render(<TopBar />);
     fireEvent.keyDown(window, { key: 's', ctrlKey: true });

@@ -2,30 +2,6 @@ import { NextRequest } from 'next/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signToken } from '@dripl/utils/auth';
 
-/**
- * Access control for the snapshot collection routes.
- *
- * `canvasSnapshots.test.ts` already covers the route contract — payload
- * validation, durability, capacity, rate limiting — with a Prisma stand-in. It
- * treats every caller as trusted, which was the gap: nothing in the collection
- * route ever asked whether the caller owns the `canvasId` it was handed, so a
- * guessed slug was enough to enumerate and to write into somebody else's
- * version history.
- *
- * This file is the other half: it holds two callers and two `File` rows, and
- * asserts the matrix between them. The properties that matter are:
- *
- *  - `GET /snapshots/[id]` stays public. A share link with no credential at
- *    all still resolves, and unknown/expired ids still 404. Unchanged.
- *  - `GET /snapshots?canvasId=` requires ownership, and a refusal is
- *    byte-identical to the refusal for a slug that does not exist.
- *  - `POST` requires ownership of a supplied `canvasId`, and stays anonymous
- *    without one.
- *
- * Both fake delegates (`file`, `canvasSnapshot`) live here and are shared by
- * every test in the file, mirroring how the routes read real storage: through
- * `@dripl/db`, with no in-process shortcut.
- */
 const harness = vi.hoisted(() => {
   interface FileRow {
     id: string;
@@ -42,9 +18,7 @@ const harness = vi.hoisted(() => {
   const files = new Map<string, FileRow>();
   const snapshots = new Map<string, SnapshotRow>();
   const state = {
-    /** Fails every delegate, so a route that reaches storage errors out. */
     failure: null as Error | null,
-    /** Counted so a test can assert a gate ran before storage was consulted. */
     fileLookups: 0,
     snapshotReads: 0,
     writes: 0,
@@ -62,8 +36,6 @@ const harness = vi.hoisted(() => {
       }): Promise<FileRow | null> => {
         state.fileLookups += 1;
         if (state.failure) throw state.failure;
-        // Mirrors `WHERE id = $1 AND user_id = $2`: a slug owned by somebody
-        // else and a slug that does not exist are the same empty result.
         const row = files.get(where.id);
         if (!row) return null;
         if (where.userId !== undefined && row.userId !== where.userId) return null;
@@ -137,10 +109,6 @@ const harness = vi.hoisted(() => {
   return { files, snapshots, state, client };
 });
 
-// The three principals in this file all sit at the initial generation. Listed by
-// name rather than left open, because an unlisted subject must be *refused* --
-// that is what `getSnapshotCaller` now does, and a store that answers for anyone
-// would hide the very case this suite exists to cover.
 const { sessionStore, setGeneration } = vi.hoisted(() => {
   const generations = new Map<string, number>();
   return {
@@ -180,10 +148,8 @@ const { files, snapshots, state } = harness;
 const JWT_SECRET = 'test-jwt-secret-for-snapshot-authz-tests';
 const OWNER = 'user-owner';
 const STRANGER = 'user-stranger';
-/** Holds a valid session but owns nothing in this file. */
 const THIRD_PARTY = 'user-third-party';
 
-/** Slugs that resolve to a `File` row, and one that resolves to nothing. */
 const OWNED_CANVAS = 'file-owned';
 const FOREIGN_CANVAS = 'file-foreign';
 const MISSING_CANVAS = 'file-that-does-not-exist';
@@ -206,10 +172,6 @@ vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
 vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
 vi.stubEnv('TRUST_PROXY', 'true');
 
-/**
- * Signed *before* the secret is stubbed away, so the "no JWT_SECRET" test can
- * still present a genuine token to a route that refuses to look at one.
- */
 function tokenFor(userId: string, secret: string = JWT_SECRET): string {
   const active = process.env.JWT_SECRET;
   vi.stubEnv('JWT_SECRET', secret);
@@ -264,7 +226,6 @@ function read(id: string, options: { userId?: string } = {}) {
   });
 }
 
-/** Status plus the exact response text, so two answers can be compared byte for byte. */
 async function shape(
   response: Response
 ): Promise<{ status: number; body: string; cacheControl: string | null }> {
@@ -275,7 +236,6 @@ async function shape(
   };
 }
 
-/** Post a scene and return its id, failing loudly if the write was refused. */
 async function createSnapshotId(
   scene: string,
   canvasId: string | undefined,
@@ -294,9 +254,6 @@ describe('snapshot access control', () => {
     resetSnapshotSweepState();
     files.clear();
     snapshots.clear();
-    // All three principals sit at generation 0, matching the `ver` claim
-    // `tokenFor` signs. Stated per test rather than seeded once, so a test that
-    // revokes cannot leak a bumped generation into the next one.
     setGeneration(OWNER, 0);
     setGeneration(STRANGER, 0);
     setGeneration(THIRD_PARTY, 0);
@@ -304,8 +261,6 @@ describe('snapshot access control', () => {
     state.fileLookups = 0;
     state.snapshotReads = 0;
     state.writes = 0;
-    // Two real `File` rows: one the owner has, one a stranger has. `MISSING_CANVAS`
-    // deliberately has no row at all.
     files.set(OWNED_CANVAS, { id: OWNED_CANVAS, userId: OWNER });
     files.set(FOREIGN_CANVAS, { id: FOREIGN_CANVAS, userId: STRANGER });
   });
@@ -324,17 +279,12 @@ describe('snapshot access control', () => {
   describe('GET /api/canvas/snapshots?canvasId= (the enumerating route)', () => {
     it('refuses an unauthenticated caller, and cannot tell a real canvas from a fake one', async () => {
       await createSnapshotId(SCENE, OWNED_CANVAS, { userId: OWNER });
-      // Zeroed after the setup write, which legitimately consulted `File`: the
-      // assertion is about the two GETs below, not about the file the fixture
-      // needed to create.
       const lookupsBefore = state.fileLookups;
 
       const real = await shape(await GET(list(OWNED_CANVAS)));
       const nonexistent = await shape(await GET(list(MISSING_CANVAS)));
 
       expect(real.status).toBe(401);
-      // The whole point: an unauthorised caller learns nothing about which
-      // slugs exist, because the credential check runs before any lookup.
       expect(nonexistent).toEqual(real);
       expect(real.cacheControl).toBe('no-store');
       expect(state.fileLookups).toBe(lookupsBefore);
@@ -348,33 +298,24 @@ describe('snapshot access control', () => {
       const shapeOfDenial = await shape(response);
       expect(shapeOfDenial.status).toBe(403);
 
-      // "Not yours" and "does not exist" are the same answer, so the 403 is
-      // not an existence oracle.
       expect(await shape(await GET(list(MISSING_CANVAS, { userId: OWNER })))).toEqual(
         shapeOfDenial
       );
-      // ...and it discloses nothing about the canvas: no metadata, no count.
       expect(JSON.parse(shapeOfDenial.body)).toEqual({ error: 'Snapshot access denied.' });
     });
 
     it('separates "no credential" from "not yours" without leaking either', async () => {
       await createSnapshotId(SCENE, FOREIGN_CANVAS, { userId: STRANGER });
 
-      // Two refusals, and each is a class of its own: 401 means the request
-      // carried no usable session, 403 means it did and the canvas is not that
-      // caller's. Neither says anything about whether the slug exists.
       const unauthenticated = await shape(await GET(list(FOREIGN_CANVAS)));
       expect(unauthenticated.status).toBe(401);
       expect(unauthenticated).toEqual(await shape(await GET(list(MISSING_CANVAS))));
-      // An unparseable cookie is just an absent credential, not a worse one.
       expect(await shape(await GET(list(FOREIGN_CANVAS, { token: 'not-a-jwt' })))).toEqual(
         unauthenticated
       );
 
       const forbidden = await shape(await GET(list(FOREIGN_CANVAS, { userId: OWNER })));
       expect(forbidden.status).toBe(403);
-      // Any valid session that is not this canvas's owner lands on that same
-      // 403, whether it arrived as a cookie or as a bearer header.
       expect(
         await shape(await GET(list(FOREIGN_CANVAS, { token: tokenFor(THIRD_PARTY) })))
       ).toEqual(forbidden);
@@ -384,8 +325,6 @@ describe('snapshot access control', () => {
     it('accepts a bearer header as well as the cookie', async () => {
       const id = await createSnapshotId(SCENE, OWNED_CANVAS, { userId: OWNER });
 
-      // `lib/api.ts` sends the session as a bearer header for cross-origin
-      // callers, so the cookie must not be the only accepted shape.
       const response = await GET(
         new NextRequest(`http://localhost:3000/api/canvas/snapshots?canvasId=${OWNED_CANVAS}`, {
           headers: { authorization: `Bearer ${tokenFor(OWNER)}` },
@@ -413,7 +352,6 @@ describe('snapshot access control', () => {
       expect(body.snapshots.map(snapshot => snapshot.id)).toEqual([second, first]);
       for (const snapshot of body.snapshots) {
         expect(snapshot.canvasId).toBe(OWNED_CANVAS);
-        // Metadata only. Scene bytes still require the per-id route.
         expect(snapshot).not.toHaveProperty('data');
         expect(typeof snapshot.createdAt).toBe('number');
         expect(typeof snapshot.expiresAt).toBe('number');
@@ -421,9 +359,6 @@ describe('snapshot access control', () => {
     });
 
     it('never lets one owner read another owner snapshots through a shared scene id', async () => {
-      // The snapshot id is the capability the share link hands out, and route 3
-      // resolves it for anyone. The list route must not extend that to a
-      // directory: knowing a share id must not reveal the rest of the history.
       const first = await createSnapshotId(SCENE, FOREIGN_CANVAS, { userId: STRANGER });
       await createSnapshotId(SCENE, FOREIGN_CANVAS, { userId: STRANGER });
 
@@ -431,8 +366,6 @@ describe('snapshot access control', () => {
       expect(denied.status).toBe(403);
       expect(JSON.parse(await denied.text())).toEqual({ error: 'Snapshot access denied.' });
 
-      // And the id that leaked through the share link is still individually
-      // fetchable — inherent to an unauthenticated share, not fixed here.
       expect((await read(first)).status).toBe(200);
     });
 
@@ -440,15 +373,11 @@ describe('snapshot access control', () => {
       state.failure = new Error('connection terminated unexpectedly');
       const response = await GET(list(OWNED_CANVAS, { userId: OWNER }));
 
-      // Folding an unreachable database into the 403 would tell the caller
-      // "not yours" about a canvas they do own.
       expect(response.status).toBe(500);
       expect(await response.json()).toEqual({ error: 'Unable to verify snapshot access.' });
     });
 
     it('answers a deployment with no JWT_SECRET as a 503 rather than a refusal', async () => {
-      // Signed first: the point is that a route which cannot verify anything
-      // says so, rather than reporting a real owner as a stranger.
       const token = tokenFor(OWNER);
       vi.stubEnv('JWT_SECRET', '');
       const request = new NextRequest(
@@ -471,8 +400,6 @@ describe('snapshot access control', () => {
 
       expect(response.status).toBe(403);
       expect(JSON.parse(await response.text())).toEqual({ error: 'Snapshot access denied.' });
-      // Nothing was written, so a stranger cannot burn the owner's live
-      // capacity budget by writing snapshots they will never be able to read.
       expect(state.writes).toBe(0);
       expect(snapshots.size).toBe(0);
     });
@@ -497,9 +424,6 @@ describe('snapshot access control', () => {
     });
 
     it('checks ownership before parsing the scene, so a refusal costs no more than a denial', async () => {
-      // A huge valid payload from a non-owner is refused on ownership, with no
-      // Zod parse and no write. Proved by the missing write rather than by a
-      // timing assertion, which would be flaky by construction.
       const oversized = JSON.stringify(
         Array.from({ length: 20 }, (_, index) => ({
           ...element,
@@ -529,8 +453,6 @@ describe('snapshot access control', () => {
       const response = await POST(post({ data: SCENE, canvasId: OWNED_CANVAS }, { userId: OWNER }));
       const { id } = (await response.json()) as { id: string };
 
-      // The stored value is the `File.id` the ownership lookup returned, which
-      // is only ever reached by a caller that owns that row.
       expect(snapshots.get(id)?.canvasId).toBe(OWNED_CANVAS);
       expect(files.has(snapshots.get(id)?.canvasId ?? '')).toBe(true);
     });
@@ -539,11 +461,8 @@ describe('snapshot access control', () => {
       const anonymous = await POST(post({ data: SCENE }));
       expect(anonymous.status).toBe(200);
       const { id } = (await anonymous.json()) as { id: string };
-      // No canvas claim, so it can never be filed into anyone's version history.
       expect(snapshots.get(id)?.canvasId).toBeNull();
 
-      // A signed-in caller gets the same capability, since `/api/canvas/snapshots`
-      // is also how `TopBar.handleShareCanvas` creates the link.
       const signedIn = await createSnapshotId(SCENE, undefined, { userId: OWNER });
       expect(snapshots.get(signedIn)?.canvasId).toBeNull();
     });
@@ -557,8 +476,6 @@ describe('snapshot access control', () => {
     });
 
     it('keeps the origin and rate-limit gates ahead of the ownership check', async () => {
-      // No origin header: refused before identity is even considered, so the
-      // check ordering on the write path is unchanged.
       const noOrigin = await POST(
         new NextRequest('http://localhost:3000/api/canvas/snapshots', {
           method: 'POST',
@@ -569,7 +486,6 @@ describe('snapshot access control', () => {
       expect(noOrigin.status).toBe(403);
       expect(await noOrigin.json()).toEqual({ error: 'Forbidden origin' });
 
-      // Over the declared-length cap: still a 413, still before any auth work.
       const tooLarge = await POST(
         post(
           { data: SCENE, canvasId: FOREIGN_CANVAS },
@@ -624,8 +540,6 @@ describe('snapshot access control', () => {
       const id = await createSnapshotId(SCENE, undefined);
       const before = state.fileLookups;
       expect((await read(id)).status).toBe(200);
-      // No `File` row exists for an anonymous snapshot, and none was consulted:
-      // this route must not have gained an ownership dependency.
       expect(state.fileLookups).toBe(before);
     });
   });

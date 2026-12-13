@@ -3,7 +3,6 @@
 import type { RefObject } from 'react';
 import { InlineError } from '@/components/ui/ErrorState';
 
-/** Error + success status blocks for the export modal. */
 export function ExportStatus({
   exportError,
   exportSuccess,

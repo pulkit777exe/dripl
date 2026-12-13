@@ -21,18 +21,6 @@ import {
   strokeCurrentPath,
 } from './elementStyles';
 
-/**
- * Element renderers — the interactive (draft) layer.
- *
- * Excalidraw parity note (`renderNewElementScene`): the in-progress element is
- * drawn with the SAME Rough.js generator, options and seed as the committed
- * bitmap, not with a look-alike. `renderDraftElement` in
- * `@dripl/element/rough-renderer` owns that path; the per-shape canvas code
- * below is the headless fallback (unit tests, SSR, or a context without a
- * canvas), kept so the dispatcher still draws something deterministic when
- * Rough.js cannot bind to a canvas.
- */
-
 const roughCanvasByTarget = new WeakMap<object, RoughCanvas>();
 
 function roughForContext(ctx: CanvasRenderingContext2D): RoughCanvas | null {
@@ -50,7 +38,6 @@ function roughForContext(ctx: CanvasRenderingContext2D): RoughCanvas | null {
   }
 }
 
-/** Rough.js draft when a canvas is available, legacy canvas path otherwise. */
 function drawShapeDraft(
   ctx: CanvasRenderingContext2D,
   element: DriplElement,
@@ -185,26 +172,17 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
 
     ctx.moveTo(first.x + offsetX, first.y + offsetY);
 
-    // Calculate control point for quadratic bezier
     const midX = (first.x + last.x) / 2;
     const midY = (first.y + last.y) / 2;
     const dx = last.x - first.x;
     const dy = last.y - first.y;
     const length = Math.sqrt(dx * dx + dy * dy);
 
-    // A zero-length chord has no direction to bow away from, and normalising by
-    // it is 0/0. `calculateAngle` below already falls back to the straight
-    // direction for that case; do the same here so the shaft and its arrowhead
-    // agree, instead of the shaft emitting NaN coordinates — which canvas drops
-    // silently, making the whole arrow disappear with no error anywhere.
     if (length === 0) {
       ctx.lineTo(last.x + offsetX, last.y + offsetY);
       return;
     }
 
-    // Perpendicular offset for curvature. Factor matches the shared
-    // `calculateCurvedPath(start, end, 0.5)` the Rough.js path uses
-    // (length * curvature * 0.25) so the fallback draws the same bow.
     const offsetX2 = (-dy / length) * length * 0.5 * 0.25;
     const offsetY2 = (dx / length) * length * 0.5 * 0.25;
     const controlX = midX + offsetX2;
@@ -224,18 +202,15 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
     const last = points[points.length - 1];
     if (!first || !last) return;
 
-    // Calculate elbow path (horizontal then vertical or vice versa)
     const dx = last.x - first.x;
     const dy = last.y - first.y;
 
     ctx.moveTo(first.x + offsetX, first.y + offsetY);
 
     if (Math.abs(dx) > Math.abs(dy)) {
-      // Horizontal then vertical
       ctx.lineTo(last.x + offsetX, first.y + offsetY);
       ctx.lineTo(last.x + offsetX, last.y + offsetY);
     } else {
-      // Vertical then horizontal
       ctx.lineTo(first.x + offsetX, last.y + offsetY);
       ctx.lineTo(last.x + offsetX, last.y + offsetY);
     }
@@ -250,7 +225,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
       return;
     }
 
-    // Handle arrow styles
     if (element.type === 'arrow' && 'arrowStyle' in element) {
       const arrowElement = element as LinearElement;
       if (arrowElement.arrowStyle === 'curved') {
@@ -263,7 +237,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
       }
     }
 
-    // Default: straight line
     ctx.moveTo(first.x + offsetX, first.y + offsetY);
     for (let i = 1; i < points.length; i += 1) {
       const point = points[i];
@@ -290,9 +263,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
     const headLength = arrowHeadLength(element.strokeWidth);
     const arrowStyle = arrowElement.arrowStyle;
 
-    // Endpoint directions from the shared geometry helper — the same tangents
-    // the Rough.js path uses, so heads sit identically in both layers.
-    // (Falls back to segment direction if the helper ever declines.)
     const endpointGeometry = arrowEndpointGeometry(points, arrowStyle);
     const endAngle = (from: Point, to: Point): number =>
       endpointGeometry
@@ -303,7 +273,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
         ? Math.atan2(endpointGeometry.startDir.y, endpointGeometry.startDir.x)
         : Math.atan2(from.y - to.y, from.x - to.x);
 
-    // Helper to render arrowhead based on type
     const renderArrowhead = (tip: Point, angle: number, type: ArrowheadType) => {
       if (type === 'none') return;
 
@@ -315,12 +284,10 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
       const arrowPoints = getArrowheadPoints(tip, direction, type, headLength);
 
       if (type === 'dot') {
-        // Render as filled circle
         ctx.beginPath();
         ctx.arc(tip.x, tip.y, headLength * 0.4, 0, Math.PI * 2);
         ctx.fill();
       } else if (type === 'bar') {
-        // Render as perpendicular line
         if (arrowPoints.length >= 2) {
           const p0 = arrowPoints[0];
           const p1 = arrowPoints[1];
@@ -332,7 +299,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
           }
         }
       } else if (type === 'triangle' || type === 'diamond') {
-        // Render as filled polygon
         const firstPoint = arrowPoints[0];
         if (firstPoint) {
           ctx.beginPath();
@@ -350,7 +316,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
       }
     };
 
-    // Render end arrowhead
     const endArrowheadType = arrowHeads.end ?? 'triangle';
     if (endArrowheadType !== 'none') {
       const end = points[points.length - 1];
@@ -361,7 +326,6 @@ function renderPathLike(ctx: CanvasRenderingContext2D, element: DriplElement, zo
       renderArrowhead(end, angle, endArrowheadType);
     }
 
-    // Render start arrowhead (pointing outward, away from the shaft)
     const startArrowheadType = arrowHeads.start ?? 'none';
     if (startArrowheadType !== 'none') {
       const start = points[0];
@@ -466,10 +430,6 @@ function renderImage(
     return;
   }
 
-  // Start loading if not already in progress. The static layer repaints via
-  // onAssetLoad; this layer repaints via the asset-load event the
-  // InteractiveCanvas subscribes to — otherwise a committed image that
-  // finishes loading never repaints here.
   if (!cached) {
     const notify = (): void => {
       if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('dripl:asset-load'));
@@ -493,12 +453,10 @@ function renderFrame(
   const padding = frameEl.padding || 20;
   const strokeColor = applyDarkModeFilter(element.strokeColor || '#000000', theme) ?? '#000000';
 
-  // Draw outer rectangle
   ctx.strokeStyle = strokeColor;
   ctx.lineWidth = element.strokeWidth || 2;
   ctx.strokeRect(element.x, element.y, element.width, element.height);
 
-  // Draw inner padding rectangle (dashed)
   ctx.setLineDash([5, 5]);
   ctx.strokeRect(
     element.x + padding,
@@ -508,7 +466,6 @@ function renderFrame(
   );
   ctx.setLineDash([]);
 
-  // Draw title above frame
   if (frameEl.title) {
     ctx.fillStyle = strokeColor;
     ctx.font = canvasFont(14, undefined);
@@ -531,17 +488,13 @@ function renderEmbed(
     applyDarkModeFilter(element.backgroundColor || '#FAFAF7', theme) ?? '#FAFAF7';
   const mutedColor = applyDarkModeFilter('#6B6860', theme) ?? '#6B6860';
 
-  // Draw outer rectangle
   ctx.strokeStyle = strokeColor;
   ctx.lineWidth = element.strokeWidth || 1;
   ctx.strokeRect(element.x, element.y, element.width, element.height);
 
-  // Fill background
   ctx.fillStyle = backgroundColor;
   ctx.fillRect(element.x, element.y, element.width, element.height);
 
-  // Draw the vector globe glyph (identical in both layers; never an emoji,
-  // which varies by platform and is absent headless).
   drawGlobeGlyph(
     ctx,
     element.x + element.width / 2,
@@ -550,7 +503,6 @@ function renderEmbed(
     mutedColor
   );
 
-  // Draw URL or title
   ctx.font = '12px sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -573,9 +525,6 @@ export function renderElement(
 ) {
   if (element.isDeleted) return;
   const type = element.type as string;
-  // Draft preview with Excalidraw parity: the same Rough.js generator, options
-  // and seed as the committed bitmap (`renderNewElementScene`). Without a
-  // canvas (unit tests, SSR) the legacy canvas path below stands in.
   if (
     type === 'line' ||
     type === 'arrow' ||
@@ -628,6 +577,4 @@ function renderLegacyShape(
 
 export function clearTextMeasurementCache() {
   textMetricsCache.clear();
-  // Note: imageCache is now shared via @dripl/element/image-cache
-  // Don't clear it here as other renderers may still need it
 }

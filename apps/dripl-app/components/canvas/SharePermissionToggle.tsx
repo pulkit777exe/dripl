@@ -29,12 +29,6 @@ const OPTIONS: ReadonlyArray<{
   },
 ];
 
-/**
- * Segmented radio group that lets the user pick who can open a share
- * link. Two states, view or edit. The component is the test surface
- * for the permission chooser; behavior is asserted through
- * `getByRole('radio', …)` so it survives styling changes.
- */
 export function SharePermissionToggle({ value, onChange, disabled }: SharePermissionToggleProps) {
   return (
     <div role="radiogroup" aria-label="Who can open this link" className="grid grid-cols-2 gap-2">

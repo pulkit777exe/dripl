@@ -30,8 +30,6 @@ Object.defineProperty(window, 'localStorage', {
 });
 
 describe('analytics', () => {
-  // Analytics events go through the shared `logInfo` boundary, so the spy
-  // watches that level rather than a raw console call.
   let infoSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {

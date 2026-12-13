@@ -58,7 +58,6 @@ function labelBox(
   color = PAPER,
   type: 'rectangle' | 'ellipse' | 'diamond' = 'rectangle'
 ): DriplElement[] {
-  // Group the caption with its shape so dragging one also moves the other.
   return [
     { ...shape(id, type, x, y, width, height, color), groupId: id },
     {

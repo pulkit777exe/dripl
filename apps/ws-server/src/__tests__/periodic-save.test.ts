@@ -4,13 +4,6 @@ import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 
-// Proves the save-pipeline wiring end-to-end (not just the tick logic covered
-// in lifecycle.test.ts): with a short PERIODIC_SAVE_INTERVAL_MS, a mutation
-// made through a real socket must reach the persistence layer without any
-// explicit save call, and a clean room must not trigger further writes. Note
-// the first assertion can be satisfied by either the debounced per-mutation
-// save or the periodic sweep — both paths are exercised; the sweep-specific
-// fence/TTL/GC decisions are pinned deterministically in lifecycle.test.ts.
 const dbMock = {
   initializeDb: vi.fn().mockResolvedValue(undefined),
   $disconnect: vi.fn().mockResolvedValue(undefined),
@@ -96,7 +89,7 @@ describe('periodic save wiring', () => {
             resolve();
           }
         } catch {
-          // ignore non-JSON frames
+          /* ignore non-JSON frames */
         }
       });
     });

@@ -69,17 +69,6 @@ function element(id: string, version = 1): DriplElement {
   } as DriplElement;
 }
 
-/**
- * The defect: a parent that re-renders with an equivalent-but-new `initialData`
- * object restarted the bootstrap effect, which applied the scene, which
- * re-rendered the parent. With a non-empty scene that cycle never terminates.
- *
- * These tests drive the real component through that exact sequence and assert
- * the store is written once. An empty scene is included as the control that
- * passes even with the bug present, because `setElements([])` shallow-compares
- * equal to itself and never re-renders the parent — which is exactly why the
- * empty case did not reproduce.
- */
 describe('CanvasBootstrap file-scene identity', () => {
   beforeEach(() => {
     loadInitialScene.mockReset();
@@ -88,20 +77,15 @@ describe('CanvasBootstrap file-scene identity', () => {
 
   it('keys equal scenes equally and different scenes differently', () => {
     const a = { elements: [element('one')], appState: null };
-    // A structurally identical object built independently — the parent
-    // re-render case.
     const b = { elements: [element('one')], appState: null };
     expect(fileSceneKeyFor(a)).toBe(fileSceneKeyFor(b));
 
-    // A different element id is a different scene.
     expect(fileSceneKeyFor({ elements: [element('two')], appState: null })).not.toBe(
       fileSceneKeyFor(a)
     );
-    // A different version is a different scene, so an updated file still reloads.
     expect(fileSceneKeyFor({ elements: [element('one', 2)], appState: null })).not.toBe(
       fileSceneKeyFor(a)
     );
-    // Different app state is a different scene.
     expect(fileSceneKeyFor({ elements: [element('one')], appState: { zoom: 2 } })).not.toBe(
       fileSceneKeyFor({ elements: [element('one')], appState: { zoom: 1 } })
     );

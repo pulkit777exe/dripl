@@ -3,20 +3,6 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 
-/**
- * The FAQ accordion, split out of `app/page.tsx` so the landing page can be a
- * Server Component.
- *
- * The accordion is the only part of the page that needs to hold state, and
- * state is what forces `'use client'` on the whole module. Everything else —
- * hero, feature grid, CTA, footer — is static markup that belongs in the HTML
- * the server sends, which is the entire point of the split: before it, the page
- * shipped a full-viewport spinner and waited for a client round trip to
- * `/auth/me` before the hero could paint at all.
- *
- * The questions stay an argument rather than moving here, because the copy is
- * content and the server is where content belongs.
- */
 export type Faq = {
   q: string;
   a: string;

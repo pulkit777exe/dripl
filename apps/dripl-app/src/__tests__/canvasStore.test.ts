@@ -58,12 +58,6 @@ describe('canvas arrangement actions', () => {
   });
 
   it('bumps the element version on a transient update that only changes points', () => {
-    // The spatial index re-keys a changed element on `version`, because
-    // `getElementBounds` also depends on `points` and `strokeWidth`. A polyline
-    // can therefore change shape while keeping identical x/y/width/height, and
-    // the index must still re-key it. If the version did not move, the RBush
-    // entry would keep stale bounds and the element could be culled away while
-    // still on screen.
     const line = {
       ...element('l', 0),
       type: 'line' as const,
@@ -92,8 +86,6 @@ describe('canvas arrangement actions', () => {
     );
 
     const after = useCanvasStore.getState().elementsById.get('l')!;
-    // Geometry fields are unchanged on purpose; only the version proves the
-    // index was told to re-key.
     expect(after.x).toBe(before.x);
     expect(after.width).toBe(before.width);
     expect(after.version ?? 0).toBeGreaterThan(before.version ?? 0);

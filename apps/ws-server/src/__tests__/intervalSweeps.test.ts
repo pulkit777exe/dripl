@@ -1,20 +1,3 @@
-/**
- * The five `setInterval` bodies in `index.ts`.
- *
- * Each tick is exported from `lifecycle.ts` and each body is tested there. What
- * nothing tested is the *wiring*: that the interval actually calls that sweep.
- * Those are four uncovered lines each holding a real failure mode — a sweep whose
- * interval was renamed, deleted, or pointed at the wrong function degrades
- * silently, and the symptom is a room that is never reaped, a revocation that
- * never lands, or a scene that is never reconciled. No other assertion in the
- * suite would notice.
- *
- * Only `setInterval`/`clearInterval` are faked. The intervals are created at
- * module import with hard-coded periods (30s heartbeat, 15s authorization,
- * 5s locks, 60s reconciliation), so faking is what keeps this a fast
- * deterministic test rather than a 60-second sleep. `setTimeout` stays real
- * because the save debounce and the `ws` internals depend on it.
- */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const lifecycleSpies = vi.hoisted(() => ({
@@ -73,8 +56,6 @@ async function importServerWithFakeIntervals(): Promise<{
 }> {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
-  // No `RUN_WS_INTEGRATION`, so `listen()` is skipped: this suite is about the
-  // timers, and an unlistened server keeps the import free of socket churn.
   vi.resetModules();
   const module = await import('../index');
   return { wss: module.wss, stopForTests: module.stopForTests };
@@ -89,8 +70,6 @@ describe('interval wiring', () => {
   });
 
   it('runs the periodic save sweep on its interval', async () => {
-    // The interval that actually persists rooms. If it stops, every edit lives
-    // only in memory until someone disconnects, and a restart loses all of it.
     vi.stubEnv('PERIODIC_SAVE_INTERVAL_MS', '15000');
     const { stopForTests } = await importServerWithFakeIntervals();
 
@@ -101,9 +80,6 @@ describe('interval wiring', () => {
   });
 
   it('honours a configured periodic save interval', async () => {
-    // Read from the environment, so an operator can shorten it. Pinned because
-    // the value is the "how long can a crash lose" number the architecture
-    // documents, and a rename here would silently restore 15s.
     vi.stubEnv('PERIODIC_SAVE_INTERVAL_MS', '3000');
     await importServerWithFakeIntervals();
 
@@ -114,9 +90,6 @@ describe('interval wiring', () => {
   });
 
   it('runs the lock sweep on its 5s interval', async () => {
-    // Stale element locks are what make an element look permanently uneditable
-    // to everyone else in the room, and this sweep is the only thing that
-    // reclaims them.
     const { stopForTests } = await importServerWithFakeIntervals();
 
     await vi.advanceTimersByTimeAsync(5_000);
@@ -126,9 +99,6 @@ describe('interval wiring', () => {
   });
 
   it('runs the authorization sweep on its 15s interval', async () => {
-    // The enforcer for revocation. The per-message path is throttled to a 30s
-    // steady-state check, so this interval is what actually guarantees a revoked
-    // share or a removed member is cut off within its documented window.
     const { stopForTests } = await importServerWithFakeIntervals();
 
     await vi.advanceTimersByTimeAsync(15_000);
@@ -138,10 +108,6 @@ describe('interval wiring', () => {
   });
 
   it('runs the heartbeat sweep with the live client set', async () => {
-    // The heartbeat is the only thing that terminates sockets whose peer stopped
-    // answering. It must receive `wss.clients` — the live client set — because
-    // that is the only place a socket nobody is answering to is visible; passing
-    // anything else would reap nothing or reap the wrong thing.
     const { wss, stopForTests } = await importServerWithFakeIntervals();
 
     await vi.advanceTimersByTimeAsync(30_000);
@@ -154,8 +120,6 @@ describe('interval wiring', () => {
   });
 
   it('runs the reconciliation sweep on its 60s interval', async () => {
-    // The only thing that repairs a room whose writes kept failing. Without it a
-    // diverged scene stays diverged silently, in memory only.
     const { stopForTests } = await importServerWithFakeIntervals();
 
     await vi.advanceTimersByTimeAsync(60_000);
@@ -165,8 +129,6 @@ describe('interval wiring', () => {
   });
 
   it('repeats every sweep on its interval rather than firing once', async () => {
-    // A sweep registered with a one-shot would pass every "was it called" check
-    // and then never run again. Three periods is enough to distinguish the two.
     const { stopForTests } = await importServerWithFakeIntervals();
 
     await vi.advanceTimersByTimeAsync(15_000 * 3);
@@ -179,9 +141,6 @@ describe('interval wiring', () => {
   });
 
   it('stops every sweep when the server is stopped', async () => {
-    // Shutdown must clear the intervals before the final save pass; a surviving
-    // heartbeat would `terminate()` the clients the shutdown is trying to close
-    // gracefully, turning a clean close into a reset.
     const { stopForTests } = await importServerWithFakeIntervals();
     await vi.advanceTimersByTimeAsync(30_000);
     vi.clearAllMocks();
@@ -197,10 +156,6 @@ describe('interval wiring', () => {
   });
 
   it('creates exactly five intervals, and no more', async () => {
-    // The five sweeps, and nothing else. A stray sixth interval would be a timer
-    // nobody can account for at shutdown, and `clearInterval` in `shutdown` and
-    // `stopForTests` enumerates these five explicitly — an unnamed sixth would
-    // survive both.
     await importServerWithFakeIntervals();
     expect(vi.getTimerCount()).toBe(5);
   });

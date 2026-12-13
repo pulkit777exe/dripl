@@ -5,11 +5,6 @@ export class RequestBodyTooLargeError extends Error {
   }
 }
 
-/**
- * Read a request body without trusting Content-Length. This protects route
- * handlers from chunked requests that omit a size header while keeping the
- * decoded string bounded before JSON parsing.
- */
 export async function readRequestBody(request: Request, maxBytes: number): Promise<string> {
   if (!request.body) return '';
   const reader = request.body.getReader();

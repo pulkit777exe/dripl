@@ -6,17 +6,6 @@ import { getElementBounds } from '@dripl/math/intersection';
 import { useCanvasPointerEvents } from '@/hooks/canvas/useCanvasPointerEvents';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * One commit per gesture frame.
- *
- * A drag that also moves binding follow-ups (bound arrows, labels) used to
- * commit twice per pointer move — primary geometry, then follow-ups — which
- * re-rendered the canvas subtree twice for a single visible frame. The hook
- * now resolves both halves into one `updateElementsTransient` call. These
- * tests count the calls through a pass-through wrapper with the real store
- * behind it, so the end state is asserted against the same commit the count
- * observes: a stubbed store would make "one call" vacuous.
- */
 function rect(id: string, x: number, y: number, extra: Partial<DriplElement> = {}): DriplElement {
   return {
     id,
@@ -186,7 +175,6 @@ describe('gesture commit batching', () => {
     act(() => {
       result.current.handlePointerDown(pointerEvent(10, 10));
     });
-    // The press only records; arming waits for the first supra-threshold move.
     expect(useCanvasStore.getState().isDragging).toBe(false);
     expect(result.current.interactionRef.current.pendingDrag).not.toBeNull();
 
@@ -194,8 +182,6 @@ describe('gesture commit batching', () => {
       result.current.handlePointerMove(pointerEvent(30, 40));
     });
 
-    // One commit for primary geometry plus the arrow follow-up; the old path
-    // committed twice here.
     expect(transientCalls).toBe(1);
 
     const state = useCanvasStore.getState();
@@ -218,8 +204,6 @@ describe('gesture commit batching', () => {
       result.current.handlePointerMove(pointerEvent(30, 40));
     });
 
-    // Even with no follow-ups the old path called twice (primary, then an
-    // empty no-op); now there is nothing else to commit.
     expect(transientCalls).toBe(1);
     expect(useCanvasStore.getState().elementsById.get('r')).toMatchObject({ x: 20, y: 30 });
   });

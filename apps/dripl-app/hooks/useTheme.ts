@@ -34,11 +34,6 @@ export function useTheme() {
     const params = new URLSearchParams(window.location.search);
     const themeParam = params.get('theme');
     if (themeParam === 'dark' || themeParam === 'light') {
-      // A view override, not a preference change: it must reach the store
-      // (canvas prop source, export payload, restore) without rewriting the
-      // user's persisted next-themes preference. Previously only the
-      // hook-local effectiveTheme saw it, so files saved or exported under
-      // ?theme= recorded the wrong theme.
       setCanvasTheme(themeParam);
       setEffectiveTheme(themeParam);
       return;
@@ -49,12 +44,6 @@ export function useTheme() {
 
   useEffect(() => {
     if (theme === 'system') {
-      // Guarded exactly as `getSystemTheme` guards it. This call site was not,
-      // and the asymmetry is the whole bug: with `theme === 'system'` and no
-      // `matchMedia` -- an older engine, an embedded webview, a test environment
-      // -- the effect threw `TypeError: window.matchMedia is not a function` on
-      // mount, which takes the canvas down with it rather than falling back to
-      // the light theme the getter above already chose.
       if (typeof window === 'undefined' || !window.matchMedia) return;
       const mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
       const handleChange = () => setEffectiveTheme(getSystemTheme());

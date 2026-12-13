@@ -5,9 +5,6 @@ import cookieParser from 'cookie-parser';
 import cors from 'cors';
 import jwt from 'jsonwebtoken';
 
-// `roomRoutes` mounts the production `authMiddleware`, which resolves a token's
-// stored generation through `@dripl/db`. The other mounts here use the local
-// `testAuthMiddleware` below, which is why only the room cases need this.
 vi.mock('@dripl/db', async () => {
   const { fakeDbModule } = await import('./test-utils/fakeDbModule');
   return fakeDbModule();
@@ -23,18 +20,6 @@ import { MAX_FILE_CONTENT_BYTES } from '@dripl/common';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'test-secret-key';
 
-/**
- * The stored token generation this suite's tokens are minted at.
- *
- * `routes.test.ts` hand-rolls its auth guard for files, folders and rooms rather
- * than importing `authMiddleware`, so that guard does not read storage and needs no
- * `User` rows. `roomRoutes` still mounts the real `authMiddleware` behind it, so the
- * room cases do need one -- `resetFakeDb()` plus `seedRoomsUser()` below. Both
- * tokens are signed with an explicit `ver` matching the stored generation; the real
- * revocation check is covered in `middlewares.test.ts` and the real routes in
- * `routes/*.test.ts`, and a second copy of it here would only be another thing to
- * keep in step.
- */
 const TOKEN_VERSION = 0;
 
 const testAuthMiddleware = (req: Request, res: Response, next: NextFunction): void => {
@@ -75,14 +60,6 @@ function createTestApp(): Express {
 
 const app = createTestApp();
 
-/**
- * The account the room cases' tokens belong to.
- *
- * `roomRoutes` mounts the production `authMiddleware` even when a caller has
- * already been authenticated upstream, and that middleware refuses a token whose
- * subject has no stored generation. Without this row the room cases would answer
- * 401 from the guard rather than the 413 or 404 they are about.
- */
 function seedRoomsUser(): void {
   fakeDb().seed('user', {
     id: 'user-1',
@@ -194,8 +171,6 @@ describe('HTTP Server Routes', () => {
       const res = await request(app)
         .post('/api/rooms')
         .set('Authorization', `Bearer ${token}`)
-        // Not a valid scene either: size-before-semantics means the 413 must
-        // win over the 400 the schema would report.
         .send({ name: 'Big Room', content: 'x'.repeat(MAX_FILE_CONTENT_BYTES + 1) });
       expect(res.status).toBe(413);
       expect(res.body.error).toBe('PAYLOAD_TOO_LARGE');

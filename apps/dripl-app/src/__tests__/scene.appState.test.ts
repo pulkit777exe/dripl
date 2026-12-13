@@ -12,16 +12,6 @@ import {
   type RestoredAppState,
 } from '@/lib/scene';
 
-/**
- * The appearance half of `lib/scene`: the tool-palette fields a user can leave
- * half-configured in localStorage, and the setters they flow into.
- *
- * These are the fields with the widest gap between "survives validation" and
- * "reaches the store" — `restoreAppState` allowlists a field and
- * `applyRestoredAppState` decides independently whether to call its setter —
- * so both halves are tested together against the same fixtures.
- */
-
 const rect = (id: string, extra: Partial<DriplElement> = {}): DriplElement =>
   ({
     id,
@@ -37,9 +27,6 @@ const rect = (id: string, extra: Partial<DriplElement> = {}): DriplElement =>
 
 describe('restoreAppState — appearance fields', () => {
   it('keeps a valid appearance value and rejects each invalid spelling', () => {
-    // One row per field: the first entry must survive, every later one must be
-    // dropped. Written as a table so a field cannot be "covered" by the
-    // neighbouring field's truthy case.
     const rows: Array<[keyof RestoredAppState, unknown, unknown]> = [
       ['currentStrokeColor', '#6965db', 7],
       ['currentBackgroundColor', '#FAFAF7', null],
@@ -56,18 +43,14 @@ describe('restoreAppState — appearance fields', () => {
   });
 
   it('drops a non-finite pan as a pair, not as a half-set value', () => {
-    // Both pan axes arrive together, so one bad axis must discard the pair
-    // rather than leave panX applied with a stale panY.
     expect(restoreAppState({ panX: 1, panY: Number.NaN })).toEqual({});
     expect(restoreAppState({ panX: Number.POSITIVE_INFINITY, panY: 2 })).toEqual({});
-    // The typeof gate is separate from the finiteness gate: NaN is a number.
     expect(restoreAppState({ panX: 1, panY: '2' })).toEqual({});
     expect(restoreAppState({ panX: 3, panY: 4 })).toEqual({ panX: 3, panY: 4 });
   });
 });
 
 describe('applyRestoredAppState — appearance setters', () => {
-  /** Records every setter call as [name, args] so order and payload are both visible. */
   function recorder() {
     const seen: Array<[string, unknown[]]> = [];
     const record =
@@ -119,9 +102,6 @@ describe('applyRestoredAppState — appearance setters', () => {
   });
 
   it('calls the grid and zoom setters the appearance set does not carry', () => {
-    // The complementary direction: the appearance fields must not have reached
-    // these setters, which is why the assertions below check both the presence
-    // and the *absence* of each call rather than only that "something happened".
     const { seen, actions } = recorder();
     applyRestoredAppState({ ...appearance, zoom: 2, gridEnabled: true, gridSize: 20 }, actions);
 
@@ -140,8 +120,6 @@ describe('applyRestoredAppState — appearance setters', () => {
   });
 
   it('leaves a zero width and roughness alone, but accepts them from restore', () => {
-    // `typeof x === 'number'` is the gate, so 0 is applied. Asserted in both
-    // directions: the value must come through *and* the missing case must not.
     const { seen, actions } = recorder();
     applyRestoredAppState({ currentStrokeWidth: 0, currentRoughness: 0 }, actions);
     expect(seen).toEqual([
@@ -155,10 +133,6 @@ describe('applyRestoredAppState — appearance setters', () => {
   });
 
   it('ignores an empty colour string even though restoreAppState keeps it', () => {
-    // Documented asymmetry, not a preference: the setter is guarded by
-    // truthiness while the validator accepts any string, so `''` survives
-    // validation and is then dropped at apply time. Asserted from both sides
-    // so a change to either guard shows up here.
     expect(restoreAppState({ currentStrokeColor: '' })).toEqual({ currentStrokeColor: '' });
     const { seen, actions } = recorder();
     applyRestoredAppState({ currentStrokeColor: '' }, actions);
@@ -172,7 +146,6 @@ describe('applyRestoredAppState — appearance setters', () => {
 
 describe('isHexColor', () => {
   it('accepts 3-to-8 digit hex and nothing longer', () => {
-    // The length cap is 9 characters, i.e. `#` plus at most 8 hex digits.
     expect(isHexColor('#fff')).toBe(true);
     expect(isHexColor('#6965db')).toBe(true);
     expect(isHexColor('#6965dbff')).toBe(true);
@@ -183,11 +156,6 @@ describe('isHexColor', () => {
 });
 
 describe('restoreElements — hostile input', () => {
-  /**
-   * An element whose `type` getter throws. `normalizeElement` spreads the
-   * element, so the throw happens inside it and the per-element `try/catch` is
-   * the only thing between a single bad record and the whole restore.
-   */
   function unreadableElement(): unknown {
     return {
       id: 'boom',
@@ -203,8 +171,6 @@ describe('restoreElements — hostile input', () => {
   });
 
   it('treats a non-array payload as an empty scene', () => {
-    // The `Array.isArray` guard, not a truthiness one: a JSON object with a
-    // numeric `length` must not be iterated as a scene.
     expect(restoreElements(undefined)).toEqual([]);
     expect(restoreElements('nope')).toEqual([]);
     expect(restoreElements({ 0: rect('a'), length: 1 })).toEqual([]);
@@ -217,7 +183,6 @@ describe('serializeScene', () => {
     const restored = restoreElements(JSON.parse(serializeScene(elements)));
 
     expect(restored.map(e => e.id)).toEqual(['a', 'b']);
-    // Whole-payload JSON, not a delta: the ids and geometry survive verbatim.
     expect(JSON.parse(serializeScene(elements))).toEqual(elements);
     expect(serializeScene([])).toBe('[]');
   });
@@ -237,9 +202,6 @@ describe('restoredSceneMap', () => {
 
 describe('reconcileScene — stale adds', () => {
   it('refuses a stale add for an id already present locally', () => {
-    // The add path runs the same version/nonce fence as the update path. A
-    // stale add must leave both the map and `changed` untouched — asserted
-    // through the outgoing map so a silently-accepted stale add cannot hide.
     const local = rect('e', { version: 3, versionNonce: 10 });
     const stale = rect('e', { version: 2, versionNonce: 1 });
 
@@ -264,8 +226,6 @@ describe('reconcileScene — stale adds', () => {
   });
 
   it('records a delete for an id that was never present', () => {
-    // The delete itself is the stale-add signal, so an absent id must still be
-    // reported in `appliedDeleted` while leaving `changed` false.
     const out = reconcileScene({
       localById: new Map(),
       added: [],
@@ -300,7 +260,6 @@ describe('reconcileScene — stale adds', () => {
       isLocked,
     });
     expect(out.appliedDeleted).toEqual([]);
-    // Nothing to consider, so the lock predicate was never consulted.
     expect(isLocked).not.toHaveBeenCalled();
   });
 });

@@ -27,14 +27,6 @@ import {
   commitPresentFromHistory,
 } from './helpers';
 
-/**
- * Element CRUD actions — extracted from `canvasSlice.ts`.
- *
- * Everything that mutates the element array with history: full replaces,
- * adds, versioned updates, transient (history-free) updates, deletes with
- * cascade unbinding, and the store-backed cascade-id resolver. Owns the
- * scene publication through sceneChange.
- */
 
 function restoreUniqueElements(elements: DriplElement[]): DriplElement[] {
   const byId = new Map<string, DriplElement>();
@@ -172,7 +164,6 @@ export const createElementActions: StateCreator<
 
       const updated = mutateElement(previous, updates, { clearUndefined: true });
 
-      // No-op guard: if nothing changed, skip history and state update
       if (updated === previous) return state;
 
       const history = withHistoryBeforeMutation(
@@ -182,7 +173,6 @@ export const createElementActions: StateCreator<
 
       const nextElements = state.elements.map(e => (e.id === id ? updated : e));
 
-      // Auto-reposition arrow label if arrow points changed
       if (updated.type === 'arrow' && updated.labelId) {
         const pointsChanged = 'points' in updates;
         if (pointsChanged) {
@@ -193,10 +183,6 @@ export const createElementActions: StateCreator<
               labelElement
             );
             if (positionedLabel !== labelElement) {
-              // Keep the label as a single scene element. Appending the
-              // repositioned label created a duplicate on every arrow move,
-              // while the id-to-element map silently contained only the last
-              // copy. Update the existing entry in both representations.
               const repositioned = mutateElement(labelElement, {
                 x: positionedLabel.x,
                 y: positionedLabel.y,
@@ -253,23 +239,16 @@ export const createElementActions: StateCreator<
       if (state.readOnly || ids.length === 0) return state;
       const idSet = new Set(ids.filter(id => !state.elementsById.get(id)?.locked));
 
-      // Detach bindings for deleted shapes/arrows before removing elements.
       const nextElements = unbindBindingsForDeletion(idSet, state.elements, state.elementsById);
 
-      // Step 3: Filter out the deleted elements themselves
       const remainingElements = nextElements.filter(el => !idSet.has(el.id));
       if (remainingElements.length === state.elements.length) return state;
 
-      // Surviving elements can lose bindings. Give those edits a new version
-      // for collaboration and keep ID lookups in sync with the scene array.
       const finalElements = remainingElements.map(element => {
         const previous = state.elementsById.get(element.id);
         return previous && previous !== element ? mutateElement(previous, element, { clearUndefined: true }) : element;
       });
 
-      // Step 4: Invalidate caches, push history (unless the caller owns the
-      // undo step — the eraser pushes once per stroke and deletes live per
-      // batch, so per-batch history would shred one stroke into N undo steps).
       idSet.forEach(id => invalidateElementCache(id));
 
       if (options?.skipHistory) {
@@ -316,9 +295,6 @@ export const createElementActions: StateCreator<
       });
       if (movedIds.size === 0) return state;
 
-      // Keep bound arrows/labels glued, mirroring the drag path: binding
-      // updates are computed against the moved scene, then committed in the
-      // same history entry.
       const nextMap = buildElementsById(nextElements);
       const boundUpdates = new Map<string, Partial<DriplElement>>();
       syncBoundArrowsAfterMove(

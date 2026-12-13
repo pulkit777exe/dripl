@@ -5,16 +5,6 @@ import { useDrawingTools } from '@/hooks/useDrawingTools';
 import { DriplElementSchema } from '@dripl/common';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * The drawing hook's draft lifecycle: start → update → finish.
- *
- * `lib/draw/tool-state.ts` is already covered as pure functions, so what is
- * pinned here is the half that only exists in the hook — which calls reach
- * the store, what the commit guard throws away, and that a discarded draft
- * leaves no element, no history and no in-progress state behind. A draft that
- * survives a cancel is how a "phantom" shape appears in a saved scene.
- */
-
 const BASE = {
   strokeColor: '#1e1e1e',
   backgroundColor: 'transparent',
@@ -84,9 +74,7 @@ describe('draft lifecycle', () => {
       result.current.updateDrawing({ x: 110, y: 90 }, { shiftKey: false, altKey: false });
     });
 
-    // The draft follows the pointer rather than staying at the press point.
     expect(draft()).toMatchObject({ x: 10, y: 20, width: 100, height: 70 });
-    // One id for the whole gesture, so the preview does not fork on move.
     expect(draft()!.id).toBe(started!.id);
   });
 
@@ -138,7 +126,6 @@ describe('draft lifecycle', () => {
     expect(state.draftElement).toBeNull();
     expect(state.drawingLifecycle).toBe('idle');
     expect(result.current.isDrawing).toBe(false);
-    // The commit is undoable, and it is the only history entry.
     expect(state.past).toHaveLength(1);
   });
 
@@ -178,8 +165,6 @@ describe('draft lifecycle', () => {
 
     const state = useCanvasStore.getState();
     expect(finished).toBeNull();
-    // The sub-5px guard is the difference between a click and a shape; a
-    // committed 2x1 rectangle is the visible symptom of it failing.
     expect(state.elements).toHaveLength(0);
     expect(state.draftElement).toBeNull();
     expect(state.drawingLifecycle).toBe('idle');
@@ -266,7 +251,6 @@ describe('tool-specific commits', () => {
     const committed = useCanvasStore.getState().elements[0]!;
     expect(committed.type).toBe(tool);
     expect(committed).toMatchObject(box);
-    // Whatever the tool, the base style bag survives the round trip.
     expect(committed).toMatchObject({ strokeColor: '#1e1e1e', strokeWidth: 2, roughness: 1 });
     expect(DriplElementSchema.safeParse(committed).success).toBe(true);
   });
@@ -340,11 +324,7 @@ describe('tool-specific commits', () => {
     expect(stroke.x).toBe(0);
     expect(stroke.width).toBeGreaterThan(0);
     expect(stroke.points.length).toBeGreaterThan(2);
-    // The factory keys variable width off a 1:1 points/pressures pairing; the
-    // stroke must commit with the pairing intact.
     expect(stroke.pressureValues).toHaveLength(stroke.points.length);
-    // The stroke's extremes survive: simplification may drop interior
-    // samples, never the ends.
     const first = stroke.points[0]!;
     const last = stroke.points[stroke.points.length - 1]!;
     expect(stroke.x + first.x).toBe(0);
@@ -353,9 +333,6 @@ describe('tool-specific commits', () => {
   });
 
   it('records the pointer pressure of every freedraw sample', () => {
-    // Frame queue: freedraw draft syncs land on a trailing edge, so the
-    // assertions below run after a frame. The pressure plumbing under test —
-    // every sample advancing the tool state — is unchanged.
     const frameQueue = new Map<number, FrameRequestCallback>();
     let nextFrameId = 1;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
@@ -382,9 +359,6 @@ describe('tool-specific commits', () => {
       for (const cb of pending) cb(performance.now());
     });
 
-    // One entry per sample: the start's default plus the pointer's value. A
-    // plumbing regression that dropped `options.pressure` would leave a
-    // uniform stroke, which is the only thing variable width reads.
     expect((draft() as unknown as { pressureValues: number[] }).pressureValues).toEqual([0.5, 0.8]);
     expect(draft()).toMatchObject({
       type: 'freedraw',
@@ -415,7 +389,6 @@ describe('tool-specific commits', () => {
     const { result } = renderHook(() => useDrawingTools());
 
     act(() => {
-      // Both endpoints inside the box.
       result.current.startDrawing({ x: 40, y: 50 }, 'arrow', { shiftKey: false }, BASE);
     });
     act(() => {
@@ -437,8 +410,6 @@ describe('tool-specific commits', () => {
     };
     expect(bindings.startBinding).toMatchObject({ elementId: 'box' });
     expect(bindings.endBinding).toMatchObject({ elementId: 'box' });
-    // The reverse index is what makes the shape drag the arrow later, and only
-    // the commit path writes it.
     expect((box as unknown as { boundElements?: unknown[] }).boundElements).toBeUndefined();
     expect(
       (
@@ -479,7 +450,6 @@ describe('tool-specific commits', () => {
     });
     expect(result.current.bindModeRef.current).toBe('inside');
 
-    // A shape tool has no bind mode and must not disturb the arrow's.
     const other = renderHook(() => useDrawingTools());
     act(() => {
       other.result.current.startDrawing({ x: 0, y: 0 }, 'rectangle', { shiftKey: false }, BASE);
@@ -490,8 +460,6 @@ describe('tool-specific commits', () => {
 
 describe('committing into an occupied scene', () => {
   it('keeps the element count stable when a commit is rejected as a duplicate id', () => {
-    // `commitDraft` refuses an id already in the scene. The hook must return
-    // null in that case rather than reporting a commit that never happened.
     const { result } = renderHook(() => useDrawingTools());
     act(() => {
       result.current.startDrawing({ x: 0, y: 0 }, 'rectangle', { shiftKey: false }, BASE);
@@ -506,7 +474,6 @@ describe('committing into an occupied scene', () => {
     });
     expect(useCanvasStore.getState().elements).toHaveLength(1);
 
-    // Re-arm by hand with the id already in the scene.
     act(() => {
       useCanvasStore.getState().setDraftElement({
         ...(useCanvasStore.getState().elements[0] as DriplElement),
@@ -525,8 +492,6 @@ describe('committing into an occupied scene', () => {
 });
 
 describe('freedraw draft batching', () => {
-  // Frame queue, scoped to these tests: the file's other suites keep their
-  // synchronous timing, and `afterEach` above restores the spies.
   let frameQueue: Map<number, FrameRequestCallback>;
   let nextFrameId: number;
 
@@ -559,12 +524,6 @@ describe('freedraw draft batching', () => {
     return { result };
   }
 
-  // Draft commits observed, not spied. Spying on a Zustand state function
-  // does not survive the store: `set()` copies the mock into every future
-  // state object while `restoreAllMocks` only heals the stale one, so the
-  // mock — and its call log — leaks across tests. A subscription counts each
-  // draft identity change instead, which is also the re-render count, and it
-  // detaches cleanly.
   let draftCommits: Array<DriplElement | null>;
   let stopWatching: (() => void) | null = null;
 
@@ -587,7 +546,6 @@ describe('freedraw draft batching', () => {
   it('syncs a frame of samples once with every sample preserved', () => {
     mockFrames();
     const { result } = startFreedraw();
-    // Past the start's own commit: the initial draft is the whole content.
     watchDrafts();
     expect(draftPoints()).toEqual([{ x: 0, y: 0 }]);
 
@@ -600,15 +558,11 @@ describe('freedraw draft batching', () => {
     act(() => {
       result.current.updateDrawing({ x: 30, y: 0 }, { shiftKey: false, altKey: false });
     });
-    // State advanced three times; the store heard nothing yet.
     expect(draftCommits).toHaveLength(0);
 
     runFrames();
 
     expect(draftCommits).toHaveLength(1);
-    // Ends survive simplification (interior collinear samples are the tool
-    // state's business, pinned by the pressure and commit tests): what the
-    // batching guarantees is one commit carrying the frame's first-to-last.
     const points = draftPoints();
     expect(points[0]).toEqual({ x: 0, y: 0 });
     expect(points[points.length - 1]).toEqual({ x: 30, y: 0 });
@@ -627,15 +581,12 @@ describe('freedraw draft batching', () => {
     });
     expect(draftCommits).toHaveLength(0);
 
-    // No frame ran, yet the commit carries every sample: the preview is built
-    // from the tool state, not from the deferred draft.
     let committed: DriplElement | null = null;
     act(() => {
       committed = result.current.finishDrawing();
     });
     const points = (committed as unknown as FreedrawDraft).points;
     expect(points[points.length - 1]).toEqual({ x: 20, y: 0 });
-    // The finish's own preview sync plus the commit clearing the draft.
     expect(draftCommits).toHaveLength(2);
     expect(draftCommits[1]).toBeNull();
 
@@ -658,7 +609,6 @@ describe('freedraw draft batching', () => {
       result.current.cancelDrawing();
     });
 
-    // Exactly the cancel's own nulling — no sample sync before or after.
     expect(draftCommits).toEqual([null]);
     runFrames();
     expect(draftCommits).toEqual([null]);
@@ -669,8 +619,6 @@ describe('freedraw draft batching', () => {
     mockFrames();
     const { result } = renderHook(() => useDrawingTools());
 
-    // Only freedraw batches: every other tool delivers at most one sample per
-    // frame already, so deferring them would change their contract for no gain.
     act(() => {
       result.current.startDrawing({ x: 10, y: 20 }, 'rectangle', { shiftKey: false }, BASE);
     });

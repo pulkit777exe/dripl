@@ -132,7 +132,7 @@ describe('secure auth BFF session cookies', () => {
     const cookies = sessionCookies(response);
     expect(cookies).toHaveLength(1);
     expect(cookies.every(cookie => cookie.includes('HttpOnly'))).toBe(true);
-    expect(cookies.some(cookie => cookie.includes('Max-Age=0'))).toBe(true); // app clear
-    expect(cookies.some(cookie => cookie.includes('dripl-session=;'))).toBe(true); // API clear
+    expect(cookies.some(cookie => cookie.includes('Max-Age=0'))).toBe(true);
+    expect(cookies.some(cookie => cookie.includes('dripl-session=;'))).toBe(true);
   });
 });

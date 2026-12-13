@@ -1,24 +1,3 @@
-/**
- * THE HTTP + AUTHORISATION CONTRACT OF THE ROOM API.
- *
- * `roomRoutes.ts` is the widest surface in this server -- nine routes, five of them
- * mutating -- and until now it was the least covered file in it. What makes it worth
- * testing is not its status codes but two things it has to get right:
- *
- *  1. **Ownership.** Every membership mutation is gated on `ownerId`. The queries
- *     live in `roomService`, and `fakeDb` evaluates the `where` clause they build,
- *     so a query that stops carrying the caller's id returns nothing here rather
- *     than passing because a stub answered what the test wanted.
- *  2. **The existence oracle.** A route that answers 403 for "not yours" and 404 for
- *     "does not exist" lets an unauthenticated-to-the-resource stranger enumerate
- *     slugs. `DELETE /:slug`, `POST /:slug/members` and `DELETE /:slug/members/:id`
- *     all fold ownership into the lookup and therefore cannot tell the two apart;
- *     those cases are asserted as byte-identical responses.
- *
- * Mounted exactly as `app.ts` mounts it -- CSRF, no outer `authMiddleware`, because
- * `roomRoutes` brings its own.
- */
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -45,7 +24,6 @@ const app = buildApp([{ path: '/api/rooms', router: roomRoutes, auth: false }]);
 
 const OWNER_ROOM = 'owner-room';
 const OUTSIDER_ROOM = 'outsider-room';
-/** A third principal: authenticated, but holding nothing and a member of nothing. */
 const STRANGER_ID = 'user-stranger';
 
 function seedUser(id: string): void {
@@ -60,9 +38,6 @@ function seedRoom(id: string, ownerId: string, overrides: Record<string, unknown
     ownerId,
     content: '[]',
     isPublic: false,
-    // `createRoom`'s quota window is `createdAt >= now - 24h`, so the default
-    // fixture epoch would sit outside it and a seeded room would not count
-    // toward the quota these tests are about.
     createdAt: new Date(),
     ...overrides,
   });
@@ -80,12 +55,6 @@ function rowOf(table: string, id: string): Record<string, unknown> | undefined {
   return rows(table).find(row => row.id === id);
 }
 
-/**
- * One owner room with one member who is not the owner, plus a stranger's room.
- *
- * Both principals need a `User` row: `authMiddleware` resolves the token's stored
- * generation, and a token with no row is refused before any of this runs.
- */
 function seed(): void {
   resetFakeDb();
   seedUser(OWNER_ID);
@@ -96,18 +65,6 @@ function seed(): void {
   seedMember(OWNER_ROOM, OUTSIDER_ID);
 }
 
-/**
- * A scene serialising to exactly `target` UTF-8 bytes.
- *
- * The room routes check size before they check semantics, so the boundary case
- * ("exactly at the cap") can only be proven with a payload that would otherwise
- * pass, which means a *valid* scene at exactly 2,000,000 bytes. Built
- * arithmetically rather than by search, because the search version would
- * serialise 2 MB ten thousand times.
- *
- * Every element carries the same text except the last few, which absorb the
- * overshoot; the `expect` inside is a guard on this arithmetic, not on the route.
- */
 function sceneOfExactlyBytes(target: number): string {
   const TEXT = 9_000;
   const element = (index: number, textLength: number): Record<string, unknown> => ({
@@ -137,19 +94,14 @@ function sceneOfExactlyBytes(target: number): string {
 describe('GET /api/rooms', () => {
   beforeEach(seed);
 
-  // Regression: `listRooms` dropping `userId` from its `where` would answer 200
-  // with another principal's rooms. The fake evaluates the clause, so this fails.
   it('lists the rooms the caller owns and the rooms it is a member of, and nobody else’s', async () => {
     const response = await get(app, '/api/rooms', OUTSIDER_ID);
 
     expect(response.status).toBe(200);
     expect(response.body.data.rooms.map((room: { slug: string }) => room.slug)).toEqual([
-      // `OUTSIDER_ID` owns `outsider-room` and is a member of `owner-room`.
       OWNER_ROOM,
       OUTSIDER_ROOM,
     ]);
-    // The membership is what admits a non-owner, and the projection carries no
-    // scene: a list response that leaked `content` would hand out rooms wholesale.
     expect(Object.keys(response.body.data.rooms[0]).sort()).toEqual([
       'createdAt',
       'id',
@@ -185,8 +137,6 @@ describe('GET /api/rooms/shared', () => {
     expect(response.status).toBe(200);
     expect(response.body.data.rooms).toHaveLength(1);
     expect(response.body.data.rooms[0].room.slug).toBe(OWNER_ROOM);
-    // Regression: the membership query losing `userId` returns every membership
-    // in the table, which is a directory of who collaborates on what.
     expect(response.body.data.rooms.map((entry: { userId: string }) => entry.userId)).toEqual([
       OUTSIDER_ID,
     ]);
@@ -219,17 +169,7 @@ describe('POST /api/rooms', () => {
     });
   });
 
-  /**
-   * The quota boundary, both sides of it.
-   *
-   * The service refuses at `count >= MAX_ROOMS_PER_DAY`, so `limit - 1` must be
-   * allowed and `limit` must not. Asserting only the refusal would pass for a
-   * limit of `MAX_ROOMS_PER_DAY - 1` as well, i.e. for an off-by-one that costs a
-   * user a room per day.
-   */
   it('allows the last free room of the day and refuses the one past the cap', async () => {
-    // `seed()` already gave OWNER_ID one room, so this tops the account up to
-    // exactly `MAX_ROOMS_PER_DAY - 1` before the request under test.
     for (let index = 0; index < MAX_ROOMS_PER_DAY - 2; index += 1) {
       seedRoom(`filler-${index}`, OWNER_ID);
     }
@@ -237,12 +177,6 @@ describe('POST /api/rooms', () => {
     const allowed = await post(app, '/api/rooms', OWNER_ID, { name: 'Last free one' });
     expect(allowed.status).toBe(201);
 
-    // The fake stamps rows it creates with a fixed epoch (see `fakePrisma`'s
-    // `EPOCH`), which is months behind wall time, so a room created one line
-    // above falls *outside* the rolling 24h window the quota counts. Re-stamped
-    // into the window so the second request is refused for the reason under test
-    // -- the count reaching the cap -- and not because the harness's clock is
-    // stale. Without this the boundary case would pass for the wrong reason.
     const created = rows('canvasRoom').find(row => row.name === 'Last free one');
     expect(created).toBeDefined();
     if (created) fakeDb().seed('canvasRoom', { ...created, createdAt: new Date() });
@@ -254,7 +188,6 @@ describe('POST /api/rooms', () => {
       message: 'Room creation limit reached. You can create up to 10 rooms per day.',
       statusCode: 429,
     });
-    // Refused means refused: no row was written behind the 429.
     expect(rowOf('canvasRoom', refused.body.room?.id)).toBeUndefined();
     expect(rows('canvasRoom').filter(row => row.name === 'One too many')).toEqual([]);
   });
@@ -302,12 +235,6 @@ describe('POST /api/rooms', () => {
 describe('POST /api/rooms — the 2 MB content boundary', () => {
   beforeEach(seed);
 
-  /**
-   * `rejectOversizedContent` answers 413 *before* Zod runs, and the schema then
-   * answers 400 for a scene it does not like. Swapping the two would turn a
-   * size rejection into a schema rejection for every oversized body, and the
-   * client could no longer tell "too big to store" from "malformed".
-   */
   it('accepts a valid scene at exactly the byte cap and refuses one byte more', async () => {
     const atCap = await post(app, '/api/rooms', OWNER_ID, {
       content: sceneOfExactlyBytes(MAX_FILE_CONTENT_BYTES),
@@ -326,8 +253,6 @@ describe('POST /api/rooms — the 2 MB content boundary', () => {
   });
 
   it('measures a multibyte scene in UTF-8 bytes, not UTF-16 units', async () => {
-    // 'é' is one UTF-16 unit and two UTF-8 bytes, so a string of them is
-    // comfortably inside a `.max()` unit check and twice as large in bytes.
     const overBytes = 'é'.repeat(MAX_FILE_CONTENT_BYTES - 1);
     expect(overBytes.length).toBeLessThan(MAX_FILE_CONTENT_BYTES);
 
@@ -348,8 +273,6 @@ describe('GET /api/rooms/:slug', () => {
     expect(response.body.data.room.members.map((m: { role: string }) => m.role)).toEqual(['edit']);
   });
 
-  // Regression: `getRoom` dropping the `members.some(userId)` check would answer
-  // 404 to a legitimate collaborator on a private room.
   it('admits a member of a private room', async () => {
     const response = await get(app, `/api/rooms/${OWNER_ROOM}`, OUTSIDER_ID);
 
@@ -405,12 +328,6 @@ describe('PUT /api/rooms/:slug', () => {
     expect(rowOf('canvasRoom', OWNER_ROOM)?.name).toBe('Renamed');
   });
 
-  /**
-   * The optimistic-concurrency fence. Two collaborators saving the same room
-   * race, and the loser must be told rather than silently overwriting the
-   * winner's scene: `updateRoom` matches on `updatedAt` and answers `conflict`
-   * when nothing matched.
-   */
   it('answers 409 when the caller’s expectedUpdatedAt is stale, and writes nothing', async () => {
     const response = await put(app, `/api/rooms/${OWNER_ROOM}`, OWNER_ID, {
       name: 'Based on stale state',
@@ -441,7 +358,6 @@ describe('PUT /api/rooms/:slug', () => {
     });
 
     expect(response.status).toBe(413);
-    // The size check ran first, so the name never reached the service.
     expect(rowOf('canvasRoom', OWNER_ROOM)?.name).toBe(OWNER_ROOM);
   });
 
@@ -465,21 +381,9 @@ describe('DELETE /api/rooms/:slug', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual({ data: { status: 'room deleted' } });
     expect(rowOf('canvasRoom', OWNER_ROOM)).toBeUndefined();
-    // Regression: dropping the `canvasRoomMember.deleteMany` leaves membership rows
-    // pointing at a room that no longer exists, which `listRooms` would keep
-    // matching through the `members: { some: { userId } }` clause.
     expect(rows('canvasRoomMember')).toEqual([]);
   });
 
-  /**
-   * No existence oracle on a delete.
-   *
-   * `deleteRoom` looks the room up by `{ slug, ownerId }`, so "not yours" and
-   * "not there" produce the same empty result and therefore the same answer. The
-   * assertion is byte equality, not just the status: a message that named the
-   * owner's situation ("you do not have permission") would restore the oracle
-   * while the status stayed 404.
-   */
   it('answers identically for a room the caller does not own and for one that does not exist', async () => {
     const notMine = await del(app, `/api/rooms/${OWNER_ROOM}`, OUTSIDER_ID);
     const missing = await del(app, '/api/rooms/no-such-room', OUTSIDER_ID);
@@ -488,7 +392,6 @@ describe('DELETE /api/rooms/:slug', () => {
     expect(missing.status).toBe(404);
     expect(notMine.body).toEqual(missing.body);
     expect(notMine.body.message).toBe('Room not found or you do not have permission');
-    // Neither attempt touched anything.
     expect(rowOf('canvasRoom', OWNER_ROOM)).toBeDefined();
   });
 
@@ -506,8 +409,6 @@ describe('DELETE /api/rooms/:slug', () => {
 describe('POST /api/rooms/:slug/members', () => {
   beforeEach(seed);
 
-  // Regression: `addMember` looking the room up by `slug` alone would hand
-  // membership of somebody else's room to any authenticated caller.
   it('answers identically for a room the caller does not own and for one that does not exist', async () => {
     const notMine = await post(app, `/api/rooms/${OWNER_ROOM}/members`, OUTSIDER_ID, {
       userId: 'user-recruit',
@@ -552,9 +453,6 @@ describe('POST /api/rooms/:slug/members', () => {
 
     expect(response.status).toBe(201);
     expect(response.body.data.member).toMatchObject({ userId: 'user-recruit', role: 'view' });
-    // The wire answer is lowercase; the row keeps the DB enum. Asserted on the
-    // stored row rather than the response, because the response alone cannot tell
-    // a stored `VIEWER` from a response-layer rename.
     expect(rows('canvasRoomMember').find(row => row.userId === 'user-recruit')).toMatchObject({
       roomId: OWNER_ROOM,
       role: 'VIEWER',
@@ -585,12 +483,6 @@ describe('DELETE /api/rooms/:slug/members/:userId', () => {
     expect(rowOf('canvasRoom', OWNER_ROOM)).toBeDefined();
   });
 
-  /**
-   * An owner removing themselves is refused, because the room has one owner and
-   * no way to transfer it. Allowing it would leave a room with no owner: `getRoom`
-   * admits nobody, `updateRoom` and `deleteRoom` admit nobody, and the room is
-   * unreachable forever with no error anywhere.
-   */
   it('refuses to let the owner remove themselves', async () => {
     const response = await del(app, `/api/rooms/${OWNER_ROOM}/members/${OWNER_ID}`, OWNER_ID);
 
@@ -635,8 +527,6 @@ describe('POST /api/rooms/:slug/share', () => {
     expect(response.status).toBe(201);
     expect(response.body.data).toMatchObject({ status: 'share link created', permission: 'EDIT' });
     expect(response.body.data.token).toEqual(expect.any(String));
-    // The URL is what the client navigates to; a wrong host sends a shared canvas
-    // to a page that does not exist.
     expect(response.body.data.url).toBe(
       `${process.env.FRONTEND_URL ?? 'http://localhost:3000'}/board/${response.body.data.token}`
     );
@@ -653,8 +543,6 @@ describe('POST /api/rooms/:slug/share', () => {
     expect(link).toMatchObject({ roomId: OWNER_ROOM, permission: 'VIEW', createdById: OWNER_ID });
   });
 
-  // Regression: `shareRoom` dropping its ownerId check would hand out a public
-  // capability URL for somebody else's canvas, which needs no credential to read.
   it('refuses to share a room the caller does not own', async () => {
     const response = await post(app, `/api/rooms/${OWNER_ROOM}/share`, OUTSIDER_ID, {
       permission: 'view',
@@ -678,9 +566,6 @@ describe('POST /api/rooms/:slug/share', () => {
     expect(response.body.message).toBe('Room not found');
   });
 
-  // The expiry ceiling is the difference between "a link somebody can hand on"
-  // and "a permanent unauthenticated read of the canvas". Asserted at both edges
-  // of the schema, because `max(720)` is the only thing holding it.
   it('bounds the share expiry at both edges of the schema', async () => {
     const tooLong = await post(app, `/api/rooms/${OWNER_ROOM}/share`, OWNER_ID, {
       permission: 'view',
@@ -742,9 +627,6 @@ describe('GET /api/rooms/share/:token', () => {
     expect(response.status).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.body.data).toMatchObject({ permission: 'VIEW' });
-    // The scene is parsed on the way out and re-serialised, so a malformed
-    // `content` column cannot hand a capability-link reader a payload the client
-    // cannot load. `'[]'` is a valid scene, so it round-trips as `'[]'`.
     expect(JSON.parse(response.body.data.room.content)).toEqual([]);
   });
 

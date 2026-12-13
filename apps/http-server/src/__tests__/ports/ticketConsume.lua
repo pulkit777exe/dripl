@@ -1,23 +1,6 @@
--- Harness: executes the exact TICKET_CONSUME_LUA text (read from stdin) against
--- stubbed `redis`/`cjson` globals, across every branch of the script.
---
--- Why this exists: the driver test fakes the *client interface* (`set`/`eval`
--- as TypeScript methods), which proves the driver's serialization, TTL wiring,
--- and retry logic but never runs the Lua text itself. A typo in the script
--- would pass that suite and fail only against a live Redis. This file closes
--- that half of the gap by running the real script under LuaJIT (Lua 5.1
--- semantics, matching Redis) with a fake keyspace. What it still does not
--- prove is Upstash's REST round-trip of the reply — stated in `ports.ts`.
---
--- Protocol: prints `PASS <name>` per case, `ALL PASS` at the end. Any failed
--- assertion calls `error`, which exits nonzero with `FAIL ...` on stderr.
-
 local script = io.read('*a')
 assert(script and #script > 0, 'harness: no script on stdin')
 
--- Minimal JSON decoder, adequate for the {"principal":{...},"expiresAt":N}
--- values the driver writes. Fails loudly outside that shape rather than
--- guessing: a value this harness cannot parse is a test bug, not a pass.
 local function decode(str)
   local pos = 1
   local function err(msg)
@@ -28,9 +11,9 @@ local function decode(str)
       pos = pos + 1
     end
   end
-  local parseValue -- forward declaration for recursion
+  local parseValue
   local function parseString()
-    pos = pos + 1 -- opening quote
+    pos = pos + 1
     local out = {}
     while true do
       if pos > #str then
@@ -78,7 +61,7 @@ local function decode(str)
     return tonumber(num)
   end
   local function parseObject()
-    pos = pos + 1 -- opening brace
+    pos = pos + 1
     local obj = {}
     skipWs()
     if string.sub(str, pos, pos) == '}' then
@@ -139,16 +122,9 @@ end
 
 cjson = { decode = decode }
 
--- Declared before the stub: `redis.call` reads this local, and a `local`
--- declared after the function definition would not be in scope inside it
--- (the body would resolve the global instead, which is nil).
 local NOW = 1000000
 local TTL = 30000
 
--- The fake keyspace. `deadline` simulates the key TTL the driver's `SET ...
--- PX` installs: a GET past it reads as missing (passive expiry), exactly as
--- Redis behaves on access. `dels` counts explicit DEL calls so the cases can
--- tell "script deleted" from "key was already gone".
 local store = {}
 local dels = 0
 redis = {
@@ -192,7 +168,6 @@ local function check(name, cond)
   print('PASS ' .. name)
 end
 
--- Values shaped exactly as the driver's `issue` writes them.
 local liveValue =
   '{"principal":{"kind":"user","userId":"user-1"},"expiresAt":' .. (NOW + TTL) .. '}'
 local staleValue =
@@ -200,34 +175,26 @@ local staleValue =
 local boundaryValue =
   '{"principal":{"kind":"user","userId":"user-1"},"expiresAt":' .. NOW .. '}'
 
--- 1. Absent key: nil, and no delete issued for a key that was never there.
 dels = 0
 check('missing key returns nil', run('dripl:ws-ticket:absent', NOW) == nil)
 check('missing key issues no DEL', dels == 0)
 
--- 2. Live ticket: the value comes back and the key is spent.
 store['dripl:ws-ticket:live'] = { value = liveValue, deadline = NOW + TTL }
 dels = 0
 check('live ticket returns its value', run('dripl:ws-ticket:live', NOW) == liveValue)
 check('live ticket is deleted', store['dripl:ws-ticket:live'] == nil and dels == 1)
 
--- 3. Present but past its embedded deadline: refused AND reclaimed, which is
--- the branch that distinguishes this script from a bare GETDEL — the key
--- still exists (TTL not yet elapsed) but the driver's clock says it is dead.
 store['dripl:ws-ticket:stale'] = { value = staleValue, deadline = NOW + TTL }
 dels = 0
 check('stale ticket returns nil', run('dripl:ws-ticket:stale', NOW) == nil)
 check('stale ticket is deleted', store['dripl:ws-ticket:stale'] == nil and dels == 1)
 
--- 4. The boundary the memory driver pins: `expiresAt < now` refuses, so
--- equality is still live.
 store['dripl:ws-ticket:edge'] = { value = boundaryValue, deadline = NOW + TTL }
 check(
   'ticket at exactly expiresAt is live',
   run('dripl:ws-ticket:edge', NOW) == boundaryValue
 )
 
--- 5. Single-shot: the key case 2 spent stays spent.
 dels = 0
 check('replay of a spent ticket returns nil', run('dripl:ws-ticket:live', NOW) == nil)
 check('replay issues no DEL', dels == 0)

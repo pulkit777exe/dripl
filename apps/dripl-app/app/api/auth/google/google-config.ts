@@ -7,7 +7,6 @@ export function googleCallbackUrl(): URL {
 }
 
 export async function getGoogleClientId(): Promise<string | null> {
-  // Fetch the public ID from the service that exchanges and verifies the token.
   const response = await fetch(`${apiBaseUrl()}/auth/google-config`, {
     cache: 'no-store',
     redirect: 'error',

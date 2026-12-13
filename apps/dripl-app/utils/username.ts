@@ -1,9 +1,3 @@
-/**
- * Dripl-style random username: "Adjective Noun" (e.g., "Adorable Aardvark").
- * Uses a seeded random based on a stable client ID so the same browser gets the same
- * name until the user changes it.
- */
-
 const ADJECTIVES = [
   'Adorable',
   'Ambitious',
@@ -58,9 +52,6 @@ const NOUNS = [
 const DRIPL_USERNAME_KEY = 'dripl_username';
 const DRIPL_COLLAB_KEY = 'dripl-collab';
 
-/**
- * Seeded random number generator (mulberry32) for deterministic results.
- */
 function mulberry32(seed: number): () => number {
   return () => {
     let t = (seed += 0x6d2b79f5);
@@ -70,9 +61,6 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/**
- * Get or create a stable client ID (persists in localStorage).
- */
 function getClientId(): string {
   if (typeof window === 'undefined') return 'default';
   let id = localStorage.getItem('dripl_client_id');
@@ -83,9 +71,6 @@ function getClientId(): string {
   return id;
 }
 
-/**
- * Generate a deterministic random username for this client.
- */
 export function generateRandomUsername(): string {
   const clientId = getClientId();
   const seed = clientId.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
@@ -97,10 +82,6 @@ export function generateRandomUsername(): string {
   return `${ADJECTIVES[adjIndex]} ${NOUNS[nounIndex]}`;
 }
 
-/**
- * Get the collaborator username: dripl_username > dripl-collab > generated.
- * Persists the generated name to both keys if used.
- */
 export function getOrCreateCollaboratorName(): string {
   if (typeof window === 'undefined') return 'Anonymous';
 
@@ -117,7 +98,7 @@ export function getOrCreateCollaboratorName(): string {
       }
     }
   } catch {
-    // ignore parse errors
+    /* generate below */
   }
 
   const generated = generateRandomUsername();

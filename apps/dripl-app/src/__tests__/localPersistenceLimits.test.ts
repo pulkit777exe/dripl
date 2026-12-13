@@ -47,8 +47,6 @@ describe('local canvas persistence limits', () => {
   });
 
   it('round-trips a scene well past the old 5,000 element cap', () => {
-    // This is the regression the cap caused: a 6,000 element scene used to be
-    // silently truncated on save and on load.
     const elements = Array.from({ length: 6_000 }, (_, index) => element(`e${index}`));
     const result = saveLocalCanvasToStorage(elements, state);
     expect(result.ok).toBe(true);
@@ -61,8 +59,6 @@ describe('local canvas persistence limits', () => {
   it('keeps more than 5,000 elements when they are small', () => {
     const elements = Array.from({ length: 12_000 }, (_, index) => element(`s${index}`));
     const result = saveLocalCanvasToStorage(elements, state);
-    // Whether the whole scene fits the byte budget depends on the payload; what
-    // must never happen is silent truncation reported as success.
     if (result.ok) {
       expect(loadLocalCanvasFromStorage().elements).toHaveLength(12_000);
     } else {
@@ -82,9 +78,6 @@ describe('local canvas persistence limits', () => {
   });
 
   it('never reports success while storing fewer elements than given', () => {
-    // A single element far larger than any storage quota. The invariant is not
-    // "it saves" but "success implies completeness": it either stores the whole
-    // scene or reports failure.
     const huge = 'y'.repeat(5_000_000);
     const result = saveLocalCanvasToStorage([element('only', huge)], state);
     const loaded = loadLocalCanvasFromStorage();
@@ -93,14 +86,11 @@ describe('local canvas persistence limits', () => {
       expect(loaded.elements).toHaveLength(1);
       expect(loaded.elementsTruncated).toBeUndefined();
     } else {
-      // Nothing partial may masquerade as a complete save.
       expect(loaded.elements).toBeNull();
     }
   });
 
   it('exposes a local persistence ceiling well above the measurement targets', () => {
-    // 10k and 20k scenes must be persistable for the performance harness to be
-    // able to exercise them.
     expect(MAX_PERSISTED_ELEMENTS).toBeGreaterThanOrEqual(20_000);
   });
 });

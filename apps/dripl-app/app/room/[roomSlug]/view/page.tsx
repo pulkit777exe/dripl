@@ -37,8 +37,7 @@ export default function RoomViewPage({ params }: PageProps) {
   try {
     initialData = JSON.parse(room.content);
   } catch {
-    // Keep an empty scene rather than allowing malformed persisted content to
-    // crash the canvas bootstrap.
+    /* keep empty scene */
   }
 
   return (

@@ -81,7 +81,6 @@ describe('updateBoundArrows', () => {
     const updated = updates.get('arrow-1');
     expect(updated).toBeDefined();
     const points = (updated as DriplElement & { points: Array<{ x: number; y: number }> }).points;
-    // Start endpoint re-anchored relative to the arrow origin; end untouched.
     expect(points[0]).not.toEqual({ x: 0, y: 5 });
     expect(points[1]).toEqual({ x: 60, y: 5 });
   });
@@ -127,7 +126,6 @@ describe('updateBoundLabels', () => {
     updateBoundLabels(new Set(['owner']), byId, updates);
     const updated = updates.get('label-1') as unknown as { x: number; y: number };
     expect(updated).toBeDefined();
-    // Arrow midpoint (130,5), label 40×20 centered on it → (110,-5).
     expect(updated.x).toBeCloseTo(110, 10);
     expect(updated.y).toBeCloseTo(-5, 10);
   });
@@ -189,7 +187,6 @@ describe('resolveGestureUpdates', () => {
 
     const merged = resolveGestureUpdates(byId, new Map([['shape', moved]]), index());
 
-    // Primary entry keeps its identity rather than a copy; the arrow follows.
     expect(merged.get('shape')).toBe(moved);
     const mergedPoints = pointsOf(merged.get('arrow-1'));
     expect(mergedPoints[0]).not.toEqual({ x: 0, y: 5 });
@@ -216,8 +213,6 @@ describe('resolveGestureUpdates', () => {
       index()
     );
 
-    // Spread order is follow-up over primary: the moved x survives while the
-    // points are the recomputed ones, not the primary's stale copy.
     const mergedArrow = merged.get('arrow-1');
     expect(mergedArrow).toMatchObject({ x: 130 });
     expect(pointsOf(mergedArrow)[0]).not.toEqual({ x: 0, y: 5 });
@@ -236,9 +231,6 @@ describe('resolveGestureUpdates', () => {
       includeBoundArrows: false,
     });
 
-    // Moved shape spans x 30..130: the label centres on x 80 with the
-    // container width minus padding. y depends on font metrics, so only x is
-    // pinned here.
     expect(merged.get('label-1')).toMatchObject({ x: 80, width: 90 });
   });
 
@@ -255,8 +247,6 @@ describe('resolveGestureUpdates', () => {
       includeBoundArrows: false,
     });
 
-    // The rotate path this mode serves has only ever repositioned labels;
-    // rebinding endpoints would be a behavior change of its own.
     expect(merged.has('arrow-1')).toBe(false);
     expect(merged.has('label-1')).toBe(true);
   });

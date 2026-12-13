@@ -4,13 +4,6 @@ import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 
-/**
- * Socket-level proof for the ADR-002 ownership gate: a second instance must
- * not be able to serve a room another instance owns, and the refusal must
- * happen *before* the room is loaded — a non-owner that has already read the
- * scene has already taken on the responsibility it is being denied.
- */
-
 const dbMock = {
   initializeDb: vi.fn().mockResolvedValue(undefined),
   $disconnect: vi.fn().mockResolvedValue(undefined),
@@ -98,11 +91,6 @@ describe('room ownership at the WebSocket boundary', () => {
     vi.stubEnv('NEXT_PUBLIC_APP_URL', 'http://localhost:3000');
     vi.stubEnv('WS_PORT', '0');
     vi.stubEnv('PORT', '0');
-    // Must be blanked *before* the import below: `env.ts` runs dotenv over the
-    // repo `.env`, and that file carries real Upstash credentials. Without
-    // this, `rateLimiter` builds a live Upstash limiter and every message waits
-    // on the network. `config()` does not override already-set variables, so
-    // the stub wins.
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
     vi.resetModules();
@@ -111,9 +99,6 @@ describe('room ownership at the WebSocket boundary', () => {
     server = module.server;
     stopForTests = module.stopForTests;
     rooms = (await import('../rooms')).rooms;
-    // Read the mock handles off the module the server actually imported, not
-    // off the file-scope copies: `vi.resetModules()` re-creates the mocked
-    // module, and asserting against a stale reference passes vacuously.
     redis = await import('../redis');
     if (!server.listening) await once(server, 'listening');
     port = (server.address() as AddressInfo).port;
@@ -156,8 +141,6 @@ describe('room ownership at the WebSocket boundary', () => {
     await expect(error).resolves.toMatchObject({ code: 'room_served_by_another_instance' });
     const [closeCode] = (await closed) as [number];
     expect(closeCode).toBe(4010);
-    // The decisive assertion: the room was never materialised, so this
-    // instance holds no scene, no tombstones, and no locks for it.
     expect(rooms.has('foreign-room')).toBe(false);
   });
 

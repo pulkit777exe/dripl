@@ -56,11 +56,6 @@ function label(overrides: Partial<DriplElement> = {}): DriplElement {
   } as DriplElement;
 }
 
-/**
- * A context tolerant of any method Rough.js reaches for, recording the transform
- * calls so a rotation applied at blit time can be told apart from one baked into
- * the bitmap.
- */
 function recordingCanvas(): { canvas: HTMLCanvasElement; ops: string[]; args: unknown[][] } {
   const ops: string[] = [];
   const args: unknown[][] = [];
@@ -115,10 +110,6 @@ function renderFrame(elements: DriplElement[]): StaticSceneFrameStats {
 beforeEach(() => {
   resetElementBitmapCacheForTest();
 
-  // jsdom has no `OffscreenCanvas` and no canvas backend, so the per-element
-  // bitmap would be allocated through `document.createElement('canvas')`, whose
-  // `getContext` returns null and fails the whole element. Stubbing the offscreen
-  // class with a tolerant context is what lets a bitmap actually be produced.
   class StubOffscreenCanvas {
     width: number;
     height: number;
@@ -145,11 +136,6 @@ afterEach(() => {
 });
 
 describe('dependency recording through a real render', () => {
-  // `dependencyVersions` is the producer half of the lazy invalidation: it
-  // records which versions the owner's bitmap embedded. Tested end-to-end
-  // rather than through the `...ForTest` handle, because the two halves only
-  // agree if they are wired together the way the render path wires them.
-
   it('reuses an owner bitmap when nothing it depends on moved', () => {
     const owner = arrow({ labelId: 'label-1' });
     const scene = [owner, label()];
@@ -158,8 +144,6 @@ describe('dependency recording through a real render', () => {
     expect(first.bitmapsGenerated).toBe(2);
 
     const second = renderFrame(scene);
-    // Both the label and the arrow that cuts a hole for it are reused, which
-    // means the arrow found its recorded label version and accepted it.
     expect(second.bitmapsGenerated).toBe(0);
     expect(second.bitmapsReused).toBe(2);
   });
@@ -170,9 +154,6 @@ describe('dependency recording through a real render', () => {
 
     expect(renderFrame(scene).bitmapsGenerated).toBe(2);
 
-    // The label is edited. It is a different element object, so its own bitmap
-    // is a cache miss; the arrow's bitmap is a hit on its own version but must
-    // miss on the recorded dependency.
     const movedLabel = { ...label(), version: 2 };
     const nextScene = [owner, movedLabel];
     const stats = renderFrame(nextScene);
@@ -181,9 +162,6 @@ describe('dependency recording through a real render', () => {
   });
 
   it('records a missing dependency as -1 so adding it later forces a rebuild', () => {
-    // The owner references a label that is not in the scene yet, so nothing can
-    // be recorded against a real version. Once the label appears, the owner's
-    // bitmap must be rebuilt rather than reused with no cutout.
     const owner = arrow({ labelId: 'label-1' });
     const withoutLabel = renderFrame([owner]);
     expect(withoutLabel.bitmapsGenerated).toBe(1);
@@ -217,14 +195,10 @@ describe('rotation is applied at blit time, not baked into the bitmap', () => {
       }
     );
 
-    // The camera bootstrap also translates; the rotation is identified by the
-    // rotate call itself.
     expect(ops).toContain('rotate');
     const rotateIndex = ops.indexOf('rotate');
     expect(args[rotateIndex]?.[0]).toBeCloseTo(Math.PI / 3, 9);
 
-    // Immediately preceded and followed by a translate to the centre and back,
-    // which is the rotate-about-a-point idiom.
     const before = args[rotateIndex - 1] as number[];
     const after = args[rotateIndex + 1] as number[];
     expect(before?.[0]).toBeCloseTo(70, 6);
@@ -254,9 +228,6 @@ describe('rotation is applied at blit time, not baked into the bitmap', () => {
 
 describe('createRoughCanvas', () => {
   it('reports failure instead of throwing when Rough.js cannot bind a canvas', () => {
-    // Every element bitmap goes through this, and `generateElementCanvas` does
-    // not guard the call, so a throw here would take down the whole frame rather
-    // than one element.
     const errors: unknown[][] = [];
     vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
       errors.push(args);
@@ -264,7 +235,6 @@ describe('createRoughCanvas', () => {
 
     expect(createRoughCanvas(null as unknown as HTMLCanvasElement)).toBeNull();
     expect(errors).toHaveLength(1);
-    // The payload is a structured record, not a bare string.
     expect(String(errors[0]?.[0])).toContain('rough_canvas_init_failed');
   });
 

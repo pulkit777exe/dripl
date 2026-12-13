@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getGoogleClientId, googleCallbackUrl } from '../google-config';
 
-/** Public diagnostics report a client ID prefix and the exact callback URI. */
 export async function GET() {
   try {
     const clientId = await getGoogleClientId();
@@ -13,7 +12,7 @@ export async function GET() {
       });
     }
   } catch {
-    // An unreachable API also means the sign-in flow is unavailable.
+    /* fall back below */
   }
   return NextResponse.json(
     { configured: false, clientIdPrefix: null, redirectUri: null },

@@ -69,8 +69,6 @@ describe('Canvas Coordinates', () => {
   describe('getViewportBounds', () => {
     it('should return visible canvas area at zoom 1', () => {
       const result = getViewportBounds(defaultViewport);
-      // Use toBeCloseTo to allow either 0 or -0 (they are equal in
-      // arithmetic but distinct under Object.is).
       expect(result.x).toBeCloseTo(0, 10);
       expect(result.y).toBeCloseTo(0, 10);
       expect(result.width).toBe(800);

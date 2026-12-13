@@ -148,8 +148,6 @@ describe('scene restore + reconcile', () => {
       moved: [{ id: 'e', x: 100, y: 200, version: 4, versionNonce: 1 }],
     });
     expect(result.changed).toBe(true);
-    // Position and freshness come from the move; everything else (size,
-    // style, points) stays local — the whole point of the compact form.
     expect(result.nextById.get('e')).toMatchObject({
       x: 100,
       y: 200,

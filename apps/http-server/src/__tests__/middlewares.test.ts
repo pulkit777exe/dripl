@@ -4,9 +4,6 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import jwt from 'jsonwebtoken';
 
-// `authMiddleware` resolves the token's stored generation through `@dripl/db`, so
-// the middleware is not exercisable without a `User` table behind it. The shared
-// factory supplies the production revocation function over in-memory storage.
 vi.mock('@dripl/db', async () => {
   const { fakeDbModule } = await import('./test-utils/fakeDbModule');
   return fakeDbModule();
@@ -29,17 +26,12 @@ function createTestApp(middleware: express.RequestHandler) {
   return app;
 }
 
-// ===== authMiddleware =====
-
 describe('authMiddleware', () => {
   const VALID_JWT =
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VySWQiOiJ1c2VyLTEyMyIsImlhdCI6MTcwMDAwMDAwMH0.test-signature';
 
   beforeEach(() => {
     resetFakeDb();
-    // The account the mocked `jwt.verify` below claims to be. Without this row the
-    // revocation check has nothing to compare against and every case answers 401 --
-    // which is the correct behaviour, but not the one these cases are about.
     fakeDb().seed('user', { id: 'user-123', email: 'user-123@example.com', tokenVersion: 0 });
     vi.spyOn(jwt, 'verify').mockImplementation(() => ({
       userId: 'user-123',
@@ -66,8 +58,6 @@ describe('authMiddleware', () => {
 
   it('rejects an Authorization header with a non-Bearer scheme', async () => {
     const app = createTestApp(authMiddleware);
-    // Scheme confusion: the old inline `split(' ')[1]` accepted any scheme,
-    // so "Basic <jwt>" authenticated. The unified extractor requires Bearer.
     const res = await request(app).get('/protected').set('Authorization', `Basic ${VALID_JWT}`);
     expect(res.status).toBe(401);
   });
@@ -102,13 +92,6 @@ describe('authMiddleware', () => {
     expect(res.status).toBe(401);
   });
 
-  /**
-   * The revocation check, at the one place every http-server request passes
-   * through. The mocked `jwt.verify` above returns no `ver` claim, so this
-   * token reads as the initial generation and is compared against storage --
-   * which is what makes these three cases meaningful rather than an artefact of
-   * a claim that happens to be absent.
-   */
   describe('a token the account has revoked', () => {
     it('is refused once the stored generation has moved past it', async () => {
       fakeDb().seed('user', {
@@ -138,9 +121,6 @@ describe('authMiddleware', () => {
     });
 
     it('is refused when the revocation check itself cannot be performed', async () => {
-      // Failing closed: a database that cannot answer must not produce an
-      // authenticated request, and must not produce a 500 that tells the caller
-      // its credential is fine.
       const { db } = await import('@dripl/db');
       const findUnique = vi
         .spyOn(db.user, 'findUnique')
@@ -157,8 +137,6 @@ describe('authMiddleware', () => {
     });
   });
 });
-
-// ===== csrfMiddleware =====
 
 describe('csrfMiddleware', () => {
   describe('generateCsrfToken', () => {

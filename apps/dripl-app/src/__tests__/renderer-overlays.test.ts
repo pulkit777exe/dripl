@@ -21,16 +21,6 @@ import {
 } from './helpers/canvas-recorder';
 import { bareElement } from './helpers/elements';
 
-/**
- * `renderer/overlays.ts` draws everything that is not an element: the grid,
- * the selection frame, the marquee, collaborator cursors, remote locks,
- * binding hints and the eraser trail.
- *
- * Two of these run in the composer's WORLD pass (grid, eraser, locks) and three
- * in its SCREEN pass (marquee, selection, cursors), so the coordinate system a
- * function emits is part of its contract and is asserted here.
- */
-
 const viewport = (overrides: Partial<SceneViewport> = {}): SceneViewport => ({
   x: 0,
   y: 0,
@@ -91,8 +81,6 @@ describe('worldToScreen', () => {
 
 describe('drawGridDots', () => {
   it('coarsens instead of hiding when zoomed out, matching the static grid pass', () => {
-    // zoom 0.29, gridSize 20: cells are 5.8px, so the step doubles to 40 and
-    // dots stay ≥10px apart rather than vanishing below a cutoff.
     drawGridDots(rec.ctx, viewport({ zoom: 0.29 }), 800, 600, 'light', 20);
     const xs = arcs(rec).map(a => a[0]!);
     expect(xs.length).toBeGreaterThan(0);
@@ -120,31 +108,25 @@ describe('drawGridDots', () => {
   });
 
   it('aligns the lattice to multiples of gridSize, never to the world origin offset', () => {
-    // worldLeft = -x/zoom = -13 -> first lattice line at floor(-13/20)*20 = -20.
     drawGridDots(rec.ctx, viewport({ x: 13, y: 0 }), 800, 600, 'light', 20);
     const xs = arcs(rec).map(a => a[0]!);
     expect(Math.min(...xs)).toBe(-20);
-    // -0 % 20 is -0, so compare the magnitude.
     for (const x of xs) expect(Math.abs(x % 20)).toBe(0);
   });
 
   it('covers the visible world rect inclusively on both axes', () => {
     drawGridDots(rec.ctx, viewport(), 100, 100, 'light', 20);
-    // Visible world x in [-0, 100] -> -0, 20, 40, 60, 80, 100 = 6 lines per axis.
     expect(arcs(rec)).toHaveLength(36);
   });
 
   it('scales the dot radius inversely with zoom, so it stays about a pixel across', () => {
-    // radius = max(0.8 / zoom, 0.35)
     drawGridDots(rec.ctx, viewport({ zoom: 1 }), 100, 100, 'light', 20);
     expect(arcs(rec)[0]![2]).toBeCloseTo(0.8, 10);
     rec.reset();
     drawGridDots(rec.ctx, viewport({ zoom: 0.3 }), 100, 100, 'light', 20);
-    // 0.8 / 0.3 = 2.67, above the 0.35 floor.
     expect(arcs(rec)[0]![2]).toBeCloseTo(0.8 / 0.3, 10);
     rec.reset();
     drawGridDots(rec.ctx, viewport({ zoom: 10 }), 100, 100, 'light', 20);
-    // Below the floor the radius stops shrinking.
     expect(arcs(rec)[0]![2]).toBeCloseTo(0.35, 10);
   });
 
@@ -167,10 +149,6 @@ describe('drawGridDots', () => {
   });
 
   it('draws more dots as the canvas grows, and never fewer than the visible lattice', () => {
-    // The step coarsens below ~10px cells (mirroring the static grid pass),
-    // so the expectation uses the same coarsened step, not the base gridSize.
-    // Canvas extents are capped because the dot count is quadratic in
-    // (size / zoom / step) and this runs many times.
     const drawn = fc.double({ min: 0.1, max: 6, noNaN: true });
     fc.assert(
       fc.property(
@@ -270,10 +248,6 @@ describe('drawSelectionBox', () => {
         ['b', b],
       ])
     );
-    // A 100x100 square turned 45 degrees about its centre has an axis-aligned
-    // hull of 141.42, running from -20.71 to 120.71. Unioned with 'b' at
-    // x 200..240 the frame spans -20.71..240. Only a rotation-aware bound
-    // produces that; the raw box would start at 0 and be 240 wide.
     const [x, y, w, h] = strokeRects(rec)[0]!;
     const hull = 100 * Math.SQRT2;
     expect(x).toBeCloseTo(-(hull - 100) / 2, 6);
@@ -386,7 +360,6 @@ describe('drawCollaborators', () => {
     };
     expect(at(0).calls('fill')[0]!.style.globalAlpha).toBe(1);
     expect(at(5).calls('fill')[0]!.style.globalAlpha).toBe(1);
-    // 5s of fade over 5s: halfway is 0.5.
     expect(at(7.5).calls('fill')[0]!.style.globalAlpha).toBeCloseTo(0.5, 6);
   });
 
@@ -408,12 +381,10 @@ describe('drawCollaborators', () => {
 
   it('draws the arrow glyph as one closed seven-vertex polygon plus a name chip', () => {
     drawCollaborators(rec.ctx, [cursor({ x: 0, y: 0 })], viewport());
-    // Arrow: moveTo + six lineTo + closePath. Chip: a roundRect, not a path.
     expect(rec.calls('moveTo')[0]!.args).toEqual([0, 0]);
     expect(rec.countOf('lineTo')).toBe(6);
     expect(rec.countOf('closePath')).toBe(1);
     expect(rec.countOf('roundRect')).toBe(1);
-    // Chip at (12, 12), 20 tall, with the name inset 15px from its left edge.
     expect(rec.calls('roundRect')[0]!.args.slice(0, 4)).toEqual([12, 12, expect.any(Number), 20]);
     expect(fillTexts(rec)).toEqual([['Ada', 27, 22]]);
   });
@@ -471,7 +442,6 @@ describe('drawLockOverlays', () => {
 
   it('places the padlock body and shackle just inside the top-right corner', () => {
     drawLockOverlays(rec.ctx, new Map([['a', target]]), new Map([['a', 'remote-user']]), 'me');
-    // iconX = x + width - 16 = 94, iconY = y + 4 = 24
     expect(rec.calls('roundRect')[0]!.args).toEqual([94, 29, 10, 8, 2]);
     expect(rec.calls('arc')[0]!.args).toEqual([99, 29, 3, Math.PI, 0]);
   });
@@ -480,8 +450,6 @@ describe('drawLockOverlays', () => {
     const rotated = bareElement('r', { x: 0, y: 0, width: 100, height: 100, angle: Math.PI / 2 });
     drawLockOverlays(rec.ctx, new Map([['r', rotated]]), new Map([['r', 'remote-user']]), 'me');
     const [x, y, w, h] = rec.calls('fillRect')[0]!.args as number[];
-    // Rotated a quarter turn about its centre the hull is unchanged, but the
-    // dim rect must still be the axis-aligned hull rather than the raw box.
     expect(w).toBeCloseTo(100, 6);
     expect(h).toBeCloseTo(100, 6);
     expect(x).toBeCloseTo(0, 6);
@@ -538,14 +506,12 @@ describe('drawBindingIndicator', () => {
 
   it('insets the frame by 8 screen px, expressed in world units', () => {
     drawBindingIndicator(rec.ctx, new Map([['a', target]]), 'a', viewport({ zoom: 1 }));
-    // padding = 8 / 1
     expect(rec.calls('roundRect')[0]!.args).toEqual([2, 12, 116, 76, 4]);
   });
 
   it('shrinks the world-space padding as the viewport zooms in, keeping 8 screen px', () => {
     drawBindingIndicator(rec.ctx, new Map([['a', target]]), 'a', viewport({ zoom: 4 }));
     const [x, y, w, h, radius] = rec.calls('roundRect')[0]!.args as number[];
-    // padding = 8 / 4 = 2
     expect(x).toBeCloseTo(8, 6);
     expect(y).toBeCloseTo(18, 6);
     expect(w).toBeCloseTo(104, 6);
@@ -563,9 +529,6 @@ describe('drawBindingIndicator', () => {
 
   it('marks the target centre with a filled dot in the frame colour', () => {
     drawBindingIndicator(rec.ctx, new Map([['a', target]]), 'a', viewport(), 'start');
-    // fillStyle is copied from strokeStyle AFTER the arc is emitted, so the
-    // colour shows up on the fill rather than on the arc. What matters is that
-    // the dot is filled with the frame colour, not the inherited fill.
     expect(rec.calls('arc')[0]!.style.fillStyle).toBe('#000000');
     expect(rec.calls('fill')[0]!.style.fillStyle).toBe('#3B82F6');
     expect(rec.calls('fill')[0]!.style.globalAlpha).toBeCloseTo(0.6, 6);
@@ -685,9 +648,6 @@ describe('drawEraserPath', () => {
 
 describe('overlay contract: world vs screen pass', () => {
   it('draws grid, eraser and locks in world units, and marquee/selection in screen units', () => {
-    // The composer's world pass emits raw element coordinates; the screen pass
-    // emits worldToScreen output. Feeding each function a panned viewport makes
-    // the difference observable.
     const target = bareElement('a', { x: 0, y: 0, width: 100, height: 100 });
 
     const worldPass = createRecordingContext();
@@ -704,8 +664,6 @@ describe('overlay contract: world vs screen pass', () => {
         ['b', bareElement('b', { x: 200, y: 200, width: 10, height: 10 })],
       ])
     );
-    // 'a' covers world 0..100 -> screen 50..250; 'b' covers world 200..210 ->
-    // screen 450..470. The union frame is therefore 50..470 by 60..480.
     expect(screenPass.calls('strokeRect')[0]!.args).toEqual([50, 60, 420, 420]);
   });
 

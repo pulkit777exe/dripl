@@ -52,13 +52,11 @@ describe('groupResizeMapping', () => {
   const frame: GroupFrame = { x: 0, y: 0, width: 30, height: 10 };
 
   it('scales every member about the corner opposite the handle', () => {
-    // se drag +30 wide: frame 30->60 wide, 10->10 tall; fixed corner (0,0).
     const next = groupResizeMapping(new Map(members.map(e => [e.id, e])), frame, 'se', 30, 0, {
       shiftKey: false,
       altKey: false,
     });
     expect(next.get('a')).toMatchObject({ x: 0, y: 0, width: 20, height: 10 });
-    // b's origin (20,0) doubles to (40,0) with the sheet.
     expect(next.get('b')).toMatchObject({ x: 40, y: 0, width: 20, height: 10 });
   });
 
@@ -67,7 +65,6 @@ describe('groupResizeMapping', () => {
       shiftKey: false,
       altKey: false,
     });
-    // Frame grows to x -30..30 (width 60); fixed corner (30,10).
     expect(next.get('a')).toMatchObject({ x: -30, y: 0, width: 20, height: 10 });
     expect(next.get('b')).toMatchObject({ x: 10, y: 0, width: 20, height: 10 });
   });
@@ -77,7 +74,6 @@ describe('groupResizeMapping', () => {
       shiftKey: false,
       altKey: true,
     });
-    // Width 30->60 about center x=15: a.x = 15 + (0-15)*2 = -15.
     expect(next.get('a')).toMatchObject({ x: -15, width: 20 });
     expect(next.get('b')).toMatchObject({ x: 25, width: 20 });
   });
@@ -87,7 +83,6 @@ describe('groupResizeMapping', () => {
       shiftKey: true,
       altKey: false,
     });
-    // Aspect 3: base 60 -> 60x20.
     expect(next.get('a')).toMatchObject({ width: 20, height: 20 });
   });
 
@@ -188,10 +183,8 @@ describe('groupRotateMapping', () => {
       { x: 15, y: 5 },
       Math.PI / 2
     );
-    // a's center (5,5) orbits to (15,-5); box preserved, angle +90°.
     expect(next.get('a')).toMatchObject({ x: 10, y: -10, width: 10, height: 10 });
     expect(next.get('a')!.angle).toBeCloseTo(Math.PI / 2, 10);
-    // b's center (25,5) orbits to (15,15).
     expect(next.get('b')).toMatchObject({ x: 10, y: 10 });
   });
 

@@ -1,18 +1,3 @@
-/**
- * Dark-mode color handling, matching Excalidraw's `applyDarkModeFilter`.
- *
- * Excalidraw does not store a second palette for dark mode. It stores one
- * theme-neutral color and renders it through the CSS filter
- * `invert(93%) hue-rotate(180deg)`. Keeping the transform here — instead of
- * rewriting element data on a theme switch — means a scene opens with the
- * same colors it was drawn with, and light/dark rendering is a pure function
- * of the stored color.
- *
- * The transform is applied per RGB channel, preserves alpha, and leaves
- * transparent/none/invalid values alone. A bounded cache keeps the repeated
- * parse+matrix work off the render hot path.
- */
-
 const DARK_MODE_INVERT_PERCENT = 93;
 const DARK_MODE_HUE_ROTATE_DEGREES = 180;
 const DARK_MODE_CACHE_LIMIT = 2048;
@@ -275,12 +260,6 @@ function cacheResult(input: string, result: string): string {
   return result;
 }
 
-/**
- * Apply Excalidraw's dark-mode color transform to a stored color.
- *
- * `theme` is left in the signature because every call site already has one;
- * only dark mode transforms, and light mode is the exact stored value.
- */
 export function applyDarkModeFilter(
   color: string | undefined,
   theme: 'light' | 'dark'
@@ -303,12 +282,6 @@ export function applyDarkModeFilter(
   return cacheResult(normalized, formatColor({ ...rotated, a: parsed.a }));
 }
 
-/**
- * Reverse the dark-mode transform. Excalidraw exports the filtered scene and
- * needs the inverse when it copies a displayed color back into app state; this
- * is the same round-trip with the hue rotation applied first and the invert
- * solved algebraically.
- */
 export function removeDarkModeFilter(color: string | undefined): string | undefined {
   if (typeof color !== 'string') return color;
 
@@ -325,11 +298,6 @@ export function removeDarkModeFilter(color: string | undefined): string | undefi
   return formatColor({ ...inverted, a: parsed.a });
 }
 
-/**
- * Perceived brightness (0-1) for UI decisions such as swatch outlines. This is
- * deliberately independent of the dark-mode transform: callers pass the color
- * they are about to paint, not the stored color.
- */
 export function isColorDark(color: string | undefined, threshold = 0.5): boolean {
   if (typeof color !== 'string') return false;
   const parsed = parseColor(color);
@@ -338,7 +306,6 @@ export function isColorDark(color: string | undefined, threshold = 0.5): boolean
   return luminance < threshold;
 }
 
-/** A light swatch needs a border to stay visible on the panel surface. */
 export function needsSwatchOutline(color: string | undefined): boolean {
   if (typeof color !== 'string') return false;
   const parsed = parseColor(color);

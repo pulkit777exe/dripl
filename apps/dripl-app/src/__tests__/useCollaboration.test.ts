@@ -305,26 +305,17 @@ describe('useCollaboration transport lifecycle', () => {
     act(() => first.receive(syncMessage()));
 
     act(() => result.current.broadcastElements([element(1)]));
-    // `vi.advanceTimersByTime` returns the `vi` object, so `() => vi.…` made
-    // this `act` call resolve to React's promise-returning overload and left
-    // the returned promise unawaited. A block body returns nothing, which is
-    // the overload these synchronous timer advances always meant.
     act(() => {
       vi.advanceTimersByTime(50);
     });
-    // Same version re-broadcast is a no-op: the version-aware delta skips it
-    // instead of over-sending a reference-different twin.
     expect(first.sent.map(item => JSON.parse(item).type)).toEqual(['join']);
 
-    // A genuine version bump still sends while online.
     act(() => result.current.broadcastElements([element(2)]));
     act(() => {
       vi.advanceTimersByTime(50);
     });
     expect(first.sent.map(item => JSON.parse(item).type)).toEqual(['join', 'scene-delta']);
 
-    // A pure translation goes out as a move-delta: five fields, no points,
-    // no style payload — the drag hot path stays small.
     const moved = { ...element(2), x: 40, y: 30, version: 3, versionNonce: 3 };
     act(() => result.current.broadcastElements([moved]));
     act(() => {
@@ -609,9 +600,6 @@ describe('useCollaboration transport lifecycle', () => {
     act(() => socket.open());
     act(() => socket.receive(syncMessage()));
 
-    // Uniform relay contract: these shapes only travel client→server from
-    // legacy senders. A server that still emitted them would silently
-    // resurrect deletes (no tombstone context), so they must not merge.
     const fresh = { ...element(2), id: 'shape-2' };
     act(() => socket.receive({ type: 'add_element', element: fresh }));
     act(() => socket.receive({ type: 'update_element', element: element(2) }));
@@ -619,7 +607,6 @@ describe('useCollaboration transport lifecycle', () => {
     act(() => socket.receive({ type: 'delete_element', elementId: 'shape-1' }));
     expect(onRemoteElements).not.toHaveBeenCalled();
 
-    // The real path still merges.
     act(() => socket.receive({ type: 'scene-delta', added: [fresh] }));
     expect(onRemoteElements).toHaveBeenCalledWith([fresh], [], [], []);
     expect(result.current.isConnected).toBe(true);
@@ -645,8 +632,6 @@ describe('useCollaboration single-source presence', () => {
   });
 
   it('derives collaborators from the store instead of a mirrored map', () => {
-    // No room: no socket, so whatever the hook reports must come from the
-    // single Zustand source, not a local copy.
     const { result, unmount } = renderHook(() => useCollaboration(null));
     expect(result.current.collaborators).toEqual([]);
     expect(result.current.isConnected).toBe(false);
@@ -670,7 +655,6 @@ describe('useCollaboration single-source presence', () => {
       { userId: 'u2', displayName: 'Bo', color: '#00ff00', x: 0, y: 0, updatedAt: 0 },
     ]);
 
-    // Dropping the cursor falls back to 0,0 without a second map to prune.
     act(() => {
       useCanvasStore.getState().removeRemoteCursor('u1');
     });
@@ -679,8 +663,6 @@ describe('useCollaboration single-source presence', () => {
   });
 
   it('publishes the pre-sync self id into the store', () => {
-    // Every self-check reads store.userId; the hook-local fallback alone left
-    // a pre-sync window with two selves (cursor filtering vs lock guards).
     useCanvasStore.setState({ userId: null });
     const { unmount } = renderHook(() => useCollaboration(null));
     expect(typeof useCanvasStore.getState().userId).toBe('string');
@@ -704,9 +686,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
     getShareWsTicket.mockResolvedValue('ticket-share');
     vi.stubGlobal('WebSocket', MockWebSocket);
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    // Pin the clock: both throttles compare against `Date.now()`, and with fake
-    // timers that advances only when timers are advanced. Leaving it real would
-    // make the throttle depend on how fast the test machine happens to be.
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
   });
 
@@ -717,7 +696,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
     vi.clearAllMocks();
   });
 
-  /** Connect and complete the initial sync, which is when sends become legal. */
   async function connected(options: Record<string, unknown> = {}) {
     const view = renderHook(() => useCollaboration('room-1', options));
     await act(async () => {
@@ -731,7 +709,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
     return { ...view, socket };
   }
 
-  /** The parsed payloads of a given type the socket was sent. */
   function sentOf(socket: MockWebSocket, type: string): Array<Record<string, unknown>> {
     return socket.sent
       .map(raw => JSON.parse(raw) as Record<string, unknown>)
@@ -739,8 +716,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   }
 
   it('evicts users unseen for 30s while keeping active ones', async () => {
-    // A missed user-leave must not pin an avatar (and a 0,0 collaborator)
-    // forever; an idle-but-connected reader keeps theirs via cursor proof.
     const { unmount } = await connected();
     const now = Date.now();
     act(() => {
@@ -792,25 +767,17 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('throttles cursor updates to one per 50ms', async () => {
-    // Regression: a pointer move fires per frame, so at 60Hz an unthrottled
-    // cursor would be ~60 messages/sec per user and dominate the room's bandwidth.
-    // `remoteCursors` is derived from these, so dropping frames is invisible to
-    // the sender and only costs the remote cursor some smoothness.
     const { result, socket } = await connected();
 
     act(() => result.current.broadcastCursor(10, 20));
     expect(sentOf(socket, 'cursor-move')).toHaveLength(1);
 
-    // Inside the window: dropped.
     act(() => {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.020Z'));
     });
     act(() => result.current.broadcastCursor(30, 40));
     expect(sentOf(socket, 'cursor-move')).toHaveLength(1);
 
-    // Past it: sent again, carrying the *latest* coordinates rather than the
-    // first — a throttle that replayed a stale point would leave the remote cursor
-    // trailing behind the pointer.
     act(() => {
       vi.setSystemTime(new Date('2026-01-01T00:00:00.060Z'));
     });
@@ -821,9 +788,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('throttles viewport updates to one per 100ms', async () => {
-    // Regression: pan and zoom fire continuously during a gesture. The viewport
-    // window is wider than the cursor's because a viewport update is a whole-scene
-    // message, so the tolerance is coarser.
     const { result, socket } = await connected();
 
     act(() => result.current.broadcastViewport(5, 6, 1.5));
@@ -845,10 +809,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('sends lock, unlock and heartbeat for an element', async () => {
-    // Regression: these three are how a collaborator claims an element. The lock
-    // is what stops two people dragging the same shape, so each must reach the
-    // server with the right element id — and the heartbeat keeps the claim alive
-    // against the server's expiry.
     const { result, socket } = await connected();
 
     act(() => result.current.lockElement('el-1'));
@@ -863,9 +823,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('sends follow and unfollow with the target user', async () => {
-    // Regression: following mirrors another user's viewport. The local ref must be
-    // cleared on unfollow, or a re-follow of the same user after an intervening
-    // follow of someone else would be skipped as a no-op.
     const { result, socket } = await connected();
 
     act(() => result.current.followUser('peer-9'));
@@ -878,15 +835,11 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('caps and trims the display name', async () => {
-    // Regression: the display name is shown in a collaborator avatar and sent on
-    // every cursor move. Untrimmed it renders with stray padding; uncapped, a long
-    // name overflows the avatar and inflates every message.
     const { result, socket } = await connected({
       displayName: '   A very long collaborator name that will not fit in an avatar   ',
     });
 
     act(() => result.current.broadcastCursor(1, 1));
-    // Past the throttle from the setup call, so force a send.
     act(() => {
       vi.setSystemTime(new Date('2026-01-01T00:00:01.000Z'));
     });
@@ -896,15 +849,10 @@ describe('useCollaboration throttling, locks and teardown', () => {
     const name = String(move.userName);
     const trimmedInput = 'A very long collaborator name that will not fit in an avatar';
 
-    // Asserted as a property, not a hand-counted literal: the cap is 50 and the
-    // value must be a prefix of the trimmed input. Writing the expected slice out
-    // by hand is how this assertion first got a 55-character "expected" string.
     expect(trimmedInput.length).toBeGreaterThan(50);
     expect(name).toHaveLength(50);
     expect(trimmedInput.startsWith(name)).toBe(true);
 
-    // Leading padding is gone — that is the half of the trim worth asserting,
-    // since the raw option value starts with three spaces.
     expect(name.startsWith(' ')).toBe(false);
     expect(name).toMatch(/^A/);
   });
@@ -930,14 +878,9 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('reconnects immediately when the browser reports it is back online', async () => {
-    // Regression: the `online` handler resets the backoff and reconnects at once.
-    // Without the reset a user who briefly lost connectivity waits out the full
-    // exponential backoff — tens of seconds by the time a few attempts have
-    // accumulated — staring at a canvas that looks connected but is not.
     const { socket } = await connected();
     const afterFirst = MockWebSocket.instances.length;
 
-    // The socket has dropped, as it would on a network blip.
     act(() => socket.close(1006));
     await act(async () => {
       await Promise.resolve();
@@ -955,10 +898,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('does not open a second socket when `online` fires on a live connection', async () => {
-    // The control for the test above. A browser fires `online` on any interface
-    // coming up, including one that was never the reason the socket dropped. A
-    // handler that connected unconditionally would open a duplicate socket, and
-    // the room would then see the user twice.
     await connected();
     const before = MockWebSocket.instances.length;
 
@@ -974,9 +913,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('does not reconnect on `online` after an explicit disconnect', async () => {
-    // Regression: `shouldReconnectRef` gates the handler. A user who pressed
-    // disconnect and then had their network blip would be silently rejoined by
-    // this path, with no user action.
     const { result } = await connected();
     act(() => result.current.disconnect());
     const before = MockWebSocket.instances.length;
@@ -984,9 +920,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
     act(() => {
       window.dispatchEvent(new Event('online'));
     });
-    // `connect` awaits the ticket before constructing the socket, so a short
-    // microtask drain is not enough to observe a socket that should never appear.
-    // Two ticks passed with the guard removed, which is why this needed checking.
     for (let turn = 0; turn < 8; turn += 1) {
       await act(async () => {
         await Promise.resolve();
@@ -997,11 +930,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('queues a broadcast made while disconnected and replays it after the sync', async () => {
-    // Regression: a broadcast issued while the socket is down used to be dropped,
-    // so an edit made during a blip silently vanished from the room — the user saw
-    // it on their own canvas and assumed everyone else did too. The queue is
-    // bounded by `OFFLINE_QUEUE_MAX`, which is what stops a long outage from
-    // growing it without limit.
     const { result } = await connected();
     const first = MockWebSocket.instances[0]!;
 
@@ -1010,13 +938,11 @@ describe('useCollaboration throttling, locks and teardown', () => {
       await Promise.resolve();
     });
 
-    // Queued, not sent: the socket is closed.
     act(() => result.current.broadcastElements([element(2)]));
     const queuedWhileDown = first.sent.filter(
       raw => JSON.parse(raw).type === 'element-broadcast'
     ).length;
 
-    // The room comes back and completes its sync.
     await act(async () => {
       vi.advanceTimersByTime(1000);
     });
@@ -1032,7 +958,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
       await Promise.resolve();
     });
 
-    // After the sync the queue drains, so the edit is not lost.
     const replayed = second.sent
       .map(raw => JSON.parse(raw) as Record<string, unknown>)
       .filter(m => m.type === 'element-broadcast');
@@ -1040,15 +965,8 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('drops a remote cursor that has gone stale for over 5 seconds', async () => {
-    // Regression: a cursor whose owner disconnected without a clean `leave` —
-    // a closed laptop, a crashed tab — would otherwise sit frozen at its last
-    // position forever. The collaborators view derives from `remoteCursors`, so
-    // this prune is the whole mechanism and there is no second map to fall back on.
     const { socket } = await connected();
 
-    // Received 20s apart, so one is stale and one is not. Receiving both together
-    // and asserting only one expires cannot work: the store stamps `updatedAt` on
-    // arrival, so two cursors that arrive together are always the same age.
     act(() => {
       socket.receive({ type: 'cursor-move', userId: 'peer-stale', x: 30, y: 40 });
     });
@@ -1067,16 +985,10 @@ describe('useCollaboration throttling, locks and teardown', () => {
 
     const after = useCanvasStore.getState().remoteCursors;
     expect(after.has('peer-stale')).toBe(false);
-    // And a live peer's cursor is untouched — a prune that cleared everything
-    // would make every collaborator vanish on a timer.
     expect(after.has('peer-live')).toBe(true);
   });
 
   it('tells the server it is leaving, then clears presence, on unmount', async () => {
-    // Regression: teardown must (a) say `leave` so the room can drop this user
-    // immediately instead of waiting for a heartbeat timeout, (b) close the socket,
-    // and (c) clear remote users and cursors. Skipping (c) leaves ghost avatars in
-    // the toolbar after navigating away and back — the store is process-global.
     const { socket, unmount } = await connected();
 
     expect(socket.sent.length).toBeGreaterThanOrEqual(0);
@@ -1087,9 +999,6 @@ describe('useCollaboration throttling, locks and teardown', () => {
   });
 
   it('does not reconnect after an explicit disconnect', async () => {
-    // Regression: `disconnect()` must set `shouldReconnectRef` false. Without it
-    // the backoff timer fires and opens a new socket, so "disconnect" silently
-    // rejoins the room the user just left.
     const { result, socket } = await connected();
 
     act(() => result.current.disconnect());

@@ -39,7 +39,7 @@ export function readShapeLibrary(storage: Storage, prefix: string): SavedShapeSe
         });
       }
     } catch {
-      // A damaged item should not prevent the account's other items from loading.
+      /* skip invalid entry */
     }
   }
   return entries.sort(

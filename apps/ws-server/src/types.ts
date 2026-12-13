@@ -7,7 +7,6 @@ export interface UserConnection {
   color: string;
   ws: WebSocket;
   isAlive: boolean;
-  /** Re-check the connection's room authorization during passive sweeps. */
   revalidate?: () => Promise<boolean>;
 }
 
@@ -33,16 +32,6 @@ export interface StoredSceneMetadata {
   appState?: Record<string, unknown>;
 }
 
-/**
- * Delete marker kept after an element is removed. Without tombstones, a
- * stale concurrent edit (or an offline replay) re-adds the id and the
- * delete silently un-happens — the element resurrects on every replica and
- * gets persisted. A tombstone carries the delete's version so the freshness
- * fence can reject older writes while still accepting genuinely newer ones,
- * mirroring Excalidraw's `isDeleted` + `DELETED_ELEMENT_TIMEOUT` (1 day).
- * Memory-only: a restart loses them, same as all other room state
- * (single-instance caveat).
- */
 export interface Tombstone {
   id: string;
   version: number;
@@ -59,16 +48,10 @@ export interface RoomState {
   loadingPromise?: Promise<Map<string, DriplElement>>;
   saving: boolean;
   recordType?: 'file' | 'canvasRoom';
-  /** Database version used as an optimistic persistence fence. */
   lastPersistedUpdatedAt?: Date;
   dirty: boolean;
-  /** Delete markers; see Tombstone. Lazily created by the scene-mutation
-   * helpers so hand-built rooms (tests) without one still work. */
   tombstones: Map<string, Tombstone>;
-  /** Cached scene envelope (encrypted share payload, app state) read at load time.
-   * Reused on save so each debounced write costs one UPDATE, not a read+write. */
   storedMetadata?: StoredSceneMetadata;
-  /** Monotonic mutation generation used to prevent an in-flight save from clearing newer work. */
   mutationVersion: number;
   recentMsgIds: Set<string>;
   elementLocks: Map<string, ElementLock>;

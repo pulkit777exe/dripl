@@ -9,18 +9,6 @@ import { shouldAcceptElement } from '@dripl/common/reconciliation';
 import type { RoomState } from './types';
 import { isSupersededByTombstone } from './tombstones';
 
-/**
- * Single home for the scene-mutation primitives. Previously `toDriplElement`,
- * `acceptElement`, and `wouldExceedSceneCapacity` lived in `index.ts` while
- * eight near-identical parse→fence→store loops were spread across the dispatch
- * switch and the remote fan-in path, and two verbatim `clientMsgId` dedup
- * rings were hand-copied into `scene-update` and `scene-delta`.
- *
- * The shared helpers below are behavior-preserving by construction:
- * `shouldAcceptElement(incoming, undefined)` returns `true`, so the
- * unconditional fence in `acceptElement` accepts exactly the set that the old
- * `if (existing && !shouldAcceptElement(...)) continue` loops accepted.
- */
 
 export function toDriplElement(el: unknown): DriplElement {
   const parsed = DriplElementSchema.safeParse(el);
@@ -38,8 +26,6 @@ export function acceptElement(room: RoomState, raw: unknown): DriplElement | nul
     return null;
   }
 
-  // A live tombstone is a delete with a version: stale writes lose to it
-  // (no resurrection), genuinely newer writes clear it (legitimate revive).
   if (isSupersededByTombstone(room, element)) return null;
 
   const existing = room.elements.get(element.id);
@@ -60,20 +46,10 @@ export function wouldExceedSceneCapacity(room: RoomState, values: unknown[]): bo
   return room.elements.size + newIds.size > MAX_ELEMENTS_PER_SCENE;
 }
 
-/** The single capacity message. Six switch sites previously emitted two
- * different strings for this condition; no client matches on the text. */
 export function sceneCapacityMessage(): string {
   return `Scene is at capacity (${MAX_ELEMENTS_PER_SCENE} elements max)`;
 }
 
-/**
- * Fence→store over already-validated elements. The dispatch prologue runs the
- * full `messageSchema` parse before any handler executes, so handler inputs
- * are proven `DriplElement`s and re-parsing each one would double the Zod
- * cost on the hottest path (a 1000-element delta parses 2000 times). The
- * Redis fan-out path is a separate trust boundary and uses acceptAllParsed
- * (independent parse, same fence) instead.
- */
 export function acceptValidated(
   room: RoomState,
   values: DriplElement[],
@@ -93,14 +69,6 @@ export function acceptValidated(
   return into;
 }
 
-/**
- * Single-element form of acceptValidated: capacity → tombstone → freshness →
- * store, in exactly the order the socket handlers historically applied inline.
- * Every local single-element admission (add, update, element-update
- * singleton) funnels through here so the fence order exists once. Returns
- * 'capacity' when the scene is full (caller sends the capacity error),
- * 'rejected' for tombstone/freshness drops, 'accepted' after storing.
- */
 export type SingleAcceptResult = 'accepted' | 'capacity' | 'rejected';
 
 export function acceptSingleValidated(room: RoomState, element: DriplElement): SingleAcceptResult {
@@ -112,14 +80,6 @@ export function acceptSingleValidated(room: RoomState, element: DriplElement): S
   return 'accepted';
 }
 
-/**
- * Parse→fence→store batch for the Redis fan-out trust boundary.
- * Cross-process payloads validate independently (see acceptValidated for the
- * local-socket rationale); every element still passes the tombstone fence
- * via acceptElement. Whole-array capacity pre-check preserved from the loop
- * this replaces: an over-capacity remote batch is dropped wholesale rather
- * than partially applied.
- */
 export function acceptAllParsed(
   room: RoomState,
   values: unknown,
@@ -133,13 +93,6 @@ export function acceptAllParsed(
   return into;
 }
 
-/**
- * Admission for move-only deltas: each entry resolves against the room's copy
- * and runs the same tombstone→freshness funnel as a full record, then stores
- * the merged element. Unknown ids are dropped (the sender's healing tick
- * re-baselines a receiver that missed the full record). Returns the accepted
- * entries in their compact form for relay.
- */
 export function acceptMovedElements(room: RoomState, moves: unknown): MovedElement[] {
   if (!Array.isArray(moves)) return [];
   const accepted: MovedElement[] = [];
@@ -164,10 +117,6 @@ export function acceptMovedElements(room: RoomState, moves: unknown): MovedEleme
   return accepted;
 }
 
-/**
- * Shared `clientMsgId` dedup ring. Returns `true` when the id was already
- * seen (caller acks and stops), `false` when it is new (caller proceeds).
- */
 export function noteClientMsgId(room: RoomState, clientMsgId: string | undefined): boolean {
   if (!clientMsgId) return false;
   if (room.recentMsgIds.has(clientMsgId)) return true;

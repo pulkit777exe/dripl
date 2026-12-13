@@ -41,14 +41,11 @@ describe('filesystem image store', () => {
 
     await store.delete(KEY);
     expect(await store.get(KEY)).toBeNull();
-    // A retry after an interrupted revoke must reach the same end state.
     await expect(store.delete(KEY)).resolves.toBeUndefined();
   });
 
   it('surfaces a delete I/O failure as a typed error', async () => {
     await mkdir(directory, { recursive: true });
-    // A directory at the object path cannot be unlinked, which is a real store
-    // failure rather than the absent-object case above.
     await mkdir(join(directory, KEY));
     const store = createFilesystemImageStore(directory);
 
@@ -109,13 +106,11 @@ describe('filesystem image store', () => {
       await expect(store.delete(key)).rejects.toBeInstanceOf(InvalidImageKeyError);
     }
 
-    // No directory was created, so nothing reached disk at all.
     expect(existsSync(directory)).toBe(false);
     expect(await readdir(root)).toEqual(['secret.png']);
   });
 
   it('surfaces a local I/O failure as a typed error', async () => {
-    // A path whose parent is a regular file cannot be created.
     const blocked = join(root, 'file');
     await writeFile(blocked, 'x');
     const store = createFilesystemImageStore(join(blocked, 'images'));
@@ -128,8 +123,6 @@ describe('filesystem image store', () => {
   });
 
   it('wraps no driver-specific text into the key validation message', async () => {
-    // The route matches on this message for its 400, so it is part of the
-    // response contract rather than an implementation detail.
     await expect(createFilesystemImageStore(directory).get('nope')).rejects.toThrow(
       'Invalid image id'
     );
@@ -174,7 +167,6 @@ describe('the image key grammar', () => {
   });
 
   it('cannot be escaped by an absolute path', async () => {
-    // The store always resolves inside its configured directory.
     const root = await mkdtemp(join(tmpdir(), 'dripl-fs-abs-'));
     try {
       const store = createFilesystemImageStore(join(root, 'images'));

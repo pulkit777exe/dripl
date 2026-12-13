@@ -99,23 +99,18 @@ describe('StaticCanvas RAF loop', () => {
       <StaticCanvas elements={initialElements} viewport={viewport()} theme="light" />
     );
 
-    // Frame 1: initial render — isDirty = true → renderStaticScene called
     vi.advanceTimersToNextFrame();
     expect(renderStaticScene).toHaveBeenCalledTimes(1);
 
-    // Frame 2: nothing changed — isDirty = false → renderStaticScene NOT called
     vi.advanceTimersToNextFrame();
     expect(renderStaticScene).toHaveBeenCalledTimes(1);
 
-    // Simulate adding a new element (like commitDraft does)
     const updatedElements = [...initialElements, createElement('el-2')];
     rerender(<StaticCanvas elements={updatedElements} viewport={viewport()} theme="light" />);
 
-    // Frame 3: elements changed → isDirty = true → renderStaticScene called
     vi.advanceTimersToNextFrame();
     expect(renderStaticScene).toHaveBeenCalledTimes(2);
 
-    // Verify the last call received the updated elements
     const lastCall = (renderStaticScene as ReturnType<typeof vi.fn>).mock.lastCall;
     expect(lastCall?.[1]).toHaveLength(2);
   });

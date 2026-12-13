@@ -93,7 +93,6 @@ describe('advanceToolState', () => {
       type: 'rectangle',
       state: { currentPoint: { x: 30, y: 40 }, shiftKey: true },
     });
-    // Start is preserved.
     expect(next.state).toMatchObject({ startPoint: { x: 0, y: 0 } });
   });
 
@@ -108,7 +107,6 @@ describe('advanceToolState', () => {
     const moved = advanceToolState(arrow!, { x: 10, y: 1 }, { shiftKey: true });
     expect(moved.type).toBe('arrow');
     if (moved.type === 'arrow') {
-      // 15° snap of a near-horizontal drag lands back on the axis.
       expect(moved.state.points[1]!.y).toBeCloseTo(0, 6);
     }
 
@@ -278,12 +276,10 @@ describe('detectArrowBindings + bindCommittedArrow', () => {
       boundElements?: Array<{ id: string }>;
     };
     if (detected.startMatch || detected.endMatch) {
-      // A bound endpoint is recorded on the shape for drag-following.
       expect(boundShape?.boundElements?.some(b => b.id === 'arrow-1')).toBe(true);
       const match = detected.startMatch ?? detected.endMatch;
       expect(match?.binding.elementId).toBe('shape');
     } else {
-      // Nothing in range: the scene passes through untouched.
       expect(next).toHaveLength(2);
       expect(boundShape?.boundElements ?? []).toEqual([]);
     }

@@ -1,19 +1,3 @@
-/**
- * Dist-free boot proof for the Redis-absent path.
- *
- * `pnpm dev` boots ws-server from source with every `dist/` deleted in the tree
- * and with `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` blanked. Blanking
- * them matters: `pnpm dev` runs `dotenv -e ../../.env`, and the repo `.env`
- * carries real Upstash credentials, so without an explicit empty value the
- * "no Redis" configuration cannot be reached at all.
- *
- * It then opens a real WebSocket, joins a real room, and asserts the room is
- * served — the requirement is not merely "the process starts", it is "rooms
- * still run in memory". `/health` is checked separately because that is the
- * endpoint an orchestrator uses to decide the instance is up.
- *
- * Usage: node scripts/boot-without-redis.mjs [wsPort]
- */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import path from 'node:path';
@@ -57,8 +41,6 @@ async function startTicketStub() {
 }
 
 await ensurePostgres();
-// Redis is deliberately not started and not referenced here: this proof is
-// about the configuration where it is absent.
 
 const stub = await startTicketStub();
 psql(
@@ -73,9 +55,6 @@ const dev = spawn('pnpm', ['dev'], {
   cwd: APP_DIR,
   env: {
     ...process.env,
-    // The repo `.env` sets NODE_ENV=production, which makes `env.ts` demand
-    // 32-character secrets. `dotenv` never overrides a key that is already
-    // present, so this is what makes the development posture explicit.
     NODE_ENV: 'development',
     WS_PORT: String(WS_PORT),
     PORT: String(WS_PORT),
@@ -85,9 +64,6 @@ const dev = spawn('pnpm', ['dev'], {
     HTTP_SERVER_URL: `http://127.0.0.1:${TICKET_PORT}`,
     FRONTEND_URL: 'http://localhost:3000',
     NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
-    // Set (to empty) rather than unset: `dotenv -e ../../.env` runs as part of
-    // `pnpm dev` and would otherwise re-inject the repo's real credentials.
-    // dotenv never overrides a key that is already present.
     UPSTASH_REDIS_REST_URL: '',
     UPSTASH_REDIS_REST_TOKEN: '',
     WS_ROOM_OWNERSHIP: '',
@@ -141,7 +117,6 @@ try {
     JSON.stringify(received).slice(0, 200)
   );
 
-  // The decisive assertion for this configuration: ownership never engaged.
   const ownershipEvents = logs.join('').match(/room_ownership_[a-z_]+/g) ?? [];
   check(
     'no room-ownership lease was ever taken',

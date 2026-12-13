@@ -66,10 +66,6 @@ describe('viewportUpdateHandler', () => {
     vi.clearAllMocks();
   });
 
-  // `Handler.apply` is `void | Promise<void>` because the dispatcher awaits
-  // every handler, so an un-awaited call in a test is a genuinely floating
-  // promise. These handlers are synchronous today; awaiting keeps these tests
-  // honest if that changes.
   it('stores the viewport and notifies followers only', async () => {
     const ctx = makeCtx();
     const followerWs = { readyState: 1 } as unknown as WebSocket;

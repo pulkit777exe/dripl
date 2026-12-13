@@ -4,21 +4,6 @@ import net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { WebSocket } from 'ws';
 
-/**
- * A peer must not be able to kill this process with one packet.
- *
- * `ws` reports a frame it cannot parse by emitting `'error'` on the socket
- * (`receiverOnError`). `WebSocket` is an `EventEmitter`, and an EventEmitter
- * *throws* on an `'error'` event that has no listener — so before these
- * listeners existed, a single text frame whose payload is not valid UTF-8
- * reached `throw er; // Unhandled 'error' event` and terminated the process,
- * discarding every in-memory `RoomState` it was authoritative for.
- *
- * The socket here deliberately completes no ticket handshake: the assertion is
- * that a frame arriving before authentication cannot reach the process-level
- * throw, because the listener is attached in the `connection` handler.
- */
-
 const dbMock = {
   initializeDb: vi.fn().mockResolvedValue(undefined),
   $disconnect: vi.fn().mockResolvedValue(undefined),
@@ -53,7 +38,6 @@ vi.mock('@dripl/db', () => ({
 let port = 0;
 let stopForTests: () => Promise<void>;
 
-/** Raw client: one handshake, then an invalid-UTF8 text frame. */
 function sendInvalidUtf8Frame(targetPort: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const socket = net.connect(targetPort, '127.0.0.1', () => {
@@ -112,7 +96,6 @@ describe('socket error isolation', () => {
   });
 
   it('answers the liveness probe without touching the database', async () => {
-    // The probe a supervisor may safely restart on: process-up only.
     const response = await fetch(`http://127.0.0.1:${port}/live`);
     expect(response.status).toBe(200);
     expect((await response.json()) as { status: string }).toMatchObject({ status: 'ok' });
@@ -122,11 +105,6 @@ describe('socket error isolation', () => {
   it('survives an unparseable frame and still serves requests', async () => {
     await sendInvalidUtf8Frame(port);
 
-    // Asserting only that the process survived is not enough, and in fact is
-    // not sufficient to catch the regression: Vitest traps an unhandled
-    // `'error'` emit and reports it without failing the test, so removing the
-    // listener still produced a green run. Asserting that the listener
-    // actually fired is deterministic and fails when the listener is gone.
     expect(warnSpy).toHaveBeenCalledWith(
       expect.objectContaining({ event: 'ws_socket_error', code: 'WS_ERR_INVALID_UTF8' })
     );
@@ -135,8 +113,6 @@ describe('socket error isolation', () => {
     const live = await fetch(`http://127.0.0.1:${port}/live`);
     expect(live.status).toBe(200);
 
-    // A well-formed client handshake still works, so the bad peer took down
-    // only its own socket rather than the listener.
     const healthy = new WebSocket(`ws://127.0.0.1:${port}/`, { origin: 'http://localhost:3000' });
     const closed = once(healthy, 'close');
     healthy.on('error', () => undefined);

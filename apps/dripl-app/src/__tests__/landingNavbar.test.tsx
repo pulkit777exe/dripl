@@ -2,14 +2,6 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LandingNavbar } from '@/components/landing/LandingNavbar';
 
-/**
- * `LandingNavbar` is three `useEffect`s over one boolean: a scroll threshold that
- * restyles the bar, an Escape handler that only exists while the mobile menu is
- * open, and a body scroll lock that follows it. The interesting behaviour is all in
- * the listeners — whether they are added, whether they are removed, and whether the
- * removal matches the addition.
- */
-
 function trigger(): HTMLElement {
   return screen.getByRole('button', { name: /open menu|close menu/i });
 }
@@ -24,12 +16,10 @@ function nav(): HTMLElement {
   return screen.getByRole('navigation');
 }
 
-/** Open or close the mobile menu via its hamburger button. */
 function toggle(): void {
   fireEvent.click(trigger());
 }
 
-/** Drive a window scroll to an absolute offset and fire the event the page listens for. */
 function scrollTo(y: number): void {
   Object.defineProperty(window, 'scrollY', { value: y, configurable: true, writable: true });
   fireEvent.scroll(window);
@@ -60,8 +50,6 @@ describe('LandingNavbar — scroll threshold', () => {
   });
 
   it('treats exactly 8px as not scrolled and 9px as scrolled', () => {
-    // The source says `window.scrollY > 8`. The boundary is the whole claim, so it is
-    // pinned on both sides rather than tested at an arbitrary large offset.
     render(<LandingNavbar />);
 
     scrollTo(8);
@@ -81,7 +69,6 @@ describe('LandingNavbar — scroll threshold', () => {
   });
 
   it('adds exactly one scroll listener and removes that same handler on unmount', () => {
-    // Both spies go up before render, or the render-time registration is missed.
     const add = vi.spyOn(window, 'addEventListener');
     const remove = vi.spyOn(window, 'removeEventListener');
 
@@ -90,16 +77,11 @@ describe('LandingNavbar — scroll threshold', () => {
     const scrollAdds = add.mock.calls.filter(([type]) => type === 'scroll');
     expect(scrollAdds).toHaveLength(1);
     const handler = scrollAdds[0]![1] as EventListener;
-    // Registered passive, so the handler cannot block scrolling — that is the point
-    // of the option and it is observable here.
     expect(scrollAdds[0]![2]).toMatchObject({ passive: true });
 
     unmount();
 
     const scrollRemoves = remove.mock.calls.filter(([type]) => type === 'scroll');
-    // Matched on handler identity, not merely on event name: `removeEventListener`
-    // ignores an unrelated function, so asserting the count alone would pass even if
-    // the wrong handler were removed and the real one leaked.
     expect(scrollRemoves.some(([, fn]) => fn === handler)).toBe(true);
   });
 
@@ -156,7 +138,6 @@ describe('LandingNavbar — mobile menu', () => {
   it('marks the collapsed panel aria-hidden and inert, and clears both when open', () => {
     render(<LandingNavbar />);
     expect(panel().getAttribute('aria-hidden')).toBe('true');
-    // React renders `inert={false}` by omitting the attribute entirely.
     expect(panel().hasAttribute('inert')).toBe(true);
 
     toggle();
@@ -173,9 +154,6 @@ describe('LandingNavbar — mobile menu', () => {
     render(<LandingNavbar />);
     toggle();
 
-    // The third close handler on the panel: FAQ and Sign in are covered above, and
-    // this is the `Get started free` link. Each is a separate `onClick` in the source,
-    // so each needs its own assertion.
     const signUp = Array.from(panel().querySelectorAll('a')).find(
       a => a.getAttribute('href') === '/signup'
     );
@@ -190,8 +168,6 @@ describe('LandingNavbar — mobile menu', () => {
     toggle();
     expect(trigger().getAttribute('aria-expanded')).toBe('true');
 
-    // The mobile links are inside the collapsed panel, so scope to it rather than
-    // matching the desktop set that carries the same hrefs.
     const mobileFaq = Array.from(panel().querySelectorAll('a')).find(a => a.textContent === 'FAQ');
     if (!mobileFaq) throw new Error('mobile FAQ link not found');
     fireEvent.click(mobileFaq);
@@ -225,8 +201,6 @@ describe('LandingNavbar — Escape', () => {
     const add = vi.spyOn(window, 'addEventListener');
     render(<LandingNavbar />);
 
-    // The effect returns early when closed. A listener added unconditionally would
-    // cost a window-level handler on every landing-page visitor for no reason.
     const keydown = add.mock.calls.filter(([type]) => type === 'keydown');
     expect(keydown).toHaveLength(0);
   });
@@ -245,7 +219,7 @@ describe('LandingNavbar — Escape', () => {
     toggle();
     remove.mockClear();
 
-    toggle(); // close
+    toggle();
     const keydown = remove.mock.calls.filter(([type]) => type === 'keydown');
     expect(keydown).toHaveLength(1);
   });
@@ -325,14 +299,10 @@ describe('LandingNavbar — links', () => {
     const hrefs = ['#features', '#how', '#faq'];
 
     for (const href of hrefs) {
-      // Counted by href rather than by accessible name: a link's accessible name is
-      // its text ("FAQ"), not its target, so a name-based query here would be
-      // asserting the wrong thing.
       const matches = container.querySelectorAll(`a[href="${href}"]`);
       expect(matches.length).toBe(2);
     }
 
-    // One of the two is inside the collapsible panel; the other is the desktop set.
     for (const href of hrefs) {
       const [first, second] = Array.from(container.querySelectorAll(`a[href="${href}"]`));
       expect(panel().contains(first!)).toBe(false);

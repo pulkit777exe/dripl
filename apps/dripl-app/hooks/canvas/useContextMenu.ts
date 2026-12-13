@@ -18,12 +18,6 @@ export interface ContextMenuState {
   elementId: string;
 }
 
-/**
- * Canvas context-menu state.
- *
- * Extracted verbatim from RoughCanvas: opening selects the hit element when
- * it is not already selected, and entering read-only mode dismisses the menu.
- */
 export function useContextMenu({
   readOnly,
   viewport,

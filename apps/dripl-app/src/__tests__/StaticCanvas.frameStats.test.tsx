@@ -27,11 +27,6 @@ class MockResizeObserver {
   });
 }
 
-/**
- * The frame-stats and invalidate counters are read from the real module's shape,
- * but the scene draw itself is stubbed: this suite is about the bookkeeping
- * `StaticCanvas` does *around* a frame, not about what the frame draws.
- */
 const statHooks = vi.hoisted(() => ({
   invalidateCalls: 0,
   bitmapCache: { entries: 0, trackedBytes: 0 },
@@ -52,7 +47,6 @@ import { renderStaticScene } from '@dripl/element/staticScene';
 
 type StaticCanvasProps = ComponentProps<typeof StaticCanvas>;
 type Viewport = StaticCanvasProps['viewport'];
-/** The fourth argument `renderStaticScene` receives -- this component's own options. */
 type SceneConfig = Parameters<typeof renderStaticScene>[3];
 type DrawViewport = Parameters<typeof renderStaticScene>[2];
 
@@ -93,14 +87,12 @@ function frameStats(overrides: Partial<StaticSceneFrameStats> = {}): StaticScene
   };
 }
 
-/** Run the pending RAF frame so `renderStaticScene` is invoked once. */
 function drawFrame() {
   act(() => {
     vi.advanceTimersToNextFrame();
   });
 }
 
-/** Run any RAF frames the component scheduled, without asserting how many. */
 function drainFrames() {
   act(() => {
     vi.advanceTimersToNextFrame();
@@ -108,7 +100,6 @@ function drainFrames() {
   });
 }
 
-/** The config object handed to the draw call on the most recent frame. */
 function lastConfig(): SceneConfig {
   const call = draw.mock.calls.at(-1);
   if (!call) throw new Error('renderStaticScene was never called');
@@ -171,10 +162,6 @@ afterEach(() => {
 });
 
 describe('StaticCanvas frame statistics', () => {
-  // Regression: `handleFrameStats` is reachable only through the `onFrameStats`
-  // callback this component hands to the draw. If that wiring were dropped,
-  // `deferredRef` would never be consulted and a frame that deferred bitmaps
-  // would never get its follow-up frame -- and nothing else would notice.
   it('records a frame on the window once the draw reports one', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
     drawFrame();
@@ -186,9 +173,6 @@ describe('StaticCanvas frame statistics', () => {
     expect(perfWindow.__driplStaticFrames?.[0]).toMatchObject({ candidates: 3, elementsDrawn: 3 });
   });
 
-  // Regression: the published counters are the *live* module values read at
-  // publish time. Reading once and caching would leave a developer inspecting
-  // `__driplInvalidateCalls` watching a number that never moves.
   it('publishes the live invalidate count, the reset hook and the bitmap totals', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
     drawFrame();
@@ -200,20 +184,14 @@ describe('StaticCanvas frame statistics', () => {
     expect(statHooks.getInvalidateCallCount).toHaveBeenCalled();
     expect(perfWindow.__driplInvalidateCalls).toBe(12);
     expect(perfWindow.__driplBitmapCache).toEqual({ entries: 4, trackedBytes: 2048 });
-    // The reset hook is published so a dev can zero the counter between frames.
     expect(perfWindow.__driplResetInvalidate).toBe(statHooks.resetInvalidateCallCount);
   });
 
-  // Regression: the history is a ring capped at `MAX_RECORDED_FRAMES` (300).
-  // Pushing without the trim grows an unbounded array on a long canvas session,
-  // in development, on every frame.
   it('caps the recorded history at 300 entries, discarding the oldest', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
     drawFrame();
     const config = lastConfig();
 
-    // 305 frames, tagged by index. Asserting both ends distinguishes "kept the
-    // newest 300" from "kept the oldest 300", which a length check alone cannot.
     for (let i = 0; i < 305; i += 1) {
       act(() => config.onFrameStats?.(frameStats({ candidates: i })));
     }
@@ -224,11 +202,6 @@ describe('StaticCanvas frame statistics', () => {
     expect(frames.at(-1)?.candidates).toBe(304);
   });
 
-  // Regression: a frame that deferred bitmaps schedules a follow-up frame so the
-  // deferred elements get cached ones, and stops once a frame defers nothing.
-  // Asserted as a call count on both sides -- "nothing visibly changed" is also
-  // what a leaked-then-never-fired timer looks like from outside, so the count
-  // is the only observation that distinguishes the two.
   it('schedules a follow-up frame while elements are deferred, then settles', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
     drawFrame();
@@ -238,16 +211,11 @@ describe('StaticCanvas frame statistics', () => {
     drawFrame();
     expect(draw).toHaveBeenCalledTimes(2);
 
-    // A frame that defers nothing clears the deferral: no further frame is owed.
     act(() => lastConfig().onFrameStats?.(frameStats({ bitmapsDeferred: 0 })));
     drainFrames();
     expect(draw).toHaveBeenCalledTimes(2);
   });
 
-  // Regression: the history array is mutated in place rather than replaced, so a
-  // consumer that captured the reference sees it grow. Not equivalent: replacing
-  // it per frame would make `__driplStaticFrames` a different array each time,
-  // which is what this pins.
   it('appends to one history array across successive frames', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
     drawFrame();
@@ -263,10 +231,6 @@ describe('StaticCanvas frame statistics', () => {
 });
 
 describe('StaticCanvas canvas sizing', () => {
-  // Regression: the backing store is sized from the *container* when one is
-  // supplied. Reading only the viewport leaves the canvas at the wrong
-  // resolution under a container-driven layout (the editor's flex parent), and
-  // the static layer goes blurry without any error.
   it('sizes the canvas from the container when a containerRef is supplied', () => {
     const containerRef = asContainerRef(measuredContainer(() => 640, 480));
 
@@ -283,16 +247,11 @@ describe('StaticCanvas canvas sizing', () => {
     const canvas = canvasElement();
     expect(canvas.style.width).toBe('640px');
     expect(canvas.style.height).toBe('480px');
-    // jsdom's devicePixelRatio is 1, so the backing store matches the CSS box.
     expect(canvas.width).toBe(640);
     expect(canvas.height).toBe(480);
-    // ...and the draw receives the measured box, not the viewport's.
     expect(lastDrawViewport()).toMatchObject({ width: 640, height: 480 });
   });
 
-  // Regression: with no container, sizing falls back to the viewport's own
-  // dimensions -- the export and snapshot paths render `StaticCanvas` without a
-  // container and rely on this.
   it('falls back to the viewport size when no container is supplied', () => {
     render(
       <StaticCanvas
@@ -307,16 +266,6 @@ describe('StaticCanvas canvas sizing', () => {
     expect(canvasElement().style.height).toBe('240px');
   });
 
-  // Regression: `Math.max(1, ...)` keeps a `0 x 0` backing store out of the
-  // canvas -- a zero-width canvas reports `getContext('2d') === null` in every
-  // browser, so the whole static layer would silently stop drawing.
-  //
-  // Reachability note: the `resize` closure reads
-  // `container?.offsetWidth || viewport.width || window.innerWidth`, and all three
-  // of those fall through a zero to the next, so the clamp only fires when every
-  // source is zero at once. `window.innerWidth` cannot be 0 in a browser, which
-  // makes the clamp defensive rather than load-bearing today; the test stubs all
-  // three so the clamp's value is pinned rather than left unconstrained.
   it('clamps a zero-sized container to a 1x1 canvas', () => {
     vi.stubGlobal('innerWidth', 0);
     vi.stubGlobal('innerHeight', 0);
@@ -340,10 +289,6 @@ describe('StaticCanvas canvas sizing', () => {
     expect(lastDrawViewport()).toMatchObject({ width: 1, height: 1 });
   });
 
-  // Regression: a zero *container* alone does not reach the clamp -- `offsetWidth`
-  // of 0 falls through to the viewport, which is the intended fallback chain.
-  // Asserted separately so the clamp test above cannot pass merely because the
-  // fallback returned a non-zero viewport.
   it('falls through a zero container measurement to the viewport', () => {
     const containerRef = asContainerRef(measuredContainer(() => 0, 0));
 
@@ -361,9 +306,6 @@ describe('StaticCanvas canvas sizing', () => {
     expect(canvasElement().style.height).toBe('100px');
   });
 
-  // Regression: the container is observed with a `ResizeObserver`, so a layout
-  // change that never fires a window `resize` -- a sidebar collapsing, say --
-  // still re-sizes the canvas.
   it('observes the container with a ResizeObserver', () => {
     const containerRef = asContainerRef(measuredContainer(() => 500, 400));
 
@@ -383,17 +325,6 @@ describe('StaticCanvas canvas sizing', () => {
     expect(MockResizeObserver.instances[0]?.observed[0]).toBe(containerRef.current);
   });
 
-  // Regression: teardown must remove *the very function it registered*. A
-  // surviving listener still holds `container`, `viewport` and `markDirty` alive
-  // and still runs `resize` on every window resize, resizing a detached canvas
-  // and scheduling a frame for it forever.
-  //
-  // Counting frames is not enough here: `renderFrame`'s own `if (!canvas) return`
-  // guard hides the leak behind a downstream check (that guard is pinned
-  // separately below). So the observable is listener *identity* -- the function
-  // handed to `removeEventListener` must be the one handed to
-  // `addEventListener`. Both spies are installed before the render, per the
-  // ordering trap.
   it('removes the exact resize listener it registered, on unmount', () => {
     const containerRef = asContainerRef(measuredContainer(() => 500, 400));
     const addSpy = vi.spyOn(window, 'addEventListener');
@@ -415,14 +346,9 @@ describe('StaticCanvas canvas sizing', () => {
 
     const removed = removeSpy.mock.calls.filter(([type]) => type === 'resize');
     expect(removed).toHaveLength(1);
-    // Identity, not just the count: removing some *other* resize listener leaves
-    // this one attached, and a count-only assertion cannot see that.
     expect(removed[0]?.[1]).toBe(registered?.[1]);
   });
 
-  // Regression: the window `resize` listener drives the same `resize` closure,
-  // so a viewport change both re-sizes and redraws. The draw count is what
-  // proves the listener did the work rather than merely running.
   it('re-sizes and redraws on a window resize', () => {
     let width = 500;
     const containerRef = asContainerRef(measuredContainer(() => width, 400));
@@ -448,11 +374,6 @@ describe('StaticCanvas canvas sizing', () => {
     expect(draw).toHaveBeenCalledTimes(2);
   });
 
-  // Regression: teardown must detach both the window listener and the observer.
-  // A leaked observer keeps a detached container alive and keeps calling
-  // `markDirty`, which schedules RAF frames against an unmounted canvas. The
-  // post-unmount draw count is the observable part: a surviving listener would
-  // schedule a frame that a downstream guard might silently swallow.
   it('disconnects the observer and stops redrawing after unmount', () => {
     const containerRef = asContainerRef(measuredContainer(() => 500, 400));
 
@@ -480,34 +401,14 @@ describe('StaticCanvas canvas sizing', () => {
 });
 
 describe('StaticCanvas surface styling', () => {
-  // Regression: the canvas is `pointer-events-none` twice over -- in the class
-  // and in the inline style -- and the inline style is what wins in the DOM.
-  // These are two separate declarations of the same invariant, and the teardown
-  // leak above is only visible because the *style* keeps the surface inert; if
-  // either were dropped the static layer would swallow pointer events aimed at
-  // the interactive canvas stacked above it.
   it('keeps the surface inert to pointer events via class and style', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
 
     const canvas = canvasElement();
-    // The exact string, not a membership check: `canvas-surface` is this
-    // component's own class hook for the canvas CSS, and `pointer-events-none` is
-    // the Tailwind half of the same invariant. Dropping either leaves the static
-    // layer swallowing pointer events aimed at the canvas above it, and a
-    // `toHaveClass('canvas-surface')` assertion passes for both.
     expect(canvas.className).toBe('canvas-surface pointer-events-none');
     expect(canvas.style.pointerEvents).toBe('none');
   });
 
-  // Regression: the layer is positioned absolutely at the origin and pinned at
-  // `zIndex: 1` so the interactive canvas sits above it. `imageRendering` is left at
-  // `auto` — the CSS default — deliberately: the backing store is scaled by DPR, and
-  // nearest-neighbour (`crisp-edges`) pixelates the hand-drawn strokes, which is the
-  // opposite of the aesthetic this product is built around (ADR-006). Asserted so the
-  // value cannot be flipped to `crisp-edges` unnoticed. `width`/`height` are asserted
-  // in the sizing block instead: the resize effect overwrites them with measured pixels
-  // immediately after mount, so reading `'100%'` here would assert the React prop and
-  // not the DOM.
   it('pins the layer stacking and positioning, and leaves smoothing on', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
 
@@ -519,10 +420,6 @@ describe('StaticCanvas surface styling', () => {
     expect(canvas.style.imageRendering).toBe('auto');
   });
 
-  // Regression: `touchAction: none` is what stops a touch drag on the canvas from
-  // being interpreted as a scroll by the browser, which would pan the page
-  // instead of drawing. It is declared here in the style object rather than
-  // inherited, and jsdom is the only place it can be read back.
   it('disables touch gestures on the surface', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
 
@@ -531,15 +428,6 @@ describe('StaticCanvas surface styling', () => {
 });
 
 describe('StaticCanvas draw guards', () => {
-  // Regression: `renderFrame` runs from a RAF callback that can outlive the
-  // component -- an image that finishes decoding after the canvas is gone, or a
-  // resize queued in the same tick as a route change. The `canvasRef.current`
-  // guard is what stops that frame from handing a detached canvas (or `null`) to
-  // `renderStaticScene`, which would throw inside the render loop.
-  //
-  // Reached through `onAssetLoad`, which calls `markDirtyRef.current()` -- the
-  // indirection that survives unmount. Asserted as a call count on the draw,
-  // because "no error was thrown" is not an observation.
   it('skips the draw when a retained callback fires after unmount', () => {
     const { unmount } = render(
       <StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />
@@ -558,10 +446,6 @@ describe('StaticCanvas draw guards', () => {
 });
 
 describe('StaticCanvas draw configuration', () => {
-  // Regression: the defaults (`gridEnabled=false`, `gridSize=20`,
-  // `shouldCacheIgnoreZoom=false`) live in this component's parameter
-  // destructuring, not in the renderer. Changing them here silently changes the
-  // grid pitch the app draws at.
   it('applies the documented defaults for the optional props', () => {
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);
     drawFrame();
@@ -574,10 +458,6 @@ describe('StaticCanvas draw configuration', () => {
     });
   });
 
-  // Regression: every optional prop reaches the draw config verbatim. The draw
-  // callback is stable across renders and reads from `propsRef`, so a prop left
-  // out of that ref would be read from a stale object forever -- not merely
-  // dropped once.
   it('forwards the explicit overrides into the draw config', () => {
     render(
       <StaticCanvas
@@ -602,9 +482,6 @@ describe('StaticCanvas draw configuration', () => {
     expect(lastDrawViewport()).toMatchObject({ x: 12, y: 34, zoom: 2.5 });
   });
 
-  // Regression: the device pixel ratio is read from `window` at resize time and
-  // forwarded as `dpr`. Hard-coding 1 blurs the static layer on any retina
-  // display.
   it('forwards the device pixel ratio into the draw config', () => {
     vi.stubGlobal('devicePixelRatio', 2);
     render(<StaticCanvas elements={[createElement('el-1')]} viewport={viewport()} theme="light" />);

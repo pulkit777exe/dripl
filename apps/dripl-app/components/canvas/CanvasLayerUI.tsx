@@ -102,12 +102,6 @@ export interface CanvasLayerUIHandlers {
   onCloseContextMenu: () => void;
 }
 
-/**
- * The editor's UI layer. This is deliberately presentation-only: it owns
- * transient UI visibility, while `RoughCanvas` owns scene, interaction and
- * collaboration wiring. Keeping this boundary mirrors Excalidraw's LayerUI
- * and prevents canvas mechanics from leaking into modal/overlay markup.
- */
 export interface CanvasLayerUIProps {
   scene: CanvasLayerUIScene;
   view: CanvasLayerUIView;

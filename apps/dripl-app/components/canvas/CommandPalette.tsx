@@ -55,7 +55,6 @@ export function CommandPalette() {
   const commands = useMemo(
     () =>
       buildCommands({
-        // Matches the historical default: an unresolved theme behaves as light.
         theme: theme ?? 'light',
         setTheme,
         zoom,

@@ -1,28 +1,3 @@
-/**
- * In-memory stand-in for the slice of Prisma Client that http-server's
- * services actually call.
- *
- * WHY THIS EXISTS INSTEAD OF `vi.fn()` STUBS
- *
- * An authorisation test is only worth anything if the database refuses to
- * return a row the caller is not entitled to. `vi.fn()` stubs cannot express
- * that: they answer whatever the test hands them, so a suite built on them
- * asserts "the handler forwarded `req.userId` to the service" and nothing more
- * — and that assertion survives a service that stops passing `userId` at all,
- * because the stub still answers 200. This fake evaluates the `where` clause
- * the service built, so if ownership is dropped from a query the row comes
- * back and the suite goes red.
- *
- * The narrower claim is asserted separately, in the tests: that the `where`
- * clause carried the caller's id at all. Both together are what "user A cannot
- * read user B's file" actually means.
- *
- * SCOPE — deliberately small, and loud about it. Only the operators and shapes
- * the services under test use are implemented; anything else throws rather than
- * quietly answering `[]`, so an unimplemented filter can never masquerade as a
- * pass.
- */
-
 export type Row = Record<string, unknown>;
 export type Where = Record<string, unknown>;
 
@@ -83,15 +58,6 @@ export interface FakeModel {
   deleteMany(args?: DeleteManyArgs): Promise<{ count: number }>;
 }
 
-/**
- * The models this fake provides, named explicitly rather than as
- * `Record<string, FakeModel>`.
- *
- * An open-ended record would also require `$transaction` and `$queryRaw` to be
- * `FakeModel`s, which they are not — the intersection could never be
- * satisfied, so `db` was not assignable to its own interface. Naming the keys
- * says what the fake actually models, which is the thing a reader wants.
- */
 export type FakeModelName =
   | 'file'
   | 'folder'
@@ -112,23 +78,11 @@ export interface FakeDb {
   reset(): void;
   rows(table: string): Row[];
   seed(table: string, row: Row): Row;
-  /**
-   * The generation currently stored for `userId`, or `null` for an unknown one.
-   *
-   * The counterpart to `loadStoredTokenVersion` in `@dripl/db`: a test that
-   * revokes and then re-presents the token needs to read the generation back off
-   * the row rather than off a return value the fake computed for itself.
-   */
   tokenVersionOf(userId: string): number | null;
 }
 
 const EPOCH = '2026-01-01T00:00:00.000Z';
 
-/**
- * `@default` values from `schema.prisma`, for columns http-server's services omit
- * on insert. Verified against a real `postgres:16` rather than read off the schema:
- * that is how the `googleAuth` gap described at `create` was found.
- */
 const COLUMN_DEFAULTS: Record<string, Row> = {
   user: { emailVerified: false, tokenVersion: 0, password: null },
   canvasRoomMember: { role: 'EDITOR' },
@@ -141,7 +95,6 @@ function unsupported(detail: string): never {
   throw new Error(`fakePrisma: unsupported query shape — ${detail}`);
 }
 
-/** Prisma stores NULL; an omitted field on a JS row means the same thing. */
 function normalise(value: unknown): unknown {
   return value === undefined ? null : value;
 }
@@ -168,8 +121,6 @@ function contains(actual: unknown, needle: unknown, caseInsensitive: boolean): b
 }
 
 function matchesOperators(actual: unknown, operators: Record<string, unknown>): boolean {
-  // `mode` qualifies `contains`; Prisma folds it into the operator rather than
-  // treating it as a filter of its own.
   const caseInsensitive = operators.mode === 'insensitive';
   const clauses = Object.entries(operators).filter(([operator]) => operator !== 'mode');
   return clauses.every(([operator, operand]) => {
@@ -196,15 +147,8 @@ function matchesOperators(actual: unknown, operators: Record<string, unknown>): 
   });
 }
 
-/** The filter operators this fake understands. Anything else is a nested shape. */
 const OPERATORS = new Set(['in', 'notIn', 'lt', 'lte', 'gt', 'gte', 'contains', 'mode']);
 
-/**
- * Prisma's compound-unique `where` — `{ roomId_userId: { roomId, userId } }` — is
- * an object-valued field whose keys are themselves columns. It is told apart
- * from an operator object by the underscore in the field name, which no filter
- * operator has.
- */
 function isCompoundWhere(field: string, condition: unknown): boolean {
   return (
     field.includes('_') &&
@@ -214,15 +158,6 @@ function isCompoundWhere(field: string, condition: unknown): boolean {
   );
 }
 
-/**
- * Prisma relation field name -> table name, from `schema.prisma`.
- *
- * A relation FIELD NAME is not the model name: `CanvasRoomMember.room` points
- * at `CanvasRoom`, and `CanvasRoom.members` at `CanvasRoomMember`. Deriving
- * the table from the field name made the fake answer `null` to a perfectly
- * valid `include`, which surfaced as a baffling assertion failure in the
- * caller rather than an honest "this fake does not model that".
- */
 const RELATION_TABLE: Record<string, string> = {
   room: 'canvasRoom',
   canvasRooms: 'canvasRoom',
@@ -234,22 +169,6 @@ const RELATION_TABLE: Record<string, string> = {
   file: 'file',
 };
 
-/**
- * The one-to-many relations, from `schema.prisma`: relation field name -> the
- * table and the foreign key that points back at the including row.
- *
- * `RELATION_TABLE` above answers the *many-to-one* direction, where the including
- * row carries the foreign key. These are the reverse, and without them the fake
- * resolved `CanvasRoom.members` through the many-to-one path -- reading
- * `row.membersId`, which no `CanvasRoom` row has, and answering `null`. That made
- * `RoomService.getRoom` throw on `room.members.some(...)`, so every route-level
- * test of `GET /api/rooms/:slug` saw a 500 and no test could reach the
- * authorisation branch it was written for.
- *
- * The failure was quiet in the worst way: a 500 is a plausible-looking assertion
- * failure, and a suite that reads as "the route errors" would have been filed as
- * an app bug rather than a gap in the harness.
- */
 const HAS_MANY_RELATIONS: Record<string, { table: string; foreignKey: string }> = {
   members: { table: 'canvasRoomMember', foreignKey: 'roomId' },
   shareLinks: { table: 'shareLink', foreignKey: 'roomId' },
@@ -262,7 +181,6 @@ function manyTableOf(field: string): string {
 }
 
 function matchesCondition(actual: unknown, condition: unknown): boolean {
-  // Prisma drops `undefined` entries from a `where` rather than matching NULL.
   if (condition === undefined) return true;
   if (condition === null) return normalise(actual) === null;
   if (condition instanceof Date || typeof condition !== 'object') return equals(actual, condition);
@@ -274,22 +192,10 @@ function matchesCondition(actual: unknown, condition: unknown): boolean {
   return matchesOperators(actual, condition as Record<string, unknown>);
 }
 
-/**
- * How a `where` clause reaches the storage this fake holds rows in.
- *
- * `matches` is module-level and needs one thing the row itself cannot answer: the
- * rows on the far side of a one-to-many relation. `RoomService.listRooms` filters
- * with `{ members: { some: { userId } } }` -- that clause *is* the authorisation
- * (it is what admits a collaborator's room), so a fake that cannot evaluate it
- * cannot test the authorisation at all. Without this context the fake threw
- * `field filter with unknown keys: some`, every `GET /api/rooms` answered 500, and
- * the suite read as though the route were broken.
- */
 export interface MatchContext {
   rowsOf(field: string, row: Row): Row[] | null;
 }
 
-/** The relation *quantifiers* Prisma allows inside a field filter on a list relation. */
 const RELATION_QUANTIFIERS = new Set(['some', 'none', 'every']);
 
 function matchesRelationFilter(
@@ -366,17 +272,6 @@ function stripUndefined(data: Row): Row {
   return result;
 }
 
-/**
- * Resolve Prisma's atomic update operators against the row being updated.
- *
- * `{ increment: n }` is rendered by Prisma as `SET "col" = "col" + n`, so the fake
- * has to do the same -- otherwise a revocation would leave the stored generation
- * where it was and every test built on one would pass for the wrong reason.
- *
- * One operator per field, and only the one that is present. Prisma rejects a spec
- * carrying more than one, so an unrecognised key is a loud error rather than a
- * silent no-op: a typo like `{ incremnet: 1 }` must not read as "nothing to do".
- */
 const UPDATE_OPERATORS = {
   increment: (current: number, operand: number): number => current + operand,
   decrement: (current: number, operand: number): number => current - operand,
@@ -450,8 +345,6 @@ function createFakeDb(): FakeDb {
       }
       return counts;
     }
-    // One-to-many first: `RELATION_TABLE` also carries `members`, and resolving it
-    // through the many-to-one path below would read a column no including row has.
     const related = relatedRowsFor(field, row);
     if (related) {
       const selector = (spec as SelectMap).select;
@@ -462,11 +355,6 @@ function createFakeDb(): FakeDb {
         project(manyTableOf(field), candidate, selector as SelectMap)
       );
     }
-    // A Prisma relation FIELD NAME is not the model name: `CanvasRoomMember.room`
-    // points at `CanvasRoom`, not at a table called `room`. Guessing made the
-    // fake return `null` for a perfectly valid include, which surfaced as a
-    // baffling assertion failure in the caller instead of an honest "I do not
-    // model this".
     const relatedTable = RELATION_TABLE[field];
     if (!relatedTable) {
       unsupported(`relation '${field}' on ${sourceTable} is not modelled by this fake`);
@@ -501,8 +389,6 @@ function createFakeDb(): FakeDb {
     return projected;
   }
 
-  // The one context every `where` evaluation in this store shares. Reads the
-  // tables live, so rows seeded or created after the module loaded are visible.
   const ctx: MatchContext = { rowsOf: relatedRowsFor };
 
   function buildModel(table: string): FakeModel {
@@ -539,21 +425,6 @@ function createFakeDb(): FakeDb {
           id: nextId(table),
           createdAt: now(),
           updatedAt: now(),
-          // Column defaults from `schema.prisma`, applied before the caller's data
-          // so an explicit value still wins.
-          //
-          // WITHOUT THESE the fake returns a row with `emailVerified` and
-          // `tokenVersion` *absent*, where PostgreSQL returns `false` and `0`. That
-          // is not cosmetic: `googleAuth` creates an account without naming either
-          // column and hands the result straight to `POST /api/auth/google`, which
-          // signs the session token from `tokenVersion`. Against the fake the field
-          // reads `undefined`, against the real database it reads `0` — so a suite
-          // built on the fake cannot tell the two apart, and a defect in either is
-          // invisible until it reaches a deployed environment.
-          //
-          // Only the columns http-server's services actually omit are listed. A
-          // column the services always set is not a divergence, and guessing at the
-          // rest would be a second schema to keep in step.
           ...(COLUMN_DEFAULTS[table] ?? {}),
           ...args.data,
         };
@@ -652,11 +523,6 @@ function createFakeDb(): FakeDb {
 
 let singleton: FakeDb | null = null;
 
-/**
- * Process-wide instance. `vi.mock('@dripl/db')` and the test files import this
- * module, so both must reach the same registry — a second instance would seed
- * rows the code under test cannot see, and every assertion would be vacuous.
- */
 export function fakeDb(): FakeDb {
   singleton ??= createFakeDb();
   return singleton;

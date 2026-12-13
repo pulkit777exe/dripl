@@ -1,18 +1,5 @@
 import { expect, type Page } from '@playwright/test';
 
-/**
- * Shared drivers for the canvas e2e specs.
- *
- * The specs assert observable *outcomes* — the toolbar's pressed state and the
- * scene the app persisted — not pixels. A screenshot diff would add a second,
- * flakier axis (font loading, DPR, antialiasing) on top of the behavior under
- * test; the byte-exact SVG goldens already cover render determinism.
- *
- * Everything here uses only the unauthenticated local canvas (`/canvas`), so the
- * specs run under the dev webServer and against the production container via
- * `E2E_BASE_URL` alike.
- */
-
 export interface PersistedElement {
   id: string;
   type: string;
@@ -23,15 +10,6 @@ export interface PersistedElement {
   src?: string;
 }
 
-/**
- * Seed an empty local room and open the canvas.
- *
- * Preferences go into localStorage and the (empty) scene into IndexedDB,
- * mirroring how the app persists a local canvas. Wiping the IndexedDB row
- * first means the bootstrap cannot restore a previous test's scene; each test
- * gets a fresh browser context anyway, but the explicit delete documents the
- * isolation the assertions rely on.
- */
 export async function openFreshCanvas(page: Page): Promise<void> {
   await page.goto('/login');
   await page.evaluate(async () => {
@@ -81,20 +59,14 @@ export async function openFreshCanvas(page: Page): Promise<void> {
   await expect(page.getByRole('toolbar', { name: 'Drawing tools' })).toBeVisible();
   await expect(page.locator('canvas').last()).toBeVisible();
 
-  // The welcome card sits over the centre of an empty scene and would swallow
-  // the first drag. It is lazy-loaded, so it is not necessarily in the DOM when
-  // the toolbar is — wait for it rather than sampling once and skipping.
   const dismiss = page.getByRole('button', { name: 'Close welcome screen' });
   await expect(dismiss).toBeVisible();
   await dismiss.click();
   await expect(dismiss).toBeHidden();
 
-  // The dismiss handler is React state; settle a frame so the empty canvas is
-  // the top pointer target before the drag begins.
   await page.waitForTimeout(300);
 }
 
-/** The persisted scene for the local room, as the app stores it. */
 export async function persistedElements(page: Page): Promise<PersistedElement[]> {
   return page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -113,7 +85,6 @@ export async function persistedElements(page: Page): Promise<PersistedElement[]>
   });
 }
 
-/** Persistence is debounced (500 ms); poll rather than sleep a fixed guess. */
 export async function expectElementCount(page: Page, count: number): Promise<void> {
   await expect
     .poll(() => persistedElements(page).then(elements => elements.length), {
@@ -133,17 +104,11 @@ export async function canvasBox(page: Page) {
 export const toolButton = (page: Page, label: string) =>
   page.getByRole('button', { name: `${label} tool`, exact: true });
 
-/**
- * Press a tool shortcut and wait for React to reflect it. A bare
- * `keyboard.press` races the commit: the next pointer event can still be
- * dispatched with the previous tool, which then handles the press.
- */
 export async function selectTool(page: Page, key: string, label: string): Promise<void> {
   await page.keyboard.press(key);
   await expect(toolButton(page, label)).toHaveAttribute('aria-pressed', 'true');
 }
 
-/** Draw a rectangle from the canvas centre; leaves the selection tool active. */
 export async function drawRectangle(page: Page): Promise<void> {
   await selectTool(page, 'r', 'Rectangle');
   const box = await canvasBox(page);

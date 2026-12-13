@@ -8,35 +8,6 @@ import {
   resetElementBitmapCacheForTest,
 } from '../staticScene';
 
-/**
- * The state a cached-bitmap blit touches, and the state it must not leave behind.
- *
- * WHY THIS FILE EXISTS
- * --------------------
- * A blit used to be wrapped in `ctx.save()` / `ctx.restore()` for every element,
- * which measured as exactly two calls per blit — 66.5% of every call a steady
- * frame makes on the visible canvas. The pair is gone for unrotated elements, and
- * this file is the regression guard for why that is safe:
- *
- * - a rotated element still gets the pair, because it mutates the transform;
- * - every blit still sets the alpha it draws with, so no element inherits the
- *   previous element's alpha;
- * - the alpha the *caller* set on the context is handed back when the frame
- *   ends, so the next frame — which draws the grid before touching alpha itself —
- *   starts from the same value it always did.
- *
- * The last one is the one that would be invisible in a screenshot of a single
- * frame, which is why it is pinned directly rather than inferred from output.
- *
- * WHY THE HOST IS BUILT HERE
- * --------------------------
- * jsdom cannot allocate a 2D context, so `generateElementCanvas` returns null and
- * every element takes the `failed` branch. These tests need real blits, so they
- * substitute both surfaces: a counting visible context and an `OffscreenCanvas`
- * whose context is a no-op mock. Without that substitution an unrotated-blit test
- * would silently assert nothing, because nothing would be drawn.
- */
-
 interface TraceEntry {
   op: string;
   alpha: number;
@@ -49,17 +20,6 @@ interface InstrumentedContext {
   count(op: string): number;
 }
 
-/**
- * A 2D context that records every call and every alpha assignment.
- *
- * It is used for both surfaces: the visible one (whose calls are asserted) and
- * each per-element offscreen one (whose calls are not). The offscreen context has
- * to be a *complete* mock rather than the shared `createMockCanvasContext`,
- * because Rough.js reaches for `bezierCurveTo` and the shared mock does not
- * define it — a partial mock makes bitmap generation throw, and every element
- * then silently takes the `failed` branch, which would make these assertions
- * vacuous.
- */
 function instrumentedContext(initialAlpha = 1): InstrumentedContext {
   const trace: TraceEntry[] = [];
   const alphas: number[] = [];
@@ -155,10 +115,6 @@ function installCountingHost(width = 800, height = 600, initialAlpha = 1): Count
 let restoreOffscreen: (() => void) | null = null;
 let lastOffscreenSize: { width: number; height: number } | null = null;
 
-/**
- * `generateElementCanvas` branches on `typeof OffscreenCanvas !== 'undefined'`,
- * and jsdom has none, so without this substitution nothing is ever rasterized.
- */
 function installOffscreenCanvas(): void {
   const holder = globalThis as unknown as { OffscreenCanvas?: unknown };
   const previous = holder.OffscreenCanvas;
@@ -228,9 +184,6 @@ function renderFrame(
 ): void {
   const width = options.width ?? 800;
   const height = options.height ?? 600;
-  // `exactOptionalPropertyTypes` is on, so an absent budget must be absent rather
-  // than present-and-undefined: the two mean different things here, the default
-  // being the module's `DEFAULT_MAX_NEW_BITMAPS_PER_FRAME`.
   const budget =
     options.maxNewBitmapsPerFrame === undefined
       ? {}
@@ -271,10 +224,8 @@ describe('cached-bitmap blit state', () => {
     renderFrame(host, [rect()]);
 
     expect(host.count('drawImage')).toBe(1);
-    // The whole point: two fewer canvas calls for the same pixels.
     expect(host.count('save')).toBe(0);
     expect(host.count('restore')).toBe(0);
-    // The frame still establishes the camera once, not once per element.
     expect(host.count('setTransform')).toBe(1);
     expect(host.count('scale')).toBe(2);
   });
@@ -285,7 +236,6 @@ describe('cached-bitmap blit state', () => {
 
     expect(host.count('save')).toBe(1);
     expect(host.count('restore')).toBe(1);
-    // translate(cx, cy), rotate, translate(-cx, -cy)
     expect(host.count('rotate')).toBe(1);
     expect(host.count('drawImage')).toBe(1);
   });
@@ -300,7 +250,6 @@ describe('cached-bitmap blit state', () => {
     renderFrame(host, elements);
 
     expect(host.count('drawImage')).toBe(3);
-    // Every blit assigns the alpha it draws with, in element order.
     expect(host.alphas.slice(0, 3)).toEqual([0.5, 1, 0.25]);
   });
 
@@ -309,16 +258,10 @@ describe('cached-bitmap blit state', () => {
     renderFrame(host, [rect({ opacity: 0.5 })]);
 
     const context = host.canvas.getContext('2d');
-    // A caller that owns the context must find it as it left it: the old
-    // per-element `restore` did this implicitly for every element.
     expect(context?.globalAlpha).toBe(0.25);
   });
 
   it('does not let one frame alpha reach the next frame grid', () => {
-    // The regression this whole change could plausibly cause: the grid is drawn at
-    // the top of a frame, before any element assigns alpha, so a leaked alpha
-    // would draw the next frame's grid at the wrong opacity with nothing in that
-    // frame to account for it.
     const host = installCountingHost(800, 600, 0.8);
     const elements = [rect({ opacity: 0.5 }), rect({ id: 'second', x: 200, opacity: 0.1 })];
 
@@ -345,8 +288,6 @@ describe('titled-frame bitmap padding', () => {
     const host = installCountingHost();
     renderFrame(host, [frame()]);
 
-    // The title baseline is at y = -10 with a 14px font, so the old 10px
-    // padding clipped the glyphs at the bitmap's top edge.
     expect(lastOffscreenSize).toEqual({ width: 260, height: 180 });
   });
 
@@ -389,11 +330,6 @@ describe('deferred-element placeholder state', () => {
 });
 
 describe('a new element object for a cached id', () => {
-  // `bringForward` in the store maps the whole scene to fresh `{ ...el }` objects
-  // without bumping `version`, so the cache sees a new object for an id it
-  // already holds. The superseded object has to be dropped at that moment:
-  // `bitmapOrder` holds strong references by necessity, and nothing else removes
-  // an entry that was never invalidated by id.
   const objectBytes = 120 * 90 * 4;
 
   it('replaces the cached entry instead of accumulating one per object', () => {
@@ -402,7 +338,6 @@ describe('a new element object for a cached id', () => {
     expect(getElementBitmapCacheStatsForTest().entries).toBe(1);
     expect(getElementBitmapCacheStatsForTest().trackedBytes).toBe(objectBytes);
 
-    // Same id, same version, new object: exactly what a z-order change produces.
     const second = { ...first };
     renderFrame(installCountingHost(), [second]);
 
@@ -443,8 +378,6 @@ describe('a new element object for a cached id', () => {
   });
 
   it('regenerates a superseded object if it comes back', () => {
-    // Undo restores history snapshots, whose objects are the older ones. The old
-    // object must still draw correctly — it just draws from a fresh bitmap.
     const original = rect({ id: 'undone' });
     renderFrame(installCountingHost(), [original]);
     renderFrame(installCountingHost(), [{ ...original }]);

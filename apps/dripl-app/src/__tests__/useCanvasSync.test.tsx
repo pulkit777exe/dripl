@@ -3,12 +3,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useShallow } from 'zustand/shallow';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * `useCollaboration` owns the socket, so it is replaced by a controllable
- * double. Everything this suite asserts — tombstone suppression, remote-echo
- * suppression, the read-only-until-sync guard, gesture-lock mirroring — lives
- * in `useCanvasSync` itself.
- */
 const collab = vi.hoisted(() => ({
   options: null as {
     onFullSync?: (elements: DriplElement[]) => void;
@@ -94,10 +88,6 @@ interface Props {
 function setup(options: Partial<Props> = {}) {
   return renderHook<ReturnType<typeof useCanvasSync>, Props>(
     (props: Props) => {
-      // Subscribe exactly the way RoughCanvas does - including `useShallow`,
-      // which deliberately hides a publication whose contents are
-      // shallow-equal - so store writes reach the hook the way they do in the
-      // app and the broadcast effect is exercised under the same masking.
       const elements = useCanvasStore(useShallow(state => state.elements));
       return useCanvasSync({
         roomSlug: props.roomSlug,
@@ -109,7 +99,6 @@ function setup(options: Partial<Props> = {}) {
     },
     {
       initialProps: {
-        // `??` would turn an explicit null back into the default room.
         roomSlug: options.roomSlug === undefined ? 'room-1' : options.roomSlug,
         shareToken: options.shareToken ?? null,
         preserveEncryptedBootstrap: options.preserveEncryptedBootstrap,
@@ -148,14 +137,11 @@ describe('useCanvasSync initial-sync guard', () => {
       collab.isConnected = true;
       rerender({ roomSlug: 'room-1', shareToken: null });
     });
-    // The hook only ever *raises* readOnly; the server's own readOnly flag
-    // (applied inside useCollaboration when room-state lands) lowers it.
     act(() => {
       useCanvasStore.getState().setReadOnly(false);
     });
     expect(useCanvasStore.getState().readOnly).toBe(false);
 
-    // A reconnect before any sync arrived must re-arm the guard.
     act(() => {
       collab.isConnected = false;
       rerender({ roomSlug: 'room-1', shareToken: null });
@@ -170,7 +156,6 @@ describe('useCanvasSync initial-sync guard', () => {
       collab.options?.onFullSync?.([rect('a')]);
       collab.isConnected = true;
     });
-    // Stand in for the server's readOnly flag arriving with room-state.
     act(() => {
       useCanvasStore.getState().setReadOnly(false);
     });
@@ -205,8 +190,6 @@ describe('useCanvasSync broadcast', () => {
   });
 
   it('broadcasts local changes once', () => {
-    // The broadcast runs from an effect keyed on the element array, so the
-    // store write itself is enough to drive it.
     const { rerender } = setup();
     collab.broadcastElements.mockClear();
 
@@ -223,10 +206,6 @@ describe('useCanvasSync broadcast', () => {
   });
 
   it('still broadcasts the first local edit after a no-op full sync', () => {
-    // Regression: the empty-room sync ([] over []) is shallow-equal, so the
-    // `elements` prop never changes. The one-shot remote-echo suppression must
-    // still be consumed by that publication; otherwise it swallows the next
-    // real local change and nothing ever reaches the wire.
     setup();
     act(() => {
       useCanvasStore.getState().setReadOnly(false);
@@ -246,15 +225,12 @@ describe('useCanvasSync broadcast', () => {
 
   it('does not echo a remote-applied change back to the server', () => {
     setup();
-    // The full sync is itself a remote change.
     act(() => {
       useCanvasStore.getState().setReadOnly(false);
       collab.options?.onFullSync?.([rect('a')]);
     });
     collab.broadcastElements.mockClear();
 
-    // One remote-applied update only: the suppression flag is single-shot, so
-    // the very next local edit must still reach the wire.
     act(() => {
       collab.options?.onRemoteElements?.([], [{ ...rect('a', 2), x: 7 } as DriplElement], []);
     });
@@ -370,7 +346,6 @@ describe('useCanvasSync remote deltas', () => {
       collab.options?.onRemoteElements?.([{ ...rect('draft'), x: 999 } as DriplElement], [], []);
     });
 
-    // The draft is the local user's in-flight shape and must survive.
     expect(useCanvasStore.getState().draftElement?.x).not.toBe(999);
     expect(useCanvasStore.getState().elementsById.has('draft')).toBe(false);
   });
@@ -382,13 +357,10 @@ describe('useCanvasSync remote deltas', () => {
     });
     expect(useCanvasStore.getState().elementsById.get('a')?.x).toBe(0);
 
-    // Hold a gesture lock on 'a', exactly as a drag would.
     act(() => {
       result.current.lockElementsForGesture(['a']);
     });
 
-    // A remote peer moves it. Reconciliation must refuse to overwrite the
-    // element the local user is actively dragging, or their drag jumps.
     act(() => {
       collab.options?.onRemoteElements?.([], [{ ...rect('a', 9), x: 777 } as DriplElement], []);
     });
@@ -457,7 +429,6 @@ describe('useCanvasSync tombstone suppression', () => {
       collab.options?.onFullSync?.([rect('a'), rect('b')]);
     });
 
-    // Local delete of 'a'.
     act(() => {
       useCanvasStore.getState().deleteElements(['a']);
     });
@@ -466,7 +437,6 @@ describe('useCanvasSync tombstone suppression', () => {
     });
     expect(useCanvasStore.getState().elementsById.has('a')).toBe(false);
 
-    // A racing remote add for the same id must not bring it back.
     act(() => {
       collab.options?.onRemoteElements?.([rect('a')], [], []);
     });
@@ -502,7 +472,6 @@ describe('useCanvasSync tombstone suppression', () => {
     });
     expect(useCanvasStore.getState().elementsById.has('a')).toBe(false);
 
-    // Explicit restore: the authoritative full sync clears the marker.
     act(() => {
       collab.options?.onFullSync?.([rect('a')]);
     });
@@ -529,7 +498,6 @@ describe('useCanvasSync tombstone suppression', () => {
     act(() => {
       rerender({ roomSlug: 'room-2', shareToken: null });
     });
-    // Ids are scoped to one scene, so a fresh room may reuse them.
     act(() => {
       collab.options?.onRemoteElements?.([rect('a')], [], []);
     });
@@ -608,13 +576,10 @@ describe('useCanvasSync full sync on a share link', () => {
       collab.isConnected = true;
     });
 
-    // Live collaboration and the authoritative-sync contract are untouched.
     expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['remote']);
   });
 
   it('still adopts an empty snapshot when there is no share token', () => {
-    // The control: without a share link an empty snapshot is authoritative and
-    // must be applied, or deleting everything in a normal room would stop working.
     seed([rect('local')]);
     setup({ shareToken: null });
 

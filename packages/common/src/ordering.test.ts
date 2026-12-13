@@ -13,10 +13,6 @@ describe('compareFractionalIndex', () => {
   });
 
   it('sorts display order and persisted order identically', () => {
-    // Note: Array.sort moves `undefined` to the end without consulting the
-    // comparator; the comparator itself ranks undefined/'' first. Both call
-    // sites sort element objects (never bare undefined), so this only
-    // documents engine behavior, not a contract.
     const keys = ['a1', 'a0', '', 'Zz'];
     expect([...keys].sort(compareFractionalIndex)).toEqual(['', 'Zz', 'a0', 'a1']);
   });

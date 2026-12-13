@@ -1,62 +1,11 @@
 import { tallyTotal, type CallTally } from './counting-canvas';
 
-/**
- * A deterministic software rasterizer for the render-path harness.
- *
- * WHY THIS EXISTS
- * ---------------
- * `bench/counting-canvas.ts` counts calls but measures no pixels, so it cannot
- * answer the only question that matters when the `save`/`restore` pair around a
- * cached-bitmap blit is on the table: *does the rendered image change?* The
- * answer has to be demonstrated with pixels, and jsdom cannot allocate a 2D
- * context at all, and `node-canvas` is not an available dependency. So this
- * implements the boundary: a `CanvasRenderingContext2D` that rasterizes into an
- * RGBA byte buffer.
- *
- * It is driven by the *real* `renderStaticScene`, so the bytes it produces come
- * from the production code path, not from a re-implementation of it.
- *
- * THE ONE PROPERTY THAT MAKES IT TRUSTWORTHY
- * ------------------------------------------
- * Every operation it does not implement **throws**. A rasterizer that silently
- * ignored `clip`, `globalCompositeOperation` or `shadowBlur` would produce two
- * confidently identical images for two different renderings and report "no
- * regression" — the failure mode that makes a pixel diff worse than none. So an
- * unmodelled op is a crash, not a shrug.
- *
- * HOW FAITHFUL IS IT, PRECISELY
- * -----------------------------
- * Faithful enough to detect any change a render-path edit could plausibly make:
- *
- * - Full CTM stack: `setTransform`/`scale`/`translate`/`rotate`/`transform`,
- *   `save`/`restore`, composed exactly as the spec composes them.
- * - `globalAlpha`, `globalCompositeOperation` (`source-over`, `destination-out`),
- *   `fillStyle`/`strokeStyle`/`lineWidth` (scaled by the CTM, as canvas
- *   resolves it) and `lineDash`.
- * - `fill` by nonzero winding over scanlines; `stroke` as thick-segment quads
- *   with vertex patches; `bezierCurveTo`/`quadraticCurveTo` flattened at a fixed
- *   step count, so the same call always yields the same pixels.
- * - `drawImage` by nearest-neighbour inverse mapping, which is what makes a
- *   one-device-pixel offset visible instead of averaged away.
- * - `fillText` as a filled box of the measured width and font size. Glyphs are
- *   not shaped. It stays sensitive to text position, alignment, alpha, colour
- *   and size, which is everything a render-path edit can move.
- *
- * Resolution: `SAMPLES_PER_AXIS` samples per pixel at pixel-relative positions
- * `(s + 0.5) / SAMPLES_PER_AXIS`, with coverage-weighted compositing. So a
- * change smaller than about half a device pixel is invisible here by
- * construction. This file states that rather than implying pixel-exact
- * equivalence with a browser.
- */
-
 export interface Surface {
   readonly width: number;
   readonly height: number;
-  /** RGBA, four bytes per pixel, row-major, non-premultiplied. */
   readonly data: Uint8ClampedArray;
 }
 
-/** Samples per pixel along each axis. 2 => four samples => ~0.5 px sensitivity. */
 export const SAMPLES_PER_AXIS = 2;
 
 type Matrix = [number, number, number, number, number, number];
@@ -80,9 +29,6 @@ const SAMPLES_PER_PIXEL = SAMPLES_PER_AXIS * SAMPLES_PER_AXIS;
 const COVERAGE_PER_SAMPLE = 1 / SAMPLES_PER_PIXEL;
 const EPSILON = 1e-9;
 
-// ─── Matrix helpers ───────────────────────────────────────────────────────────
-
-/** `outer ∘ inner`: the matrix that applies `inner` first, then `outer`. */
 function multiply(outer: Matrix, inner: Matrix): Matrix {
   return [
     outer[0] * inner[0] + outer[2] * inner[1],
@@ -98,13 +44,10 @@ function apply(m: Matrix, x: number, y: number): Point {
   return [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
 }
 
-/** Determinant magnitude, i.e. how much the matrix scales area — the line width. */
 function meanScale(m: Matrix): number {
   const determinant = Math.abs(m[0] * m[3] - m[1] * m[2]);
   return determinant === 0 ? 1 : Math.sqrt(determinant);
 }
-
-// ─── Colour ───────────────────────────────────────────────────────────────────
 
 const NAMED_COLORS: Record<string, string> = {
   transparent: '#00000000',
@@ -117,13 +60,6 @@ function clamp255(value: number): number {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
-/**
- * Parse a CSS colour into RGBA.
- *
- * Only what this render path actually writes is accepted; anything else throws
- * rather than being approximated, so an unmodelled colour can never be mistaken
- * for a matching one.
- */
 export function parseColor(input: unknown): Rgba {
   if (typeof input !== 'string') {
     throw new Error(`raster: unsupported colour value ${String(input)}`);
@@ -171,8 +107,6 @@ export function parseColor(input: unknown): Rgba {
   throw new Error(`raster: unsupported colour ${input}`);
 }
 
-// ─── Geometry helpers ─────────────────────────────────────────────────────────
-
 function polygonEdges(points: readonly Point[]): Edge[] {
   const edges: Edge[] = [];
   for (let index = 0; index < points.length; index += 1) {
@@ -184,7 +118,6 @@ function polygonEdges(points: readonly Point[]): Edge[] {
   return edges;
 }
 
-/** The four edges of the rectangle swept by a thick segment. */
 function quadEdges(a: Point, b: Point, halfWidth: number): Edge[] {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
@@ -200,7 +133,6 @@ function quadEdges(a: Point, b: Point, halfWidth: number): Edge[] {
   ]);
 }
 
-/** An axis-aligned patch at a vertex, so joins do not leave gaps. */
 function vertexPatchEdges(point: Point, halfWidth: number): Edge[] {
   return polygonEdges([
     [point[0] - halfWidth, point[1] - halfWidth],
@@ -210,7 +142,6 @@ function vertexPatchEdges(point: Point, halfWidth: number): Edge[] {
   ]);
 }
 
-/** Fixed flattening step, so a given call always produces the same points. */
 const BEZIER_STEPS = 12;
 
 function flattenCubic(from: Point, c1: Point, c2: Point, to: Point, into: Point[]): void {
@@ -229,7 +160,6 @@ function flattenCubic(from: Point, c1: Point, c2: Point, to: Point, into: Point[
 }
 
 function flattenQuadratic(from: Point, control: Point, to: Point, into: Point[]): void {
-  // Elevated to a cubic so one flattener covers both curve types.
   flattenCubic(
     from,
     [from[0] + (2 / 3) * (control[0] - from[0]), from[1] + (2 / 3) * (control[1] - from[1])],
@@ -239,19 +169,12 @@ function flattenQuadratic(from: Point, control: Point, to: Point, into: Point[])
   );
 }
 
-/**
- * Split a polyline into the "on" runs of a dash pattern.
- *
- * Returns a list of runs rather than one polyline, because a stroked dash is a
- * set of disconnected segments; joining them would draw the gaps back in.
- */
 function applyDash(points: readonly Point[], dash: readonly number[], offset: number): Run[] {
   const pattern = dash.length % 2 === 0 ? [...dash] : [...dash, ...dash];
   const patternLength = pattern.reduce((sum, value) => sum + value, 0);
   const first = points[0];
   if (patternLength <= EPSILON || !first) return [[first ?? [0, 0], first ?? [0, 0]]];
 
-  // Phase: consume the pattern up to the offset.
   let index = 0;
   let remaining = pattern[0] as number;
   let on = true;
@@ -302,8 +225,6 @@ function applyDash(points: readonly Point[], dash: readonly number[], offset: nu
   return runs;
 }
 
-// ─── The context ──────────────────────────────────────────────────────────────
-
 interface SavedState {
   ctm: Matrix;
   alpha: number;
@@ -318,20 +239,10 @@ interface SavedState {
   baseline: CanvasTextBaseline;
 }
 
-/**
- * A counting, rasterizing 2D context.
- *
- * It counts calls for the same reason `counting-canvas.ts` does, and the two
- * hosts cross-check each other: identical tallies over the same scene is what
- * shows this one did not quietly skip an operation the counter would have seen.
- */
 class RasterContext {
-  // The save/restore stack.
   private ctm: Matrix = IDENTITY;
   private alpha = 1;
   private composite: GlobalCompositeOperation = 'source-over';
-  // Named `fillColour`/`strokeColour`, not `fill`/`stroke`: a field of that name
-  // would shadow the same-named drawing methods on the prototype.
   private fillColour: Rgba = { r: 0, g: 0, b: 0, a: 1 };
   private strokeColour: Rgba = { r: 0, g: 0, b: 0, a: 1 };
   private width = 1;
@@ -342,18 +253,9 @@ class RasterContext {
   private baseline: CanvasTextBaseline = 'alphabetic';
   private stack: SavedState[] = [];
 
-  // Path, in device space: points are transformed as they are appended, which
-  // is what the spec requires and what makes a CTM change visible in the fill.
   private subpaths: Point[][] = [];
   private current: Point[] | null = null;
 
-  /**
-   * `surface` is an accessor, not a value, and that is load-bearing: resizing a
-   * canvas reallocates its backing store, and a context holding the old buffer
-   * would draw into a surface nobody ever looks at again. That failure is silent
-   * -- the `dpr: 2` scene simply rendered blank -- so the context follows the
-   * canvas, exactly as a real one does.
-   */
   constructor(
     private readonly surfaceRef: () => Surface,
     private readonly tally: CallTally
@@ -373,8 +275,6 @@ class RasterContext {
         'cannot prove two renderings are identical, so this throws instead.'
     );
   }
-
-  // -- state ------------------------------------------------------------------
 
   save(): void {
     this.count('save');
@@ -481,8 +381,6 @@ class RasterContext {
     } as TextMetrics;
   }
 
-  // -- path construction ------------------------------------------------------
-
   beginPath(): void {
     this.count('beginPath');
     this.subpaths = [];
@@ -585,17 +483,11 @@ class RasterContext {
   }
 
   clip(): void {
-    // Clipping is deliberately *not* modelled: if a scene ever reaches it the
-    // run must stop rather than quietly render something a browser would clip.
     this.unsupported('clip');
   }
 
-  // -- painting ---------------------------------------------------------------
-
   fill(fillRule: CanvasFillRule = 'nonzero'): void {
     this.count('fill');
-    // Rough.js asks for `evenodd` on arrowhead polygons and `nonzero`
-    // elsewhere. Both are real rules, so both are rasterized.
     if (fillRule !== 'nonzero' && fillRule !== 'evenodd') {
       this.unsupported(`fill rule "${fillRule}"`);
     }
@@ -667,15 +559,11 @@ class RasterContext {
 
   clearRect(x: number, y: number, w: number, h: number): void {
     this.count('clearRect');
-    // Erases to transparent rather than compositing, which is what makes the
-    // per-frame `clearRect` in `bootstrapCanvas` actually clear.
     this.rasterize(this.rectEdges(x, y, w, h), { r: 0, g: 0, b: 0, a: 1 }, 'erase');
   }
 
   fillText(text: string, x: number, y: number): void {
     this.count('fillText');
-    // Glyphs are not shaped: a filled box of the measured advance width and the
-    // font size stands in for them.
     const width = text.length * 8;
     let left = x;
     if (this.align === 'center') left -= width / 2;
@@ -765,8 +653,6 @@ class RasterContext {
     }
   }
 
-  // -- internals --------------------------------------------------------------
-
   private corners(x: number, y: number, w: number, h: number): [Point, Point, Point, Point] {
     return [
       apply(this.ctm, x, y),
@@ -819,14 +705,6 @@ class RasterContext {
     data[index + 3] = Math.round(outAlpha * 255);
   }
 
-  /**
-   * Scanline fill of `edges`, with per-pixel coverage.
-   *
-   * Coverage accumulates across sub-scanlines and is applied once per pixel, so
-   * overlapping spans inside one fill cannot double-blend. That matters because
-   * a Rough.js hachure fill is a single `stroke` made of many overlapping thick
-   * segments, and summing them would darken the fill at every crossing.
-   */
   private rasterize(
     edges: Edge[],
     colour: Rgba,
@@ -876,8 +754,6 @@ class RasterContext {
           const from = crossings[index] as { x: number; winding: number };
           const to = crossings[index + 1] as { x: number; winding: number };
           winding += from.winding;
-          // Nonzero looks at accumulated winding direction; even-odd only at the
-          // parity of the crossing count.
           const inside = rule === 'evenodd' ? index % 2 === 0 : winding !== 0;
           if (!inside) continue;
           const first = Math.max(x0, Math.floor(from.x));
@@ -909,8 +785,6 @@ class RasterContext {
       }
     }
   }
-
-  // -- properties -------------------------------------------------------------
 
   get globalAlpha(): number {
     return this.alpha;
@@ -957,23 +831,17 @@ class RasterContext {
   get lineCap(): CanvasLineCap {
     return 'butt';
   }
-  set lineCap(_value: CanvasLineCap) {
-    // Square caps are drawn unconditionally; the value is read by nothing here.
-  }
+  set lineCap(_value: CanvasLineCap) {}
 
   get lineJoin(): CanvasLineJoin {
     return 'miter';
   }
-  set lineJoin(_value: CanvasLineJoin) {
-    // Joins are approximated by vertex patches.
-  }
+  set lineJoin(_value: CanvasLineJoin) {}
 
   get miterLimit(): number {
     return 10;
   }
-  set miterLimit(_value: number) {
-    // Unused by the rasterizer; accepted so setting it is not a hard failure.
-  }
+  set miterLimit(_value: number) {}
 
   get font(): string {
     return `${this.fontSize}px sans-serif`;
@@ -1013,7 +881,6 @@ class RasterContext {
     return 'rgba(0, 0, 0, 0)';
   }
   set shadowColor(_value: string) {
-    // Only settable when non-zero; a zero shadow is a no-op.
     if (
       typeof _value === 'string' &&
       /rgba\(\s*0[,\s]/.test(_value) === false &&
@@ -1051,8 +918,6 @@ class RasterContext {
   }
 }
 
-// ─── Surfaces and hosts ───────────────────────────────────────────────────────
-
 function allocate(width: number, height: number): Surface {
   const w = Math.max(0, Math.floor(width));
   const h = Math.max(0, Math.floor(height));
@@ -1066,7 +931,6 @@ interface RasterCanvas {
   getContext(kind: string): CanvasRenderingContext2D | null;
 }
 
-/** A canvas whose `width`/`height` setters reallocate, as the real ones do. */
 function createRasterCanvas(width: number, height: number, tally: CallTally): RasterCanvas {
   let surface = allocate(width, height);
   const canvas = {
@@ -1094,7 +958,6 @@ function createRasterCanvas(width: number, height: number, tally: CallTally): Ra
   return canvas as unknown as RasterCanvas;
 }
 
-/** Read the pixel buffer out of whatever a `drawImage` was handed. */
 function readBitmap(source: unknown): Surface {
   const candidate = source as { surface?: Surface };
   if (!candidate.surface) throw new Error('raster: drawImage source is not a raster canvas');
@@ -1102,26 +965,16 @@ function readBitmap(source: unknown): Surface {
 }
 
 export interface RasterHost {
-  /** The on-screen canvas, standing in for the real one. */
   readonly canvas: HTMLCanvasElement;
   readonly visible: CallTally;
   readonly offscreen: CallTally;
   offscreenCanvases: number;
   offscreenPixels: number;
-  /** The finished on-screen pixels. */
   surface(): Surface;
   total(tally: CallTally): number;
   dispose(): void;
 }
 
-/**
- * A canvas environment that rasterizes, and counts calls for the same reason the
- * counting host does.
- *
- * The two hosts exist to cross-check each other: the same scene through both
- * must produce identical call tallies, which is what shows the rasterizer did not
- * skip an operation the counter would have seen.
- */
 export function createRasterHost(width: number, height: number): RasterHost {
   const visibleTally: CallTally = {};
   const offscreenTally: CallTally = {};
@@ -1153,7 +1006,6 @@ export function createRasterHost(width: number, height: number): RasterHost {
     set height(value: number) {
       this.inner.height = value;
     }
-    /** The pixels behind this backing store, for a later `drawImage` of it. */
     get surface(): Surface {
       return this.inner.surface;
     }
@@ -1183,25 +1035,14 @@ export function createRasterHost(width: number, height: number): RasterHost {
 }
 
 export interface PixelDiff {
-  /** Pixels whose RGBA differs at all. */
   differingPixels: number;
-  /** Largest absolute per-channel difference found. */
   maxChannelDelta: number;
-  /** Sum of absolute per-channel differences, so a near-miss is not a zero. */
   totalChannelDelta: number;
-  /** Non-transparent pixels, so a diff reads as a share of the painted image. */
   paintedPixels: number;
   width: number;
   height: number;
 }
 
-/**
- * Compare two surfaces pixel by pixel.
- *
- * `differingPixels: 0` is a claim about the *whole* frame: every element's
- * position, size, colour, alpha, rotation, z-order and sketch geometry, because
- * every one of those is already baked into these bytes.
- */
 export function diffSurfaces(a: Surface, b: Surface): PixelDiff {
   if (a.width !== b.width || a.height !== b.height) {
     throw new Error(`raster: cannot diff ${a.width}x${a.height} against ${b.width}x${b.height}`);

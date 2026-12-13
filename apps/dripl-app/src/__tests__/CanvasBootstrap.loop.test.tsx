@@ -2,22 +2,6 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render } from '@testing-library/react';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * The regression test for the `/file/[id]` renderer blow-up.
- *
- * The defect was an unbounded React commit loop, not a leak in any single
- * allocation: `CanvasBootstrap`'s bootstrap effect depended on the `initialData`
- * *object*, React builds a fresh one on every parent render, and applying the
- * file scene re-rendered the parent. The assertion that matters is therefore
- * "the store is written once, no matter how often the parent re-renders", which
- * is what this file drives directly.
- *
- * The empty-scene case is kept as a control: it passes even with the bug
- * present, because `setElements([])` produces an array that shallow-compares
- * equal to itself and so never re-renders the parent. That asymmetry is the
- * reason the failure looked type-dependent when it was not.
- */
-
 const loadInitialScene = vi.fn();
 const setElements = vi.fn();
 const storeState = {
@@ -37,9 +21,6 @@ vi.mock('@/components/canvas/CanvasErrorBoundary', () => ({
 
 vi.mock('@/lib/store', () => {
   const noop = () => {};
-  // `currentStrokeColor` is read through getState() by the theme effect, so the
-  // mock state has to carry the same shape the real store does or the effect
-  // throws before the assertions run.
   const state = () => ({
     ...storeState,
     setElements,
@@ -87,23 +68,11 @@ function element(id: string): DriplElement {
   } as DriplElement;
 }
 
-/**
- * A parent that re-renders on demand, passing a fresh `initialData` object each
- * time — the real `FileCanvasRoute` shape. Each `rerender()` is one turn of the
- * cycle that used to be self-sustaining.
- */
 function makeParent(elements: DriplElement[]) {
   const observed: number[] = [];
   function Parent({ tick }: { tick: number }) {
     observed.push(tick);
-    return (
-      <CanvasBootstrap
-        mode="file"
-        theme="light"
-        // A new object identity on every render, exactly as the real parent does.
-        initialData={{ elements, appState: null }}
-      />
-    );
+    return <CanvasBootstrap mode="file" theme="light" initialData={{ elements, appState: null }} />;
   }
   return { Parent, observed };
 }
@@ -122,17 +91,12 @@ describe('CanvasBootstrap file-mode commit storm', () => {
     const { Parent } = makeParent(elements);
     const { rerender } = render(<Parent tick={0} />);
 
-    // Ten further parent renders: ten fresh `initialData` objects. No `key`
-    // change here — changing the key would remount, and an effect *should*
-    // re-run on a remount. The defect is about re-rendering, not remounting.
     for (let tick = 1; tick <= 10; tick += 1) {
       rerender(<Parent tick={tick} />);
     }
 
-    // Flush the bootstrap promise chain.
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    // The bug: one store write per parent render, i.e. one per React commit.
     expect(setElements).toHaveBeenCalledTimes(1);
     expect(loadInitialScene).toHaveBeenCalledTimes(1);
     expect(setElements.mock.calls[0]?.[0]).toHaveLength(2);
@@ -164,8 +128,6 @@ describe('CanvasBootstrap file-mode commit storm', () => {
     rerender(<Parent elements={[element('b')]} />);
     await new Promise(resolve => setTimeout(resolve, 0));
 
-    // A different scene is a different key, so it must reload: the fix must not
-    // turn "reloads once" into "reloads never".
     expect(loadInitialScene).toHaveBeenCalledTimes(2);
   });
 

@@ -17,9 +17,6 @@ import {
   resetIdCounter,
 } from '@dripl/test-utils';
 
-// jsdom does not implement HTMLCanvasElement.getContext. Stub the minimum
-// surface that resizeElements uses so the text-measurement fallback is
-// exercised without throwing.
 if (typeof HTMLCanvasElement !== 'undefined') {
   const getContextStub = (_contextId: string) => {
     return {
@@ -586,9 +583,6 @@ describe('edge cases', () => {
 });
 
 describe('getResizedOrigin fixed-corner invariance', () => {
-  // The corner opposite the drag handle must not move in world space,
-  // at any angle. This is independent of every hand-derived expectation
-  // above: it fails if the anchor mapping is mirrored back.
   const cases = [
     { handle: 'se', fixed: 'tl' },
     { handle: 'nw', fixed: 'br' },

@@ -3,12 +3,6 @@ import { renderStaticScene } from '@dripl/element/staticScene';
 import { imageCache } from '@dripl/element/image-cache';
 import { getSceneBounds } from './bounds';
 
-/**
- * Images decode asynchronously; the static renderer paints a placeholder for
- * anything not yet decoded. Preloading first means exports contain the real
- * bitmaps instead of grey boxes. Never rejects — errors are cached as error
- * states and rendered as error tints.
- */
 async function preloadExportImages(elements: DriplElement[]): Promise<void> {
   const srcs = new Set<string>();
   for (const element of elements) {
@@ -26,13 +20,6 @@ async function preloadExportImages(elements: DriplElement[]): Promise<void> {
   );
 }
 
-/**
- * Export canvas: always a real HTMLCanvasElement. `renderStaticScene` needs
- * one (it sizes via `.style` and binds Rough.js to it), and the committed
- * bitmap path is what makes exported pixels identical to on-screen pixels —
- * the previous `renderInteractiveScene` route drew through the draft path
- * (no label cutout, different image handling).
- */
 function createExportCanvas(
   width: number,
   height: number
@@ -109,8 +96,6 @@ export async function exportToPng(
     }
   );
 
-  // The static renderer clears first, so the background goes underneath via
-  // destination-over rather than being painted over by the clear.
   ctx.save();
   ctx.globalCompositeOperation = 'destination-over';
   ctx.fillStyle = background;

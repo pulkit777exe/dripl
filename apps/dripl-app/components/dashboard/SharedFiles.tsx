@@ -15,17 +15,6 @@ export type SharedFilesInitialData = {
   limit: number;
 };
 
-/**
- * The Collections list, hydrated from a server fetch.
- *
- * The same treatment as `components/dashboard/DashboardFiles.tsx`, and for the
- * same two reasons: the page no longer replaces itself with a `PageSkeleton`
- * while the list loads, and the mount-time duplicate request is gone. That
- * duplicate was an artefact of the search effect depending on `user` — it fired
- * once for "the user arrived" and again for "the user typed", so every visit
- * cost two identical `/files/shared` calls. `seededRef` is the first one,
- * deleted.
- */
 export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
   const router = useRouter();
   const { user } = useAuth();
@@ -35,12 +24,7 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
   const [page, setPage] = useState(initial.page);
   const [actionError, setActionError] = useState<string | null>(null);
   const [isCreatingCanvas, setIsCreatingCanvas] = useState(false);
-  // Same latch as the dashboard: the button's `disabled` state only lands
-  // after React re-renders, so a same-tick second click would create an
-  // orphan file. Released in `finally`.
   const createInFlightRef = useRef(false);
-  // See `DashboardFiles`: the server already answered page one, so the first
-  // effect pass must not ask again.
   const seededRef = useRef(false);
 
   const loadData = useCallback(async (searchValue: string, pageNum: number) => {
@@ -99,11 +83,6 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
     }
   }, [router]);
 
-  // Everything on this page arrives through a `SharedFile` row belonging to
-  // the signed-in user, so these are canvases other people own. The API
-  // scopes PATCH/DELETE /files/:id to the owner and answers 404 otherwise,
-  // which would leave a menu item that silently does nothing. Only the
-  // degenerate case where a canvas is shared back to its owner is mutable.
   const ownedFileIds = useMemo(() => {
     const owned = new Set<string>();
     for (const file of files) {

@@ -26,19 +26,10 @@ function renderBrowser(props: Partial<FileBrowserProps> = {}) {
   return render(<FileBrowser files={FILES} {...props} />);
 }
 
-/**
- * Each file is a `next/link` row, so the row is reachable by role+name even
- * when the row holds no controls of its own.
- */
 function rowLink(name: string): HTMLElement {
   return screen.getByRole('link', { name: new RegExp(name, 'i') });
 }
 
-/**
- * The row's action trigger is an icon-only button (a `MoreHorizontal` glyph
- * with no text and no `aria-label`), so it is addressed by its position inside
- * the row rather than by an accessible name. A correctly gated row has none.
- */
 function rowActionButtons(name: string): HTMLElement[] {
   return within(rowLink(name)).queryAllByRole('button');
 }
@@ -49,10 +40,6 @@ function rowActionButton(name: string): HTMLElement {
   return first;
 }
 
-/**
- * The pager's chevrons are icon-only too, so they are addressed through the
- * container they share with the page indicator: 0 is previous, 1 is next.
- */
 function pagerButton(index: 0 | 1): HTMLElement {
   const [indicator] = screen.queryAllByText(/page \d+ of \d+/i);
   const pager = indicator?.parentElement;
@@ -70,11 +57,6 @@ async function openRowMenu(user: UserEvent, name: string): Promise<void> {
   await user.click(rowActionButton(name));
 }
 
-/**
- * The confirmation is a portal whose root carries `is-open` only once its
- * animation has settled; `handleCloseDelete` ignores everything until then, so
- * tests wait for the marker before pressing Cancel.
- */
 function deleteConfirmation(): HTMLElement {
   const heading = screen.getByRole('heading', { name: /^delete canvas$/i });
   const root = heading.closest('.t-modal');
@@ -126,10 +108,6 @@ describe('FileBrowser', () => {
     });
   });
 
-  /**
-   * The grid and list markup are two independent implementations of the same
-   * row menu, so every gating and callback assertion runs against both.
-   */
   describe.each([
     { name: 'grid', toggle: /grid view/i },
     { name: 'list', toggle: /list view/i },
@@ -145,7 +123,6 @@ describe('FileBrowser', () => {
       expect(screen.queryByRole('button', { name: /^rename$/i })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
 
-      // Gating removes the controls, not the row: the file is still openable.
       expect(rowLink('Alpha canvas')).toHaveAttribute('href', '/file/file-1');
     });
 
@@ -158,7 +135,6 @@ describe('FileBrowser', () => {
       expect(screen.getByRole('button', { name: /^rename$/i })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
 
-      // Sibling rows stay independently gated, not globally hidden.
       expect(rowActionButtons('Beta canvas')).toHaveLength(1);
     });
 
@@ -304,21 +280,9 @@ describe('FileBrowser', () => {
         expect(screen.queryByRole('heading', { name: /^delete canvas$/i })).not.toBeInTheDocument()
       );
       expect(onDeleteFile).not.toHaveBeenCalled();
-      // Cancelling leaves the row menu reachable, i.e. the row is untouched.
       expect(rowActionButtons('Alpha canvas')).toHaveLength(1);
     });
 
-    /**
-     * Regression tests for a latch that was never released. `prevDeleteRef` was
-     * cleared only by the `!deleteConfirmId` branch of the effect driving the
-     * animation, but nothing ever set `deleteConfirmId` back to `null` —
-     * `handleDelete` only ever assigns a file id. The first confirmation
-     * therefore consumed the latch for the life of the mount, so every later
-     * Delete click closed the row menu and showed nothing: a destructive
-     * control that silently stopped working. The close timer now releases the
-     * latch, and Delete must work repeatedly on both the cancel and the confirm
-     * path.
-     */
     it('opens the confirmation again for another file after one was cancelled', async () => {
       const user = userEvent.setup();
       const onDeleteFile = vi.fn();
@@ -335,8 +299,6 @@ describe('FileBrowser', () => {
       expect(within(second).getByRole('heading', { name: /^delete canvas$/i })).toBeInTheDocument();
       expect(onDeleteFile).not.toHaveBeenCalled();
 
-      // Confirming must target the second file, proving the modal is bound to
-      // the new request rather than replaying the cancelled one.
       await user.click(within(second).getByRole('button', { name: /^delete$/i }));
       await waitFor(() =>
         expect(screen.queryByRole('heading', { name: /^delete canvas$/i })).not.toBeInTheDocument()
@@ -386,12 +348,6 @@ describe('FileBrowser', () => {
       expect(onOpenLocalCanvas).toHaveBeenCalledTimes(1);
     });
 
-    /**
-     * Characterisation, not endorsement: unlike the row menu, the header
-     * actions are not gated on their handlers. A consumer that forgets
-     * `onStartNewCanvas` still ships a fully styled, enabled, primary-coloured
-     * button whose click is a guaranteed no-op.
-     */
     it('still renders enabled header actions when their handlers are omitted', async () => {
       const user = userEvent.setup();
       renderBrowser();
@@ -438,12 +394,6 @@ describe('FileBrowser', () => {
       expect(onStartNewCanvas).toHaveBeenCalledTimes(1);
     });
 
-    /**
-     * `files` arrives already filtered by the parent, so an empty search result
-     * and an empty account are the same input to this component. It renders the
-     * first-canvas empty state in both cases; there is no search-empty state to
-     * select.
-     */
     it('renders the first-canvas empty state, never a search-empty state', () => {
       renderBrowser({ files: [] });
 

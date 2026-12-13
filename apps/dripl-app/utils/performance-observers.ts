@@ -10,10 +10,6 @@ type PerformanceSample = {
   name: string;
   startTime: number;
   duration: number;
-  /**
-   * Present for long-animation-frame entries: which scripts ran, and for how
-   * long. This is what turns "a frame was slow" into "this function was slow".
-   */
   attribution?: PerformanceAttribution[];
 };
 
@@ -40,7 +36,6 @@ function isEnabled(): boolean {
   return typeof window !== 'undefined' && isPerfMeasurementEnabled();
 }
 
-/** Long animation frames expose per-script attribution; other entry types do not. */
 function attributionFor(entry: PerformanceEntry): PerformanceAttribution[] | undefined {
   const scripts = (entry as PerformanceEntry & { scripts?: Array<Record<string, unknown>> })
     .scripts;
@@ -100,12 +95,6 @@ function stop(): void {
   }
 }
 
-/**
- * Collect browser performance evidence in development only.
- *
- * The observer is intentionally best-effort: browsers expose different
- * entry types, and an unsupported observer must never break the editor.
- */
 export function startPerformanceObservers(): () => void {
   if (!isEnabled() || typeof PerformanceObserver === 'undefined') return () => {};
   if (started) return stop;
@@ -125,7 +114,7 @@ export function startPerformanceObservers(): () => void {
       } as PerformanceObserverInit);
       observers.push(observer);
     } catch {
-      // A browser may advertise an entry type it cannot observe in this context.
+      /* unsupported observer */
     }
   };
 

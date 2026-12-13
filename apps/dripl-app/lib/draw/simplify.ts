@@ -1,20 +1,11 @@
 import type { Point } from '@dripl/common';
 
-/**
- * Stroke geometry — pure helpers extracted from `useDrawingTools`.
- *
- * Freedraw smoothing (Ramer–Douglas–Peucker) and shift-key angle snapping
- * are closed-form point math; they live here so the gesture hook owns only
- * store writes while the algorithms stay unit-tested.
- */
-
 export function getDistance(a: Point, b: Point): number {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-/** Snap a pointer to the nearest `stepDegrees` increment from `start`. */
 export function snapAngle(start: Point, end: Point, stepDegrees = 15): Point {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
@@ -39,10 +30,6 @@ export function perpendicularDistance(point: Point, start: Point, end: Point): n
   return numerator / denominator;
 }
 
-/**
- * Ramer–Douglas–Peucker polyline simplification. Collapses near-collinear
- * runs within `epsilon` px; passes through inputs of ≤2 points untouched.
- */
 export function simplifyRdp(points: Point[], epsilon: number): Point[] {
   if (points.length <= 2) return points;
 

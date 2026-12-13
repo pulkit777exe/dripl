@@ -16,19 +16,6 @@ const CommandPalette = dynamic(
   { ssr: false }
 );
 
-/**
- * The interactive half of a collaboration room.
- *
- * Nothing here fetches the room. `app/canvas/[fileId]/page.tsx` did that on the
- * server and, if the room was gone, rendered the "session has ended" panel
- * instead of mounting this at all. That is the whole point of the split: the
- * route that can decide the outcome decides it before a byte of canvas code
- * ships, instead of after hydration has already put a spinner on screen.
- *
- * What genuinely stays client-side is the canvas itself — pointer handlers, the
- * spatial index, the render loop, and the theme, which is only known in the
- * browser because `next-themes` resolves it from `localStorage`/`system`.
- */
 export function CanvasRoomRoute({ roomId }: { roomId: string }) {
   const { effectiveTheme } = useTheme();
   const [isHelpOpen, setIsHelpOpen] = useState(false);

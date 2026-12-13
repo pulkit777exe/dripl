@@ -18,14 +18,6 @@ import {
   getSelectionBounds as selectionBounds,
 } from './selection';
 
-/**
- * Canvas slice — composition root for element state.
- *
- * Element CRUD lives in `elementActions.ts`, z-order/alignment/grouping in
- * `arrangeActions.ts`, pure selection math in `selection.ts`. This module
- * keeps initial state plus the one-line setters, draft lifecycle, and the
- * delegation wrappers, then spreads the composed factories below.
- */
 
 export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSlice> = (
   set,
@@ -162,7 +154,6 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
   setClipboard: elements => set({ clipboard: elements }),
   clearClipboard: () => set({ clipboard: [] }),
 
-  // Drawing state (moved from RoughCanvas local state)
   isDrawing: false,
   marqueeSelection: null,
   eraserPath: [],
@@ -176,8 +167,6 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
     })),
   setCursorPosition: cursorPosition => set({ cursorPosition }),
 
-  // Pure selection helpers live in ./selection; thin wrappers keep the
-  // `state.*` call sites (pointer events) untouched.
   expandSelectionWithGroups: (ids, sceneElements) => expandSelection(ids, sceneElements),
 
   getSelectionBounds: (selected, sceneElements) => selectionBounds(selected, sceneElements),

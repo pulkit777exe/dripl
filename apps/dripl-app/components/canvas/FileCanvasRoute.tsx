@@ -27,20 +27,10 @@ const AUTOSAVE_DEBOUNCE_MS = 800;
 const CONFLICT_MESSAGE =
   'This file changed elsewhere. Reload it before saving over the newer version.';
 
-/**
- * Browsers cap `fetch(..., { keepalive: true })` at 64 KiB. Above that the
- * request rejects immediately, so a pagehide flush falls back to an ordinary
- * request rather than pretending the keepalive was sent.
- */
 const KEEPALIVE_BODY_LIMIT = 60_000;
 
 type Viewport = { zoom: number; panX: number; panY: number };
 
-/**
- * The full autosave-relevant scene. The no-op comparison uses this so a pan or
- * zoom is a real change. Conflict detection compares the durable file document
- * separately from the normalized editor state.
- */
 function sceneSnapshot(elements: DriplElement[], viewport: Viewport): string {
   return JSON.stringify({ elements, appState: viewport });
 }
@@ -49,14 +39,6 @@ function isSameViewport(a: Viewport | null, b: Viewport): boolean {
   return a !== null && a.zoom === b.zoom && a.panX === b.panX && a.panY === b.panY;
 }
 
-/**
- * Keep the optimistic fence monotonic. A save response can be older than a
- * fence another response already observed (for example, a keepalive flush that
- * committed just before an external write). Replacing the newer fence with the
- * older one would make the next save report a conflict that is already known.
- * ISO timestamps from the database sort chronologically, but parse them so a
- * malformed value cannot silently win.
- */
 function laterUpdatedAt(current: string | null, next: string): string {
   if (current === null) return next;
   const currentMs = Date.parse(current);
@@ -66,22 +48,6 @@ function laterUpdatedAt(current: string | null, next: string): string {
     : next;
 }
 
-/**
- * The interactive half of a saved canvas.
- *
- * `app/file/[id]/page.tsx` fetches the file on the server and hands the scene
- * over in `initialData`, which is the one thing here that used to cost a full
- * browser round trip after hydration. Autosave, conflict detection, thumbnails
- * and the Zustand wiring all stay on the client: they are per-keystroke,
- * per-conflict and per-frame concerns that a server render could not own, and
- * `fileUpdatedAtRef` below is the optimistic-concurrency token that only makes
- * sense in the browser's own timeline.
- *
- * The page used to render a centred `<Spinner/>` for the whole of the fetch.
- * The canvas chrome is now server-rendered markup and the scene is applied as
- * soon as the store mounts, so the toolbar, top bar and controls are on screen
- * before a single canvas chunk is requested.
- */
 export function FileCanvasRoute({
   fileId,
   fileName,
@@ -101,13 +67,6 @@ export function FileCanvasRoute({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
 
-  /*
-   * Scene and save state live in refs, not render state. Elements and the
-   * viewport change on every frame of a drag or pan; selecting them here would
-   * re-render the toolbar, top bar and controls each frame for a decision the
-   * autosave path can make from a store subscription alone. The canvas already
-   * renders from its own subscriptions.
-   */
   const hydratedRef = useRef(false);
   const sceneLoadedRef = useRef(false);
   const fileIdRef = useRef(fileId);
@@ -131,17 +90,11 @@ export function FileCanvasRoute({
   const saveConflictRef = useRef(false);
   const editGenerationRef = useRef(0);
   const appliedGenerationRef = useRef(0);
-  // Invalidates responses from a previous load of the same file. The file id
-  // alone is not enough: a reset or a re-applied scene can reuse it while an
-  // older save is still in flight.
   const saveEpochRef = useRef(0);
   const inFlightRef = useRef(false);
   const performSaveRef = useRef<() => void>(() => {});
 
   useEffect(() => {
-    // Clear the gate before touching the store: on a client-side navigation the
-    // previous file's subscription is still installed for the rest of this
-    // effect, and must not read the reset as a user edit.
     saveEpochRef.current += 1;
     hydratedRef.current = false;
     sceneLoadedRef.current = false;
@@ -175,26 +128,13 @@ export function FileCanvasRoute({
   }, [fileId, setFileMetadata]);
 
   useEffect(() => {
-    // A metadata refresh can arrive without a new scene to hydrate. Keep
-    // the open canvas and its save baseline in that case.
     setFileMetadata(fileId, fileName);
   }, [fileId, fileName, setFileMetadata]);
 
-  // Auth resolves after the server-rendered file has already mounted. Keep the
-  // user stamp in its own effect so that a null -> user transition cannot run
-  // the reset above and wipe the scene the bootstrap just loaded.
   useEffect(() => {
     if (user) setUserId(user.id);
   }, [user, setUserId]);
 
-  /**
-   * The file scene has been applied to the store.
-   *
-   * This is the only place a save baseline is taken. The store is empty until
-   * `CanvasBootstrap`'s asynchronous load lands; baselining from the store on
-   * the first render records `[]`, then treats the loaded scene as an edit and
-   * writes it straight back (and bumps `updatedAt` against any other tab).
-   */
   const handleSceneLoaded = useCallback(() => {
     if (!mountedRef.current || !hydratedRef.current) return;
     const state = useCanvasStore.getState();
@@ -232,14 +172,6 @@ export function FileCanvasRoute({
     }, AUTOSAVE_DEBOUNCE_MS);
   }, []);
 
-  /**
-   * Save one snapshot of the scene.
-   *
-   * Saves are serialized: a timer that fires while a PATCH is in flight leaves
-   * `pendingSaveRef` set and returns, and the in-flight completion re-arms the
-   * debounce. Two overlapping saves would race the optimistic fence and let an
-   * older response move `updatedAt` backwards.
-   */
   const performSave = useCallback(() => {
     if (!hydratedRef.current || !sceneLoadedRef.current || !userRef.current) return;
     if (saveErrorRef.current || saveConflictRef.current) return;
@@ -317,8 +249,6 @@ export function FileCanvasRoute({
     ) => {
       if (!isCurrentSave()) return;
       if (savedGeneration < appliedGenerationRef.current) {
-        // A newer save landed first; replaying this response would move the
-        // fence and the baseline back to older content.
         const latest = currentSnapshot();
         pendingSaveRef.current =
           latest !== null &&
@@ -370,17 +300,12 @@ export function FileCanvasRoute({
               latest.file.updatedAt
             );
             const { elements, appState } = readFileScene(latest.file.content, latest.file.appState);
-            // A retry is safe only when the server's scene still matches the
-            // base we loaded. Otherwise a human must choose/rebase the two
-            // scenes; silently overwriting either side is data loss.
             const savedFile = lastSavedFileRef.current;
             if (
               elements &&
               savedFile &&
               storedFileSnapshot({ elements, appState }) === storedFileSnapshot(savedFile)
             ) {
-              // Retry the latest local state, not the snapshot the timer
-              // captured: edits may have arrived while the 409 was being read.
               const retryState = useCanvasStore.getState();
               if (retryState.fileId !== saveFileId) return;
               const retryElements = retryState.elements;
@@ -397,9 +322,6 @@ export function FileCanvasRoute({
                 return;
               }
               const retryGeneration = editGenerationRef.current;
-              // Use the freshest fence: a keepalive flush may have committed
-              // after the `getFile` above and advanced it. The fetched
-              // `latest.file.updatedAt` would then be a guaranteed 409.
               const retryContent = {
                 elements: retryElements,
                 appState: { ...lastSavedFileRef.current?.appState, ...retryViewport },
@@ -436,12 +358,6 @@ export function FileCanvasRoute({
 
   performSaveRef.current = performSave;
 
-  /**
-   * Observe elements and the viewport without re-rendering this route. The
-   * debounce and the full JSON comparison stay out of the subscription: this
-   * runs on every store commit, and stringifying a large scene per frame is
-   * exactly the cost the old deferred comparison existed to avoid.
-   */
   const noteContentChange = useCallback(
     (state: ReturnType<typeof useCanvasStore.getState>) => {
       if (!hydratedRef.current || !sceneLoadedRef.current) return;
@@ -467,9 +383,6 @@ export function FileCanvasRoute({
 
   useEffect(() => useCanvasStore.subscribe(noteContentChange), [noteContentChange]);
 
-  // If the user was signed out while the scene loaded, edits made before auth
-  // resolved were ignored above. Retry once the user arrives rather than
-  // waiting for another edit to notice them.
   useEffect(() => {
     if (user) noteContentChange(useCanvasStore.getState());
   }, [user, noteContentChange]);
@@ -502,24 +415,14 @@ export function FileCanvasRoute({
       mountedRef.current && fileIdRef.current === saveFileId && saveEpochRef.current === flushEpoch;
 
     pendingSaveRef.current = true;
-    // `keepalive` caps the whole request at 64 KiB. Measure UTF-8 bytes, not
-    // UTF-16 code units: text full of emoji or CJK characters is up to 4x
-    // larger than `.length` suggests.
     const serialized = JSON.stringify(body);
     const useKeepalive =
       keepalive && new TextEncoder().encode(serialized).length <= KEEPALIVE_BODY_LIMIT;
     void apiClient
       .updateFile(saveFileId, body, useKeepalive ? { keepalive: true } : undefined)
       .then(result => {
-        // A hidden tab that comes back must not treat the next edit as a
-        // conflict: the flush did save, so advance the same baseline and fence
-        // a normal save would have advanced.
         if (!isCurrentFlush()) return;
         if (flushGeneration < appliedGenerationRef.current) return;
-        // A 409 handler may have observed a newer fence while this flush was
-        // in flight. Its response describes a state the server has already
-        // left; adopting it would let the next edit overwrite that newer state
-        // without noticing.
         if (
           laterUpdatedAt(fileUpdatedAtRef.current, result.file.updatedAt) !== result.file.updatedAt
         ) {
@@ -539,9 +442,6 @@ export function FileCanvasRoute({
               })
             : null;
         pendingSaveRef.current = latest !== null && latest !== snapshot;
-        // The flush covered everything now on screen, so an earlier conflict
-        // about this fence is resolved. A newer edit still leaves the banner
-        // up: it has not been saved.
         if (latest === snapshot) {
           saveConflictRef.current = false;
           setSaveError(null);
@@ -550,11 +450,6 @@ export function FileCanvasRoute({
       .catch(() => {});
   }, []);
 
-  // A hard reload or tab close does not run React's effect cleanup, so the
-  // debounced save would be discarded with the document. `pagehide` and a
-  // hidden document flush with keepalive instead. The CSRF token is warmed on
-  // mount because the request path cannot await a token fetch while the page
-  // is being torn down.
   useEffect(() => {
     void apiClient.getCsrfToken().catch(() => {});
   }, []);
@@ -579,9 +474,6 @@ export function FileCanvasRoute({
         window.clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = null;
       }
-      // SPA navigation: the document is still alive, so an ordinary request is
-      // enough. The store still holds this file's scene; the next route has not
-      // mounted yet.
       flushPendingSave(false);
       mountedRef.current = false;
     };

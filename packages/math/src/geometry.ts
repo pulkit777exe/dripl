@@ -40,8 +40,6 @@ export function isPointInRect(
   );
 }
 
-// ===== NEW ERASER UTILITIES =====
-
 export interface LineSegment {
   start: Point;
   end: Point;
@@ -54,9 +52,6 @@ export interface Bounds {
   height: number;
 }
 
-/**
- * Calculate the shortest distance from a point to a line segment
- */
 export function distanceToSegment(point: Point, segment: LineSegment): number {
   const { start, end } = segment;
   const l2 = Math.pow(end.x - start.x, 2) + Math.pow(end.y - start.y, 2);
@@ -74,21 +69,10 @@ export function distanceToSegment(point: Point, segment: LineSegment): number {
   return distance(point, projection);
 }
 
-/**
- * Check if two line segments intersect.
- *
- * Segments are treated as closed sets, so touching at a shared endpoint counts
- * as an intersection, and collinear overlap counts too. The previous strict
- * `ccw(a) !== ccw(b)` form got both of those wrong and did so
- * inconsistently: two segments meeting perpendicular at (5,0) reported
- * `true` while two collinear segments meeting at the same (5,0) reported
- * `false`.
- */
 export function segmentsIntersect(seg1: LineSegment, seg2: LineSegment): boolean {
   const { start: p1, end: p2 } = seg1;
   const { start: p3, end: p4 } = seg2;
 
-  // Sign of the cross product (p1 -> p2) x (p1 -> p3): 1 left, -1 right, 0 collinear.
   const orient = (a: Point, b: Point, c: Point): -1 | 0 | 1 => {
     const v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     return v > 0 ? 1 : v < 0 ? -1 : 0;
@@ -108,7 +92,6 @@ export function segmentsIntersect(seg1: LineSegment, seg2: LineSegment): boolean
   const straddles = (s1: -1 | 0 | 1, s2: -1 | 0 | 1): boolean => s1 * s2 < 0;
   if (straddles(d1, d2) && straddles(d3, d4)) return true;
 
-  // Collinear overlap and shared endpoints: one endpoint sits on the other segment.
   if (d1 === 0 && liesWithin(p3, p4, p1)) return true;
   if (d2 === 0 && liesWithin(p3, p4, p2)) return true;
   if (d3 === 0 && liesWithin(p1, p2, p3)) return true;
@@ -117,9 +100,6 @@ export function segmentsIntersect(seg1: LineSegment, seg2: LineSegment): boolean
   return false;
 }
 
-/**
- * Get bounding box for an array of points
- */
 export function getBounds(points: Point[]): Bounds {
   if (points.length === 0) {
     return { x: 0, y: 0, width: 0, height: 0 };
@@ -145,9 +125,6 @@ export function getBounds(points: Point[]): Bounds {
   };
 }
 
-/**
- * Check if two bounding boxes intersect
- */
 export function boundsIntersect(bounds1: Bounds, bounds2: Bounds): boolean {
   return !(
     bounds1.x + bounds1.width < bounds2.x ||
@@ -157,17 +134,6 @@ export function boundsIntersect(bounds1: Bounds, bounds2: Bounds): boolean {
   );
 }
 
-/**
- * Point in polygon test using ray casting algorithm.
- *
- * Points lying exactly on the boundary count as inside. The crossing-number
- * sweep alone cannot deliver that: it is direction-dependent, so for an
- * axis-aligned square it reported the left and top edges as inside and the
- * right and bottom edges as outside. `isPointInElement` pre-filters with a
- * closed (`<=`) box test and then delegates the shape test here, so a
- * diamond's top, right and bottom vertices were not hit-testable while its
- * left vertex was.
- */
 export function pointInPolygon(point: Point, polygon: Point[]): boolean {
   if (polygon.length < 3) return false;
 
@@ -202,13 +168,9 @@ export function pointInPolygon(point: Point, polygon: Point[]): boolean {
   return inside;
 }
 
-/**
- * Check if a line segment intersects with a polygon
- */
 export function segmentIntersectsPolygon(segment: LineSegment, polygon: Point[]): boolean {
   if (polygon.length < 2) return false;
 
-  // Check if segment intersects any edge of the polygon
   for (let i = 0; i < polygon.length; i++) {
     const j = (i + 1) % polygon.length;
     const edge: LineSegment = {
@@ -221,7 +183,6 @@ export function segmentIntersectsPolygon(segment: LineSegment, polygon: Point[])
     }
   }
 
-  // Check if segment is entirely inside polygon
   if (pointInPolygon(segment.start, polygon) || pointInPolygon(segment.end, polygon)) {
     return true;
   }
@@ -229,11 +190,6 @@ export function segmentIntersectsPolygon(segment: LineSegment, polygon: Point[])
   return false;
 }
 
-// ===== ADVANCED GEOMETRY OPERATIONS =====
-
-/**
- * Calculate center point of a bounds
- */
 export function getCenter(bounds: Bounds): Point {
   return {
     x: bounds.x + bounds.width / 2,
@@ -241,9 +197,6 @@ export function getCenter(bounds: Bounds): Point {
   };
 }
 
-/**
- * Calculate midpoint between two points
- */
 export function getMidpoint(p1: Point, p2: Point): Point {
   return {
     x: (p1.x + p2.x) / 2,
@@ -251,9 +204,6 @@ export function getMidpoint(p1: Point, p2: Point): Point {
   };
 }
 
-/**
- * Calculate vector between two points
- */
 export function getVector(from: Point, to: Point): Point {
   return {
     x: to.x - from.x,
@@ -261,9 +211,6 @@ export function getVector(from: Point, to: Point): Point {
   };
 }
 
-/**
- * Normalize a vector
- */
 export function normalizeVector(vector: Point): Point {
   const length = Math.sqrt(vector.x * vector.x + vector.y * vector.y);
   if (length === 0) return { x: 0, y: 0 };
@@ -273,32 +220,23 @@ export function normalizeVector(vector: Point): Point {
   };
 }
 
-/**
- * Calculate angle between two points
- */
 export function getAngle(p1: Point, p2: Point): number {
   return Math.atan2(p2.y - p1.y, p2.x - p1.x);
 }
 
-/**
- * Calculate distance from point to rectangle
- */
 export function distanceToRect(point: Point, rect: Bounds): number {
   const dx = Math.max(Math.max(rect.x - point.x, 0), point.x - (rect.x + rect.width));
   const dy = Math.max(Math.max(rect.y - point.y, 0), point.y - (rect.y + rect.height));
   return Math.sqrt(dx * dx + dy * dy);
 }
 
-/**
- * Calculate intersection point of two lines
- */
 export function getLineIntersection(line1: LineSegment, line2: LineSegment): Point | null {
   const { start: p1, end: p2 } = line1;
   const { start: p3, end: p4 } = line2;
 
   const denominator = (p1.x - p2.x) * (p3.y - p4.y) - (p1.y - p2.y) * (p3.x - p4.x);
 
-  if (denominator === 0) return null; // Parallel lines
+  if (denominator === 0) return null;
 
   const t = ((p1.x - p3.x) * (p3.y - p4.y) - (p1.y - p3.y) * (p3.x - p4.x)) / denominator;
   const u = -((p1.x - p2.x) * (p1.y - p3.y) - (p1.y - p2.y) * (p1.x - p3.x)) / denominator;
@@ -313,9 +251,6 @@ export function getLineIntersection(line1: LineSegment, line2: LineSegment): Poi
   return null;
 }
 
-/**
- * Calculate bounding box that contains all given bounds
- */
 export function getUnionBounds(boundsList: Bounds[]): Bounds {
   if (boundsList.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
 
@@ -339,9 +274,6 @@ export function getUnionBounds(boundsList: Bounds[]): Bounds {
   };
 }
 
-/**
- * Calculate bounding box intersection
- */
 export function getIntersectionBounds(bounds1: Bounds, bounds2: Bounds): Bounds | null {
   const x1 = Math.max(bounds1.x, bounds2.x);
   const y1 = Math.max(bounds1.y, bounds2.y);
@@ -360,11 +292,7 @@ export function getIntersectionBounds(bounds1: Bounds, bounds2: Bounds): Bounds 
   return null;
 }
 
-/**
- * Rotate bounds around center
- */
 export function rotateBounds(bounds: Bounds, center: Point, angle: number): Bounds {
-  // Rotate all corners
   const corners = [
     { x: bounds.x, y: bounds.y },
     { x: bounds.x + bounds.width, y: bounds.y },
@@ -375,7 +303,6 @@ export function rotateBounds(bounds: Bounds, center: Point, angle: number): Boun
     return { x, y };
   });
 
-  // Calculate new bounds
   const minX = Math.min(...corners.map(p => p.x));
   const minY = Math.min(...corners.map(p => p.y));
   const maxX = Math.max(...corners.map(p => p.x));
@@ -389,9 +316,6 @@ export function rotateBounds(bounds: Bounds, center: Point, angle: number): Boun
   };
 }
 
-/**
- * Scale bounds around center
- */
 export function scaleBounds(bounds: Bounds, center: Point, scale: number): Bounds {
   const dx = (bounds.x - center.x) * scale;
   const dy = (bounds.y - center.y) * scale;

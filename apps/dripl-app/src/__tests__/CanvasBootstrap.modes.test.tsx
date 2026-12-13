@@ -3,24 +3,6 @@ import { render, screen, act, fireEvent, waitFor } from '@testing-library/react'
 import { logError, logWarn } from '@dripl/common';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * The three bootstrap modes, driven through the real store.
- *
- * `CanvasBootstrap` picks where a scene comes from — IndexedDB, localStorage, or a
- * file payload — and each source has a rule that is easy to get backwards:
- *
- *   local: use the newest complete scene and restore local preferences.
- *   room:  a fresh authenticated room must be blanked, because the global store
- *          still holds the previous canvas. A shared *file* link must not be
- *          blanked — its scene has already been decrypted.
- *   file:  an existing local scene must not be clobbered without asking.
- *
- * `CanvasBootstrap.fileSceneKey.test.tsx` covers the commit-loop key and
- * `CanvasBootstrap.loop.test.tsx` covers the store-write storm, so neither is
- * repeated here. The real store is used because these modes are entirely about
- * what ends up in it.
- */
-
 const loadCanvasSnapshotFromIndexedDB = vi.fn();
 const saveLocalCanvasToIndexedDB = vi.fn();
 const loadLocalCanvasFromStorage = vi.fn();
@@ -113,7 +95,6 @@ const recoveryAppState: LocalCanvasState = {
   activeTool: 'select',
 };
 
-/** Drain the async bootstrap chain. */
 async function settle() {
   for (let turn = 0; turn < 10; turn += 1) {
     await act(async () => {
@@ -131,9 +112,6 @@ beforeEach(() => {
   loadLocalCanvasFromStorage.mockReset().mockReturnValue(emptyStorage);
   loadInitialScene.mockReset().mockResolvedValue({ elements: [], appState: null });
   startPerformanceObservers.mockReset();
-  // The logging spies are module-level, so they carry across tests
-  // unless cleared here — which would make the 'no warning' control
-  // fail on the previous test's call.
   vi.mocked(logWarn).mockClear();
   vi.mocked(logError).mockClear();
   document.body.innerHTML = '';
@@ -214,9 +192,6 @@ describe('CanvasBootstrap local mode', () => {
   });
 
   it('falls back to localStorage when IndexedDB has nothing', async () => {
-    // Regression: the fallback is what runs when IndexedDB is unavailable at all
-    // (private mode, or a first visit). Dropping it would leave the local canvas
-    // permanently blank.
     loadLocalCanvasFromStorage.mockReturnValue({
       elements: [element('from-localstorage')],
       appState: null,
@@ -229,9 +204,6 @@ describe('CanvasBootstrap local mode', () => {
   });
 
   it('restores the selection alongside the scene', async () => {
-    // Regression: elements and `selectedIds` come from the same snapshot but are
-    // written by two different calls. Restoring the scene without the selection
-    // leaves a restored file where the user had things selected but nothing is.
     loadLocalCanvasFromStorage.mockReturnValue({
       elements: [element('a'), element('b')],
       appState: null,
@@ -245,9 +217,6 @@ describe('CanvasBootstrap local mode', () => {
   });
 
   it('reports a truncated copy instead of letting it look complete', async () => {
-    // Regression: localStorage has a size cap, so a large canvas is restored
-    // partial. The warning exists so that is visible; dropping it means a user
-    // sees a scene missing its last N elements with no indication why.
     loadLocalCanvasFromStorage.mockReturnValue({
       elements: [element('a')],
       appState: null,
@@ -265,15 +234,11 @@ describe('CanvasBootstrap local mode', () => {
       totalElements: number;
     };
     expect(payload.event).toBe('local_canvas_truncated');
-    // Both counts, so the log says how much is missing rather than just that
-    // something was.
     expect(payload.restoredElements).toBe(1);
     expect(payload.totalElements).toBe(40);
   });
 
   it('says nothing about truncation when the copy was whole', async () => {
-    // The control for the test above: a warning on every local open would be
-    // noise that trains everyone to ignore it.
     loadLocalCanvasFromStorage.mockReturnValue({
       elements: [element('a')],
       appState: null,
@@ -286,19 +251,14 @@ describe('CanvasBootstrap local mode', () => {
   });
 
   it('restores the viewport and grid from the saved app state', async () => {
-    // Regression: `applyAppStateToStore` is a separate call from the elements one,
-    // so restoring the scene without it is entirely possible — and would drop the
-    // user back at the default zoom on every visit.
     loadLocalCanvasFromStorage.mockReturnValue({
       elements: [],
-      // The serialized form is a plain number, not the store's `{ value }`.
       appState: { zoom: 3, panX: 15, panY: -8, gridSize: 40 },
     } as unknown as ReturnType<typeof loadLocalCanvasFromStorage>);
 
     render(<CanvasBootstrap mode="local" theme="light" />);
     await settle();
 
-    // The store's `zoom` is a plain number, clamped by `setZoom` to [0.1, 20].
     const store = useCanvasStore.getState();
     expect(store.zoom).toBe(3);
     expect(store.panX).toBe(15);
@@ -306,10 +266,6 @@ describe('CanvasBootstrap local mode', () => {
   });
 
   it('mirrors later edits into IndexedDB once a stroke settles', async () => {
-    // Regression: this used to run at initialization only, which let a stale
-    // IndexedDB scene win on the next reload and silently discard everything
-    // drawn since. It is debounced at 500ms and skipped mid-stroke, because
-    // persisting every frame of a drag is the cost it is avoiding.
     vi.useFakeTimers();
     try {
       loadCanvasSnapshotFromIndexedDB.mockResolvedValue(null);
@@ -383,9 +339,6 @@ describe('CanvasBootstrap local mode', () => {
   });
 
   it('does not persist mid-stroke', async () => {
-    // Regression: `isDrawing` gates the mirror. Writing during a stroke would
-    // capture a half-finished path, and IndexedDB would then serve that as the
-    // scene on the next load.
     vi.useFakeTimers();
     try {
       render(<CanvasBootstrap mode="local" theme="light" />);
@@ -429,7 +382,6 @@ describe('CanvasBootstrap local mode', () => {
   });
 });
 
-/** Push elements through the store, the way an edit does. */
 function saveCanvasFromStore(elements: DriplElement[]) {
   act(() => {
     useCanvasStore.getState().setElements(elements, { skipHistory: true });
@@ -438,10 +390,6 @@ function saveCanvasFromStore(elements: DriplElement[]) {
 
 describe('CanvasBootstrap room mode', () => {
   it('blanks a fresh authenticated room so the previous canvas cannot flash', async () => {
-    // Regression: the global store still holds whatever canvas was open before.
-    // Without this, joining a room renders the old canvas until the socket's
-    // initial sync lands — which reads as your private work being shared with
-    // everyone in the room.
     act(() => {
       useCanvasStore.getState().setElements([element('my-private-scene')], {
         skipHistory: true,
@@ -456,11 +404,6 @@ describe('CanvasBootstrap room mode', () => {
   });
 
   it('leaves a shared file link intact', async () => {
-    // The control for the guard above, and the one that would break if the check
-    // were loosened to "any room mode". A shared *file* arrives already
-    // validated and decrypted, so blanking it would leave a blank canvas that
-    // the room snapshot cannot repair — the server stores only the encrypted
-    // envelope, so it legitimately has no scene to send.
     act(() => {
       useCanvasStore.getState().setElements([element('decrypted-scene')], {
         skipHistory: true,
@@ -474,8 +417,6 @@ describe('CanvasBootstrap room mode', () => {
   });
 
   it('does not read or write a scene of its own', async () => {
-    // Regression: room mode's scene arrives over the socket. Touching either
-    // durable store here would race that sync and could clobber it.
     render(<CanvasBootstrap mode="room" theme="light" roomSlug="a-room" />);
     await settle();
 
@@ -485,9 +426,6 @@ describe('CanvasBootstrap room mode', () => {
   });
 
   it('publishes the room slug to the store', async () => {
-    // Regression: the socket layer reads `roomSlug` out of the store rather than
-    // taking it as a prop, so failing to publish it leaves the canvas connected
-    // to nothing while looking perfectly normal.
     render(<CanvasBootstrap mode="room" theme="light" roomSlug="design-review" />);
     await settle();
 
@@ -497,9 +435,6 @@ describe('CanvasBootstrap room mode', () => {
 
 describe('CanvasBootstrap file mode', () => {
   it('loads a file scene with nothing to lose, without asking', async () => {
-    // Regression: the confirmation modal is gated on there being an existing
-    // scene. Prompting on an empty canvas would block every share link behind a
-    // dialog about replacing content that does not exist.
     loadInitialScene.mockResolvedValue({ elements: [element('from-file')], appState: null });
 
     render(
@@ -512,8 +447,6 @@ describe('CanvasBootstrap file mode', () => {
   });
 
   it('signals the applied file scene after it has actually reached the store', async () => {
-    // The file autosave baseline must be taken here, not at mount: the store is
-    // empty until this load resolves, so an earlier baseline records `[]`.
     const onSceneLoaded = vi.fn();
     loadInitialScene.mockResolvedValue({
       elements: [element('from-file')],
@@ -538,9 +471,6 @@ describe('CanvasBootstrap file mode', () => {
   });
 
   it('asks before replacing an existing scene, and replaces on confirm', async () => {
-    // Regression: the whole point of the modal. Confirming must apply the file
-    // scene; the guard is `initialElements.length > 0 && scene.elements.length > 0
-    // && !replaceExisting`, and dropping any one of those three changes behaviour.
     act(() => {
       useCanvasStore.getState().setElements([element('mine')], { skipHistory: true });
     });
@@ -551,7 +481,6 @@ describe('CanvasBootstrap file mode', () => {
     );
     await settle();
 
-    // Still mine: nothing has been applied while the question is open.
     expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['mine']);
 
     const replace = document.querySelector('.replace-btn')!;
@@ -564,9 +493,6 @@ describe('CanvasBootstrap file mode', () => {
   });
 
   it('keeps the existing scene when the confirmation is cancelled', async () => {
-    // Regression: cancelling must be a true no-op on the scene. It is also the
-    // only path on which the loaded scene is discarded, so a cancel that still
-    // applied it would be silent data loss.
     const onSceneLoaded = vi.fn();
     act(() => {
       useCanvasStore.getState().setElements([element('mine')], { skipHistory: true });
@@ -590,17 +516,11 @@ describe('CanvasBootstrap file mode', () => {
     await settle();
 
     expect(useCanvasStore.getState().elements.map(e => e.id)).toEqual(['mine']);
-    // No applied scene means no baseline: autosave must not arm for a file the
-    // user declined to load.
     expect(onSceneLoaded).not.toHaveBeenCalled();
-    // And the modal is gone, not left on screen.
     expect(document.querySelector('.replace-btn')).toBeNull();
   });
 
   it('cancels when the backdrop is clicked but a button is not', async () => {
-    // Regression: the backdrop handler checks `e.target === modal`. Without that
-    // check, a click on either button would bubble to the backdrop and cancel the
-    // replace the user just confirmed.
     act(() => {
       useCanvasStore.getState().setElements([element('mine')], { skipHistory: true });
     });
@@ -622,9 +542,6 @@ describe('CanvasBootstrap file mode', () => {
   });
 
   it('skips the confirmation when replaceExisting is set', async () => {
-    // Regression: `replaceExisting` is how a shared-file link opens a scene into
-    // a canvas that may still hold the previous one. It must replace outright —
-    // a modal here is unreachable in intent and would strand the user.
     act(() => {
       useCanvasStore.getState().setElements([element('mine')], { skipHistory: true });
     });
@@ -645,9 +562,6 @@ describe('CanvasBootstrap file mode', () => {
   });
 
   it('applies an empty file scene so a stale canvas is not left showing', async () => {
-    // Regression: an empty file is still a file. Skipping the write because
-    // "there is nothing to load" would leave the previously opened canvas on
-    // screen under the new file's name — the wrong document, silently.
     act(() => {
       useCanvasStore.getState().setElements([element('previous-file')], {
         skipHistory: true,
@@ -669,10 +583,6 @@ describe('CanvasBootstrap file mode', () => {
   });
 
   it('logs a failed load and still leaves the spinner', async () => {
-    // Regression: every read on this path is fallible — a corrupt payload, a
-    // revoked grant, private-mode IndexedDB. An unhandled rejection left the user
-    // on "Loading canvas..." for the rest of the session with nothing in the log.
-    // The caller's requirement is both halves: report it, and end the spinner.
     loadInitialScene.mockRejectedValue(new Error('corrupt payload'));
 
     render(
@@ -690,15 +600,11 @@ describe('CanvasBootstrap file mode', () => {
     expect(payload.mode).toBe('file');
     expect(payload.error).toBe('corrupt payload');
 
-    // An empty canvas the user can see and fix beats an infinite spinner.
     expect(screen.queryByText('Loading canvas...')).toBeNull();
     expect(screen.getByTestId('canvas')).toBeInTheDocument();
   });
 
   it('shows a loading state before the scene resolves', async () => {
-    // Regression: `isInitialized` is the only thing standing between the user and
-    // a blank canvas. Without it the RoughCanvas would mount over an empty store
-    // and then visibly pop as the scene arrives.
     let release: (v: unknown) => void = () => {};
     loadInitialScene.mockReturnValue(
       new Promise(resolve => {
@@ -724,9 +630,6 @@ describe('CanvasBootstrap file mode', () => {
 
 describe('CanvasBootstrap cross-cutting', () => {
   it('sets read-only on mount and clears it on unmount', async () => {
-    // Regression: unmounting without clearing would leave the store read-only
-    // forever, so every canvas after a shared-file visit is inert — and nothing
-    // in the UI says why.
     const { unmount } = render(<CanvasBootstrap mode="local" theme="light" readOnly />);
     await settle();
     expect(useCanvasStore.getState().readOnly).toBe(true);
@@ -736,18 +639,12 @@ describe('CanvasBootstrap cross-cutting', () => {
   });
 
   it('leaves a writable mount writable', async () => {
-    // The control for the test above: `readOnly` defaults false, and a default
-    // that leaked `true` would make every canvas read-only.
     render(<CanvasBootstrap mode="local" theme="light" />);
     await settle();
     expect(useCanvasStore.getState().readOnly).toBe(false);
   });
 
   it('keeps the default stroke theme-neutral, but never overwrites a user colour', async () => {
-    // Regression: the effect used to write `#ffffff` in dark mode. The
-    // renderer then ran Excalidraw's dark-mode filter on it, turning the
-    // stroke near-black on a near-black canvas. Storage must stay at the
-    // theme-neutral ink value; display transforms it to light.
     useCanvasStore.setState({ currentStrokeColor: '#1e1e1e' } as never);
     const { unmount } = render(<CanvasBootstrap mode="local" theme="light" />);
     await settle();
@@ -759,7 +656,6 @@ describe('CanvasBootstrap cross-cutting', () => {
     const dark = render(<CanvasBootstrap mode="local" theme="dark" />);
     await settle();
 
-    // A user colour survives.
     expect(useCanvasStore.getState().currentStrokeColor).toBe('#ff00ff');
 
     dark.unmount();
@@ -767,13 +663,10 @@ describe('CanvasBootstrap cross-cutting', () => {
     render(<CanvasBootstrap mode="local" theme="dark" />);
     await settle();
 
-    // A legacy/default white stroke is normalized back to the neutral ink.
     expect(useCanvasStore.getState().currentStrokeColor).toBe('#1e1e1e');
   });
 
   it('starts the performance observers exactly once', async () => {
-    // Regression: registered per mount, the observers accumulate across
-    // navigations and each one keeps its own entries alive.
     const { rerender } = render(<CanvasBootstrap mode="local" theme="light" />);
     await settle();
     rerender(<CanvasBootstrap mode="local" theme="dark" />);
@@ -783,10 +676,6 @@ describe('CanvasBootstrap cross-cutting', () => {
   });
 
   it('unsubscribes nothing it did not subscribe, and survives a re-render', async () => {
-    // Regression: the store subscription is via selectors, so a selector that
-    // returns a fresh object each call re-renders forever. `elements` is read by
-    // identity here; a `useShallow` slip would show up as an unstable render
-    // count rather than a thrown error.
     const { rerender } = render(<CanvasBootstrap mode="room" theme="light" roomSlug="r" />);
     await settle();
     expect(() => rerender(<CanvasBootstrap mode="room" theme="dark" roomSlug="r" />)).not.toThrow();

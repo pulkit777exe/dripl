@@ -158,7 +158,6 @@ describe('usePointerMoveQueue', () => {
     });
     expect(onPointerMove).toHaveBeenCalledTimes(1);
 
-    // The cancelled frame delivers nothing more.
     runFrames();
     expect(onPointerMove).toHaveBeenCalledTimes(1);
   });

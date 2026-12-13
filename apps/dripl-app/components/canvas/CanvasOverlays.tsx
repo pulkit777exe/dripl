@@ -7,14 +7,6 @@ import type { ContextMenuState } from '@/hooks/canvas/useContextMenu';
 
 const ContextMenu = lazy(() => import('./ContextMenu').then(m => ({ default: m.ContextMenu })));
 
-/**
- * Canvas overlays — presentational components extracted from RoughCanvas.
- *
- * Each overlay is a pure function of props (no store subscriptions inside),
- * so the orchestrator keeps every subscription and the JSX stays a flat
- * composition root. Behavior is verbatim: same markup, same handlers.
- */
-
 export function ConnectionStatusBanner({
   roomSlug,
   isConnected,

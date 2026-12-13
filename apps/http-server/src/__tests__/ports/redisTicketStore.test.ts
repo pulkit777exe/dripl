@@ -1,27 +1,3 @@
-/**
- * THE REDIS TICKET DRIVER, AGAINST A FAKE CLIENT — PLUS ITS CONFIG GATE AND
- * ITS LUA SCRIPT.
- *
- * Three layers, each honest about what it does and does not prove:
- *
- *   1. `resolveTicketConfig` — pure env mapping. No Redis involved at all.
- *   2. `createRedisTicketStore` against `FakeRedisTicketClient` — proves the
- *      driver's serialization (JSON value, `expiresAt` deadline), its TTL
- *      wiring (`SET ... NX PX`), its collision retry, and its single-shot
- *      consumption (exactly one `eval` per `consume`). What it does NOT prove
- *      is the Lua text itself: the fake emulates the script's *semantics* in
- *      TypeScript, so a typo in `TICKET_CONSUME_LUA` would pass this layer.
- *   3. `TICKET_CONSUME_LUA` under LuaJIT — runs the exact script text through
- *      every branch (missing, live, stale-but-present, boundary, replay)
- *      against stubbed `redis`/`cjson` globals. What *that* does not prove is
- *      the Upstash REST round-trip, which only a live instance exercises —
- *      and there is no live instance in this suite, by design.
- *
- * The memory driver this mirrors is covered in `ticketStore.test.ts` and is
- * deliberately not re-asserted here: this file is the Redis half of the port
- * contract, not a second copy of the memory half.
- */
-
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
@@ -66,19 +42,10 @@ class StubIds implements IdPort {
   }
 }
 
-/**
- * An in-memory Redis with `SET NX PX` and `EVAL` semantics, sharing the
- * driver's own clock so TTL behaviour is asserted by advancing a number. The
- * `eval` arm emulates what `TICKET_CONSUME_LUA` *means* (get, expiry check
- * against the driver's `now`, delete, return) — the script *text* is executed
- * separately, below, under LuaJIT.
- */
 class FakeRedisTicketClient implements RedisTicketClient {
   readonly sets: Array<{ key: string; value: string; opts: { nx: true; px: number } }> = [];
   evalCalls = 0;
-  /** Directly seedable, so tests can plant foreign or malformed values. */
   readonly entries = new Map<string, { value: string; deadline: number }>();
-  /** Next `set` replies, consumed in order; default is honest acceptance. */
   readonly setReplies: Array<'OK' | string | null> = [];
 
   constructor(private readonly clock: ClockPort) {}
@@ -93,7 +60,6 @@ class FakeRedisTicketClient implements RedisTicketClient {
     if (forced !== undefined) return forced;
     const current = this.entries.get(key);
     if (current && current.deadline > this.clock.nowMs()) {
-      // NX precondition fails: the id is taken.
       return null;
     }
     this.entries.set(key, { value, deadline: this.clock.nowMs() + opts.px });
@@ -208,9 +174,6 @@ describe('createRedisTicketStore — issue/consume', () => {
     await expect(store.consume(ticket)).resolves.toEqual(userPrincipal);
     await expect(store.consume(ticket)).resolves.toBeNull();
 
-    // One `eval` per `consume` is the whole cross-instance guarantee: the
-    // get, expiry check, and delete happen inside a single script, so two
-    // instances racing for the same ticket cannot both read it live.
     expect(client.evalCalls).toBe(2);
   });
 
@@ -245,8 +208,6 @@ describe('createRedisTicketStore — issue/consume', () => {
 
     await store.consume(ticket);
 
-    // Otherwise every unredeemed ticket lingers until its key TTL lapses with
-    // no reader to observe it — the script's explicit DEL is the reclamation.
     expect(client.entries.has(`${TICKET_KEY_PREFIX}${ticket}`)).toBe(false);
   });
 
@@ -258,12 +219,7 @@ describe('createRedisTicketStore — issue/consume', () => {
     expect(client.sets).toHaveLength(1);
     const call = client.sets[0]!;
     expect(call.key).toBe(`${TICKET_KEY_PREFIX}${ticket}`);
-    // The PX is the ticket TTL plus REDIS_TICKET_TTL_SLACK_MS: the slack keeps
-    // Redis key-expiry from pre-empting the script's own `expiresAt` verdict
-    // at the exact deadline (Redis reaps at `<=`, the script refuses at `<`).
     expect(call.opts).toEqual({ nx: true, px: WS_TICKET_TTL_MS + REDIS_TICKET_TTL_SLACK_MS });
-    // The value is the same shape the memory driver stores, so a key read in
-    // redis-cli is human-readable and the deadline is inspectable.
     expect(JSON.parse(call.value)).toEqual({
       principal: userPrincipal,
       expiresAt: 1_000_000 + WS_TICKET_TTL_MS,
@@ -297,8 +253,6 @@ describe('createRedisTicketStore — issue/consume', () => {
     const { client, store } = setup();
     client.setReplies.push('UNEXPECTED');
 
-    // Only `null` means "id taken". Any other non-`OK` reply is a transport
-    // surprise, and retrying it would risk minting twice.
     await expect(store.issue(userPrincipal, WS_TICKET_TTL_MS)).rejects.toThrow();
     expect(client.sets).toHaveLength(1);
   });
@@ -326,13 +280,6 @@ describe('createRedisTicketStore — issue/consume', () => {
 });
 
 describe('TICKET_CONSUME_LUA — executed, not just strung', () => {
-  /**
-   * The one branch the fake above cannot cover: whether the Lua *text* parses
-   * and does what the comment above it claims. Runs the exact exported string
-   * under LuaJIT (5.1 semantics, as Redis embeds) with stubbed `redis`/`cjson`
-   * globals — see `ticketConsume.lua` for the harness. Skipped, loudly rather
-   * than silently, where no LuaJIT exists.
-   */
   const harnessPath = fileURLToPath(new URL('./ticketConsume.lua', import.meta.url));
   let hasLuajit = false;
   try {
@@ -357,8 +304,6 @@ describe('TICKET_CONSUME_LUA — executed, not just strung', () => {
   });
 
   it.runIf(!hasLuajit)('is skipped only because LuaJIT is unavailable here', () => {
-    // A passing suite must not be mistaken for an executed script: if this
-    // case runs, the real coverage above did not.
     expect(hasLuajit).toBe(false);
   });
 });

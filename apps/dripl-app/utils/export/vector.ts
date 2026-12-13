@@ -40,14 +40,11 @@ export function exportToSvg(
     padding?: number;
     customWidth?: number;
     customHeight?: number;
-    /** Final display background; omitted keeps the SVG transparent. */
     background?: string;
     theme?: 'light' | 'dark';
   } = {}
 ): Blob {
   const padding = options.padding ?? 16;
-  // Transparent background reads as light; pass 'dark' for dark slides so
-  // the achromatic extremes remap exactly like the canvas renderer.
   const theme = options.theme ?? 'light';
   const bounds = getSceneBounds(elements);
   const requestedWidth =
@@ -65,7 +62,6 @@ export function exportToSvg(
 
   const defs: string[] = [];
 
-  /** Rotation wrapper: canvas angles are radians about the element center. */
   const rotationAttr = (element: DriplElement): string => {
     const angle = element.angle ?? 0;
     if (!angle) return '';
@@ -74,7 +70,6 @@ export function exportToSvg(
     return ` transform="rotate(${(angle * 180) / Math.PI} ${cx} ${cy})"`;
   };
 
-  // Frame clips live in scene coordinates, independently of child rotation.
   const clipDefs: string[] = [];
   const clipIdByFrame = new Map<string, string>();
   for (const element of elements) {
@@ -96,14 +91,12 @@ export function exportToSvg(
     return clipId ? `<g clip-path="url(#${escapeXml(clipId)})">${contents}</g>` : contents;
   };
 
-  /** Dash pattern matching the Rough.js strokeLineDash for the style. */
   const dashAttr = (element: DriplElement, strokeWidth: number): string => {
     if (element.strokeStyle === 'dashed') return ` stroke-dasharray="8 ${8 + strokeWidth}"`;
     if (element.strokeStyle === 'dotted') return ` stroke-dasharray="1.5 ${6 + strokeWidth}"`;
     return '';
   };
 
-  /** Arrowhead marker definitions, one per headed end (userSpaceOnUse). */
   const headMarker = (
     element: DriplElement,
     end: 'start' | 'end',
@@ -141,7 +134,6 @@ export function exportToSvg(
       .map(p => ({ x: p.x + element.x, y: p.y + element.y }));
   };
 
-  /** Centerline path data, honouring curved/elbow arrow routing. */
   const linearPathData = (element: DriplElement, world: Point[]): string => {
     const style =
       element.type === 'arrow' && 'arrowStyle' in element && typeof element.arrowStyle === 'string'
@@ -216,8 +208,6 @@ export function exportToSvg(
         );
       }
       if (type === 'freedraw') {
-        // The stroke is a filled variable-width outline, not a centerline —
-        // the same perfect-freehand polygon the canvas fills.
         const outline = getFreedrawOutline(element);
         if (outline.length === 0) return '';
         const points = outline.map(p => `${p.x},${p.y}`).join(' ');
@@ -249,8 +239,6 @@ export function exportToSvg(
               : element.x + element.width;
         const lineHeight = fontSize * 1.25;
         const lines = (element.text || '').split('\n');
-        // Same box-anchored layout as the canvas renderers: verticalAlign
-        // offsets against the stored box, which is sized from these metrics.
         const totalHeight = lines.length * lineHeight;
         const verticalAlign =
           'verticalAlign' in element &&
@@ -318,11 +306,6 @@ export function exportToSvg(
             )
           : '';
       }
-      // A frame is a real editor tool (`ExtraToolsDropdown`, shortcut F) and a
-      // valid scene type, and `rough-renderer.ts` draws it as a plain rectangle.
-      // Falling through to `return ''` dropped it, so a user who drew a frame and
-      // exported to SVG got a file with a hole where it was. Emitted the same way
-      // the renderer draws it rather than invented from scratch.
       if (type === 'frame') {
         const padding =
           'padding' in element && typeof element.padding === 'number' ? element.padding : 20;
@@ -336,11 +319,6 @@ export function exportToSvg(
           `<rect x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" rx="0" stroke="${stroke}" fill="${fill}" stroke-width="${strokeWidth}" opacity="${opacity}" />${inner}${label}`
         );
       }
-      // An embed is an iframe, which a static SVG cannot express. It does carry a
-      // `cachedPreview` image, though, so when the client captured one the export
-      // shows what the user was looking at instead of nothing. With no preview
-      // there is nothing faithful to emit and it is still dropped -- an iframe in
-      // an SVG would be neither valid nor safe.
       if (type === 'embed') {
         const preview =
           'cachedPreview' in element && typeof element.cachedPreview === 'string'
@@ -363,9 +341,6 @@ export function exportToSvg(
   const viewHeight = bounds.height + padding * 2;
   const allDefs = [...clipDefs, ...defs];
   const defsBlock = allDefs.length > 0 ? `<defs>${allDefs.join('')}</defs>` : '';
-  // The background rect comes after defs and before the scene, so it cannot
-  // cover any element. It is emitted only when the caller resolved one; an SVG
-  // without the option stays transparent, which is what clipboard/slides want.
   const background = options.background;
   const backgroundBlock = background
     ? `<rect x="${originX}" y="${originY}" width="${viewWidth}" height="${viewHeight}" fill="${escapeXml(

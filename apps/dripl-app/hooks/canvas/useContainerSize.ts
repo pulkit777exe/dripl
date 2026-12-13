@@ -2,13 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-/**
- * Canvas container sizing via ResizeObserver.
- *
- * Extracted verbatim from RoughCanvas: owns the container ref, the ready
- * flag, and the measured size. The callback ref assigns the element and
- * flips readiness; the effect observes and unobserves on unmount.
- */
 export function useContainerSize() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerReady, setContainerReady] = useState(false);

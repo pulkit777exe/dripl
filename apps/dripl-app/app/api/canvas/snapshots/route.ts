@@ -13,13 +13,6 @@ import { allowSnapshotRequest } from './_lib/snapshotRateLimit';
 import { resolveOwnedCanvasId } from './_lib/snapshotAccess';
 import { denySnapshotAccess, getSnapshotCaller, snapshotAccessCheckFailed } from './_lib/session';
 
-/**
- * Resolve a caller-supplied slug to a canvas they own, or the denial to send
- * instead. Both refusals are one answer by construction: `resolveOwnedCanvasId`
- * filters on `{ id, userId }` in the query, so a canvas that does not exist and
- * a canvas owned by somebody else return the same `null` and take the same
- * branch here.
- */
 async function authorizeCanvas(
   canvasId: string,
   userId: string,
@@ -37,12 +30,6 @@ async function authorizeCanvas(
 }
 
 export async function GET(request: NextRequest) {
-  // Version-history listing, and the only route here that enumerates. canvasId
-  // is REQUIRED, and owning it is required too: a list is a directory of ids,
-  // not a share, so handing it out on a guessed slug would turn every share
-  // link's canvas into an enumeration oracle. Metadata only — scene bytes stay
-  // behind the per-id GET. Mirrors the [id] route (no origin gate; read-only
-  // and no-store) rather than POST.
   const canvasId = request.nextUrl.searchParams.get('canvasId');
   if (!canvasId || canvasId.length > MAX_CANVAS_ID_LENGTH) {
     return NextResponse.json({ error: 'canvasId query parameter is required.' }, { status: 400 });
@@ -51,11 +38,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: 'Too many snapshot requests' }, { status: 429 });
   }
 
-  // Identity before existence. The 401 for a caller with no usable credential is
-  // byte-identical for a real canvas and a made-up one, so the refusal cannot
-  // be used to probe which canvases exist. The revocation check inside
-  // `getSnapshotCaller` reads `User.tokenVersion` by primary key and no canvas
-  // column, so it does not widen that probe.
   const caller = await getSnapshotCaller(request);
   if (!caller.authorized) return caller.response;
 
@@ -66,8 +48,6 @@ export async function GET(request: NextRequest) {
     const snapshots = await listSnapshotSummaries(access.canvasId);
     return NextResponse.json({ snapshots }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {
-    // A storage failure must not masquerade as "this canvas has no versions",
-    // which is the 200-with-an-empty-list answer below.
     return NextResponse.json({ error: 'Unable to list snapshots.' }, { status: 500 });
   }
 }
@@ -103,19 +83,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Invalid snapshot payload.' }, { status: 400 });
     }
 
-    // Scoping a snapshot to a canvas is the version-history feature, and it
-    // writes into that canvas's owner-visible state: it consumes their live
-    // capacity and shows up in their version list. So a supplied `canvasId`
-    // must be resolved to a canvas this caller owns before anything is
-    // written. Authorisation sits here — after the cheap origin, rate-limit and
-    // size gates, before the scene is parsed and before `createSnapshot` —
-    // because `canvasId` only exists inside the body. A caller who fails this
-    // gate gets the same 401/403 for a real canvas and a made-up one, because
-    // the lookup filters on `{ id, userId }` and returns `null` for both.
-    //
-    // An absent `canvasId` stays anonymous on purpose (see the comment above
-    // `createSnapshot` for why), so this block is the only credential
-    // requirement on the write path.
     let scopedCanvasId: string | undefined;
     if (typeof body.canvasId === 'string') {
       const caller = await getSnapshotCaller(request);
@@ -138,19 +105,12 @@ export async function POST(request: NextRequest) {
     }
 
     const serialized = JSON.stringify(elements.data);
-    // The request-body cap bounds the envelope; this bounds the serialized
-    // scene that actually lands in the column, and mirrors the
-    // `CanvasSnapshot_data_bytes` CHECK constraint on the table.
     if (new TextEncoder().encode(serialized).byteLength > MAX_SNAPSHOT_BYTES) {
       return NextResponse.json({ error: 'Snapshot too large.' }, { status: 413 });
     }
 
     const result = await createSnapshot({
       data: serialized,
-      // The id is the one `File.id` the ownership lookup returned, not the
-      // string the client sent: by this point the two are equal, and passing
-      // the resolved value keeps the stored binding to a real record even if
-      // the input were ever normalised upstream.
       ...(scopedCanvasId !== undefined ? { canvasId: scopedCanvasId } : {}),
     });
     if (result.status === 'capacity') {

@@ -9,13 +9,7 @@ export interface LaserPoint {
 }
 
 export interface LaserTrail {
-  /**
-   * Live array of points in the current trail. The renderer reads
-   * this ref each animation frame to avoid going through React.
-   * Never assign to `trail.points.current` from outside the hook.
-   */
   readonly points: MutableRefObject<ReadonlyArray<LaserPoint>>;
-  /** Bumps on laser start / end so the renderer can react. */
   isActive: boolean;
   append: (x: number, y: number) => void;
   end: () => void;
@@ -38,30 +32,9 @@ interface LaserMoveDetail {
   y: number;
 }
 
-/**
- * Owns the laser-pointer trail state for a single user. The component
- * using this hook is responsible for rendering; the hook is
- * responsible for:
- *
- *   1. Subscribing to the three `dripl:laser-*` window events that
- *      the collaboration broadcast layer emits.
- *   2. Accumulating points in a ref (avoiding re-renders on every
- *      pointer move).
- *   3. Exposing a stable ref that the renderer reads each animation
- *      frame without going through React.
- *   4. Bounding memory with a sliding cap on points per trail and an
- *      age-based prune.
- *
- * Putting the state behind a hook means the renderer can be a pure
- * paint loop that reads `trail.points.current` each frame, and the
- * accumulation / event / cleanup logic is testable in isolation
- * without a canvas.
- */
 export function useLaserTrail(): LaserTrail {
   const pointsRef = useRef<ReadonlyArray<LaserPoint>>([]);
   const [isActive, setIsActive] = useState(false);
-  // Mirror isActive into a ref so the event listener closure can read
-  // it without re-subscribing on every state change.
   const isActiveRef = useRef(false);
 
   const append = useCallback((x: number, y: number) => {
@@ -105,10 +78,6 @@ export function useLaserTrail(): LaserTrail {
     };
 
     const handleMove = (event: Event) => {
-      // Only append if a laser is active. A stray dripl:laser-move
-      // without a corresponding dripl:laser-start (e.g. a duplicate
-      // event after unmount-remount) would otherwise leak a stray
-      // point with no start.
       if (!isActiveRef.current) return;
       const detail = (event as CustomEvent<LaserMoveDetail>).detail;
       if (!detail) return;

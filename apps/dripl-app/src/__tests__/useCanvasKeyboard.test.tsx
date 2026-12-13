@@ -105,11 +105,6 @@ function setup(
   return { ...hook, interactionRef, lastToolBeforeSpaceRef, spies };
 }
 
-/**
- * Real key events land on the focused element and bubble to window, which is
- * what the hook's focus guards inspect. Dispatching straight on window would
- * make `event.target` the window and silently bypass every guard.
- */
 function dispatch(
   target: EventTarget,
   type: 'keydown' | 'keyup',
@@ -140,8 +135,6 @@ function keyUp(key: string, init: KeyboardEventInit = {}) {
 }
 
 function focus(target: HTMLElement) {
-  // Only attach when the caller has not already placed it — re-appending would
-  // detach it from the dialog or container the test is exercising.
   if (!target.isConnected) document.body.appendChild(target);
   act(() => {
     target.focus();
@@ -179,7 +172,6 @@ describe('useCanvasKeyboard tool switching', () => {
   it('does not preventDefault on a letter shortcut so browser shortcuts survive', () => {
     setup();
     expect(keyDown('r').defaultPrevented).toBe(false);
-    // Numeric shortcuts do preventDefault — they would otherwise type.
     expect(keyDown('2').defaultPrevented).toBe(true);
   });
 });
@@ -278,8 +270,6 @@ describe('useCanvasKeyboard focus guards', () => {
     setup();
     const editable = document.createElement('div');
     editable.tabIndex = 0;
-    // jsdom leaves `isContentEditable` undefined, so supply what a browser
-    // would report for a rich-text surface.
     Object.defineProperty(editable, 'isContentEditable', { configurable: true, value: true });
     focus(editable);
 
@@ -304,7 +294,6 @@ describe('useCanvasKeyboard editing commands', () => {
     expect(spies.setTextInput).toHaveBeenCalledWith(null);
     expect(spies.cancelDrawing).toHaveBeenCalledTimes(1);
     expect(spies.setDrawingState).toHaveBeenCalledWith(false);
-    // Escape must not swallow the browser's own dismiss affordances.
   });
 
   it('escape with an armed gesture rolls it back instead of clearing the selection', () => {
@@ -330,8 +319,6 @@ describe('useCanvasKeyboard editing commands', () => {
   });
 
   it('delete removes an arrow together with its bound label', () => {
-    // The injected resolver mirrors the store's own cascade semantics; assert
-    // the end-to-end effect on the store rather than on the spy.
     const arrow = {
       id: 'arrow-1',
       type: 'arrow',
@@ -592,7 +579,6 @@ describe('useCanvasKeyboard listener lifecycle', () => {
     keyUp(' ', { code: 'Space' });
     keyDown('r');
 
-    // With no listener nothing changes the tool.
     expect(useCanvasStore.getState().activeTool).toBe('select');
   });
 });
@@ -603,9 +589,6 @@ describe('useCanvasKeyboard history shortcuts', () => {
   });
 
   it('undoes and redoes a store mutation', () => {
-    // Regression: the undo/redo arms are the ones most easily shadowed by a
-    // neighbouring binding — undo silently doing nothing leaves the canvas
-    // looking frozen while Ctrl+Z appears to work.
     seed([rect('a', 100, 100)], ['a']);
     setup();
     act(() => {
@@ -621,9 +604,6 @@ describe('useCanvasKeyboard history shortcuts', () => {
   });
 
   it('binds the modifier to the platform: meta on macOS, ctrl elsewhere', () => {
-    // Regression: the platform check is the only thing standing between a Mac
-    // user and Ctrl+Z (which on macOS is "delete backwards"), and between a
-    // Windows/Linux user and Cmd+Z, which they cannot press at all.
     seed([rect('a', 100, 100)], ['a']);
     act(() => {
       useCanvasStore.getState().translateElements(['a'], 50, 0);
@@ -631,7 +611,6 @@ describe('useCanvasKeyboard history shortcuts', () => {
     Object.defineProperty(navigator, 'platform', { configurable: true, get: () => 'MacIntel' });
     try {
       setup();
-      // Ctrl must NOT be the undo modifier on macOS.
       expect(keyDown('z', { ctrlKey: true }).defaultPrevented).toBe(false);
       expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 150 });
 
@@ -649,8 +628,6 @@ describe('useCanvasKeyboard z-order extremes', () => {
   });
 
   it('sends to back and brings to front with the modified brackets', () => {
-    // Regression: the plain brackets own "backward/forward"; if the modified
-    // pair falls through to the same arm, "send to back" is unreachable.
     seed([rect('a'), rect('b', 300), rect('c', 600)], ['c']);
     setup();
 
@@ -668,9 +645,6 @@ describe('useCanvasKeyboard space auto-repeat', () => {
   });
 
   it('ignores repeated key-downs: the flag stays set and no tool is recorded', () => {
-    // Regression: a held space key repeats keydown. With the old tool-flip
-    // this is where the restore target got clobbered; now repeats must be
-    // pure no-ops beyond holding the flag.
     const { interactionRef, lastToolBeforeSpaceRef } = setup({ activeTool: 'rectangle' });
     useCanvasStore.getState().setActiveTool('rectangle');
 
@@ -688,9 +662,6 @@ describe('useCanvasKeyboard space auto-repeat', () => {
   });
 
   it('does not clear the space-pan flag when an unrelated key is released', () => {
-    // Regression: the keyup handler is global, so releasing any key while
-    // space-panning runs through it. Clearing the flag unconditionally would
-    // end the pan early the moment the user taps another shortcut mid-pan.
     const { interactionRef, lastToolBeforeSpaceRef } = setup({
       activeTool: 'rectangle',
     });

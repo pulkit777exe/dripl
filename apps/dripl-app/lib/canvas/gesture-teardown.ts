@@ -1,17 +1,6 @@
 import type { DriplElement } from '@dripl/common';
 import type { InteractionState } from '@/hooks/canvas/useCanvasPointerEvents';
 
-/**
- * Gesture teardown — extracted from `useCanvasPointerEvents`.
- *
- * Every transform gesture (resize/rotate/drag) ends the same way: reset the
- * interaction flags, clear the binding index, drop the editing marker, and
- * — critically — release the collaboration locks. A leaked lock freezes the
- * element for every other collaborator, so the unlock protocol is pinned by
- * tests. Resize additionally commits the transient state and clears the
- * binding hover.
- */
-
 export interface TransformTeardownDeps {
   setIsActive: (active: boolean) => void;
   setEditingElementId: (id: string | null) => void;

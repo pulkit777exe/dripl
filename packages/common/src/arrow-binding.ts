@@ -2,15 +2,10 @@ import type { DriplElement } from './types/element';
 
 const BINDABLE_TYPES = new Set(['rectangle', 'ellipse', 'diamond', 'image', 'frame']);
 
-/**
- * Whether an element can be bound to by an arrow.
- * The bindable set is BINDABLE_TYPES below; keep the two in sync.
- */
 export function isBindableElement(el: DriplElement): boolean {
   return BINDABLE_TYPES.has(el.type);
 }
 
-/** Normalize the legacy detached endpoint representation at stored-data boundaries. */
 export function normalizeLegacyArrowBindings<T>(element: T): T {
   if (!element || typeof element !== 'object') return element;
   const record = element as Record<string, unknown>;
@@ -22,7 +17,6 @@ export function normalizeLegacyArrowBindings<T>(element: T): T {
   return normalized as T;
 }
 
-/** Rebuild reverse arrow references from endpoint bindings when restoring a scene. */
 export function repairBindings(elements: DriplElement[]): DriplElement[] {
   const live = new Map(
     elements.filter(element => !element.isDeleted).map(element => [element.id, element])

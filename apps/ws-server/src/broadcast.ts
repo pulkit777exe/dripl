@@ -18,8 +18,6 @@ function canSend(ws: WebSocket, transient: boolean): boolean {
   const backlog = ws.bufferedAmount;
   if (transient && backlog >= PRESENCE_BACKLOG_BYTES) return false;
   if (backlog >= RELIABLE_BACKLOG_BYTES) {
-    // Do not silently drop a scene update or wait for a close frame behind the
-    // same backlog. Rejoining the room gives the peer a fresh snapshot.
     ws.terminate();
     return false;
   }

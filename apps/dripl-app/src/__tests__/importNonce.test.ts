@@ -1,18 +1,3 @@
-/**
- * The `.dripl` import path must not mint a freshness key that two different
- * payloads share.
- *
- * `reconciliation.ts` documents the exact condition under which replicas stop
- * converging: when one element id carries two distinct payloads under one
- * identical `(version, versionNonce)`, the tie is resolved by arrival order and
- * the merge keeps whichever arrived first. The live mutation path mints 31
- * random bits, so it hits that condition with probability ~2^-31.
- *
- * This path used to mint a constant `0` instead, which made the condition
- * reachable by a user rather than by chance: two people edit a canvas, both
- * export, both re-import — and every element that lacked a `versionNonce`
- * arrived at the same key with different content.
- */
 import { describe, expect, it } from 'vitest';
 import { normalizeImportedElement } from '../../utils/export/normalize';
 

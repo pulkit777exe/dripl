@@ -5,16 +5,6 @@ import { normalizeElement } from '@/utils/canvasUtils';
 import { ensureFractionalIndexes, buildElementsById } from '@/lib/store/helpers';
 import type { TombstoneFilter } from '@/lib/collab/tombstones';
 
-/**
- * Scene — single home for frontend scene restore + remote reconciliation.
- *
- * Two entry points, one pipeline:
- * every entry path (localStorage, IndexedDB, file import, collab sync)
- * funnels through the same normalize → index → sort pipeline, and every
- * remote merge funnels through the same version/nonce fence.
- */
-
-/** Normalize unknown input into a sorted, indexed scene. */
 export function restoreElements(raw: unknown): DriplElement[] {
   const list = Array.isArray(raw) ? raw : [];
   const normalized = (list as DriplElement[])
@@ -30,7 +20,6 @@ export function restoreElements(raw: unknown): DriplElement[] {
   return ensureFractionalIndexes(repairBindings(normalized));
 }
 
-/** Serialize a scene for storage/transport (whole-payload JSON). */
 export function serializeScene(elements: readonly DriplElement[]): string {
   return JSON.stringify(elements);
 }
@@ -99,11 +88,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/**
- * Validate unknown persisted UI state into an allowlisted partial.
- * Unknown keys are dropped, invalid
- * values fall back to defaults (by omission — the store keeps its own).
- */
 export function restoreAppState(raw: unknown): RestoredAppState {
   if (!isRecord(raw)) return {};
   const out: RestoredAppState = {};
@@ -150,7 +134,6 @@ export function restoreAppState(raw: unknown): RestoredAppState {
   return out;
 }
 
-/** Store setters a restored app-state can flow into; all optional. */
 export interface AppStateActions {
   setTheme?: (theme: 'light' | 'dark' | 'system') => void;
   setZoom?: (zoom: number) => void;
@@ -167,10 +150,6 @@ export interface AppStateActions {
   setCanvasBackground?: (background: string | null) => void;
 }
 
-/**
- * Apply validated app-state onto the store. Single home for the
- * bootstrap/file-import paths so validation and application never drift.
- */
 export function applyRestoredAppState(restored: RestoredAppState, actions: AppStateActions): void {
   if (restored.theme) actions.setTheme?.(restored.theme);
   if (typeof restored.zoom === 'number') actions.setZoom?.(restored.zoom);
@@ -199,7 +178,6 @@ export function applyRestoredAppState(restored: RestoredAppState, actions: AppSt
 
 const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
 
-/** Allowlist canvas background overrides to hex colors (or explicit null). */
 export function isHexColor(value: string): boolean {
   return value.length <= 9 && HEX_COLOR.test(value);
 }
@@ -209,40 +187,18 @@ export interface ReconcileInput {
   added: readonly DriplElement[];
   updated: readonly DriplElement[];
   deleted: readonly string[];
-  /**
-   * Move-only updates: merged onto the local copy ({...local, x, y, version,
-   * versionNonce}) and run through the same lock/tombstone/freshness rules
-   * as full updates. Unknown ids are skipped — the healing tick re-baselines
-   * a receiver that missed the full record.
-   */
   moved?: readonly MovedElement[];
   draftId?: string | null;
   isLocked?: (id: string) => boolean;
-  /**
-   * Local delete markers (frontend tombstones). Records for a tombstoned id
-   * are ignored so a stale add/update cannot resurrect a deleted element.
-   */
   tombstones?: TombstoneFilter | null;
 }
 
 export interface ReconcileOutput {
   nextById: Map<string, DriplElement>;
   changed: boolean;
-  /** Remote deletes that were applied — the caller should tombstone them. */
   appliedDeleted: string[];
 }
 
-/**
- * Merge remote add/update/delete batches into local state.
- *
- * Rules:
- * - elements locked by an active local gesture (or the in-progress draft)
- *   are never replaced by remote records;
- * - records for tombstoned (deleted) ids are ignored — deletes win;
- * - otherwise the lower-version / lower-nonce record loses via
- *   `shouldAcceptElement`;
- * - deletes apply unless the id is locally locked.
- */
 export function reconcileScene(input: ReconcileInput): ReconcileOutput {
   const nextById = new Map(input.localById);
   const isProtected = (id: string) => id === input.draftId || input.isLocked?.(id) === true;
@@ -289,15 +245,12 @@ export function reconcileScene(input: ReconcileInput): ReconcileOutput {
     for (const id of input.deleted) {
       if (isProtected(id)) continue;
       if (nextById.delete(id)) changed = true;
-      // Record even already-absent ids: the delete itself is the signal that
-      // a racing add for this id is stale.
       appliedDeleted.push(id);
     }
   }
   return { nextById, changed, appliedDeleted };
 }
 
-/** Build the id map for a restored scene (convenience for store setters). */
 export function restoredSceneMap(elements: readonly DriplElement[]): Map<string, DriplElement> {
   return buildElementsById(elements);
 }

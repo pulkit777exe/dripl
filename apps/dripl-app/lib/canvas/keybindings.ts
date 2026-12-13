@@ -1,19 +1,5 @@
 import type { ActiveTool } from '@/lib/store';
 
-/**
- * Keybinding resolver — pure dispatch extracted from `useCanvasKeyboard`.
- *
- * The hook owns focus guards, the Space pan override, and store execution;
- * everything else is a precedence-ordered map from (modifiers, key) to a
- * first-match action. Single home for the shortcut table, unit-tested
- * without keyboards or stores.
- *
- * One fixed bug vs the inline chain: Cmd/Ctrl+Shift+F previously fell into
- * the plain Cmd+F (find) branch because it was checked first, so "fit to
- * screen" was unreachable by keyboard. The resolver checks the shifted
- * variant first.
- */
-
 export const LETTER_TOOLS: Record<string, ActiveTool> = {
   v: 'select',
   r: 'rectangle',
@@ -69,7 +55,6 @@ export type KeybindingAction =
   | { kind: 'paste-style' };
 
 export interface KeybindingInput {
-  /** Lowercased `e.key`. Brackets match only unshifted (shift yields `{`/`}`). */
   key: string;
   cmdOrCtrl: boolean;
   altKey: boolean;
@@ -80,11 +65,9 @@ export interface KeybindingInput {
 
 export interface ResolvedKeybinding {
   action: KeybindingAction;
-  /** Whether the hook must `preventDefault` (mirrors the inline chain). */
   preventDefault: boolean;
 }
 
-/** First-match resolution in the historical precedence order. */
 export function resolveKeybinding(input: KeybindingInput): ResolvedKeybinding | null {
   const { key, cmdOrCtrl, altKey, shiftKey, readOnly, hasSelection } = input;
   const plain = !cmdOrCtrl && !altKey && !shiftKey;
@@ -114,16 +97,12 @@ export function resolveKeybinding(input: KeybindingInput): ResolvedKeybinding | 
   if (cmdOrCtrl && key === 'a') {
     return { action: { kind: 'select-all' }, preventDefault: true };
   }
-  // Shifted variant first: the inline chain checked plain Cmd+F first,
-  // making fit-to-screen unreachable.
   if (cmdOrCtrl && shiftKey && key === 'f') {
     return { action: { kind: 'fit' }, preventDefault: true };
   }
   if (cmdOrCtrl && key === 'f') {
     return { action: { kind: 'find' }, preventDefault: true };
   }
-  // Shifted clipboard variants precede plain copy/paste (same shadowing
-  // reason as Cmd+Shift+F above).
   if (cmdOrCtrl && shiftKey && key === 'c') {
     return { action: { kind: 'copy-style' }, preventDefault: true };
   }
@@ -171,8 +150,6 @@ export function resolveKeybinding(input: KeybindingInput): ResolvedKeybinding | 
     };
   }
 
-  // `key` is lowercased upstream (`e.key.toLowerCase()`), so Delete,
-  // Backspace, and Escape match here in lowercase form.
   if (key === 'delete' || key === 'backspace') {
     if (readOnly || !hasSelection) return null;
     return { action: { kind: 'delete-selection' }, preventDefault: true };
@@ -182,8 +159,6 @@ export function resolveKeybinding(input: KeybindingInput): ResolvedKeybinding | 
     return { action: { kind: 'escape' }, preventDefault: false };
   }
 
-  // Arrow-key nudge (Shift ×10). Plain arrows only — modifiers are reserved.
-  // Gated like delete: needs a selection and write access.
   if (!cmdOrCtrl && !altKey) {
     const step = shiftKey ? 10 : 1;
     if (key === 'arrowup' || key === 'arrowdown' || key === 'arrowleft' || key === 'arrowright') {

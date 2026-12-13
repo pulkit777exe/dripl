@@ -224,12 +224,6 @@ const measureText = (
 
   return {
     width: maxWidth,
-    // `lineHeight` is the element's unitless multiplier (1.2 in the factory,
-    // 1.4 from the overlays), not a pixel value, so the pixel line pitch is
-    // `fontSize * lineHeight` — the same product `measureFontSizeFromWidth`
-    // returns for one line. Multiplying by the bare multiplier made a 4-line
-    // 20px box report 4.8px instead of 96px, and the caller assigns this
-    // straight to `element.height`, collapsing the box around its own text.
     height: lines.length * fontSize * lineHeight,
   };
 };
@@ -248,11 +242,9 @@ export const resizeSingleTextElement = (
   const fontString = `${fontSize}px ${element.fontFamily || 'Arial'}`;
   const lineHeight = (element.lineHeight as number) || 1.2;
 
-  // Corner/top/bottom handles: scale font size proportionally, keep aspect ratio
   if (handleDirection.includes('n') || handleDirection.includes('s')) {
     const metricsWidth = origElement.width * (nextHeight / origElement.height);
     const metrics = measureFontSizeFromWidth(element, metricsWidth);
-    // Do NOT return x/y — let the pointer handler's origin computation take effect
     return {
       fontSize: metrics.size,
       width: metricsWidth,
@@ -260,14 +252,12 @@ export const resizeSingleTextElement = (
     };
   }
 
-  // Side handles (e/w): re-wrap text to new width, keep font size
   if (handleDirection === 'e' || handleDirection === 'w') {
     const minWidth = getMinTextElementWidth(fontString, lineHeight);
     const newWidth = Math.max(minWidth, nextWidth);
     const sourceText = (element as TextElement).originalText || element.text || '';
     const text = wrapText(sourceText, fontString, Math.abs(newWidth));
     const metrics = measureText(text, fontString, lineHeight, fontSize);
-    // Do NOT return x/y — let the pointer handler's origin computation take effect
     return {
       width: Math.abs(newWidth),
       height: Math.abs(metrics.height),
@@ -313,11 +303,6 @@ export const resizeSingleLinearElement = (
     shouldResizeFromCenter
   );
 
-  // Points are stored relative to the element origin, and a corner-fixed
-  // resize maps the old origin to the new one, so relative points scale about
-  // the local origin regardless of which handle moves. Scale the
-  // gesture-start points (not the latest transient) so repeated moves do not
-  // accumulate error.
   return {
     x: newOrigin.x,
     y: newOrigin.y,
@@ -364,8 +349,6 @@ export const resizeSingleFreeDrawElement = (
     shouldResizeFromCenter
   );
 
-  // Same relative-point argument as the linear case: scale gesture-start
-  // points about the local origin.
   return {
     x: newOrigin.x,
     y: newOrigin.y,

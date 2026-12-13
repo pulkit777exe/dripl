@@ -1,18 +1,6 @@
 import type { DriplElement, Point } from '@dripl/common';
 import { getElementBounds, rotatePoint } from '@dripl/math/intersection';
 
-/**
- * Multi-selection transform geometry — pure helpers for the group resize and
- * group rotate gestures.
- *
- * Single-element gestures live in `resize-geometry.ts` / `rotation.ts`; those
- * map one handle delta onto one element frame. A group gesture instead scales
- * (or rotates) every selected element about a shared fixed point derived from
- * the group's union frame, so the selection moves as one rigid sheet like in
- * Excalidraw. The pointer-event hook owns store writes; everything closed-form
- * lives here, unit-tested.
- */
-
 export interface GroupFrame {
   x: number;
   y: number;
@@ -22,7 +10,6 @@ export interface GroupFrame {
 
 const MIN_GROUP_SIZE = 4;
 
-/** Axis-aligned union of the members' (rotation-aware) bounds. */
 export function unionFrame(elements: readonly DriplElement[]): GroupFrame | null {
   let minX = Infinity;
   let minY = Infinity;
@@ -47,16 +34,6 @@ export interface GroupResizeOptions {
   altKey: boolean;
 }
 
-/**
- * Map every snapshot member through a group resize about the fixed point.
- *
- * The fixed point is the corner opposite the dragged handle (the group's
- * center with Alt, mirroring the single-element from-center path). Scale
- * factors come from the resized union frame. A rotated member cannot absorb
- * non-uniform world scaling without shear, so the whole selection scales
- * proportionally when any member is rotated. Linear and freehand points
- * scale relative to their member's origin.
- */
 export function groupResizeMapping(
   snapshot: ReadonlyMap<string, DriplElement>,
   frame: GroupFrame,
@@ -119,25 +96,15 @@ function containsRotatedElement(elements: ReadonlyMap<string, DriplElement>): bo
 }
 
 function dimensionScale(size: number, delta: number): number {
-  // Clamp the group footprint, without inflating groups that start below the
-  // usual minimum or changing the proportions of individual elements.
   return Math.max(Math.min(MIN_GROUP_SIZE, size), size + delta) / size;
 }
 
-/** Normalize a rotation delta to (-PI, PI] so pointer wrap-around cannot spin the group. */
 export function normalizeRotationDelta(delta: number): number {
   while (delta > Math.PI) delta -= Math.PI * 2;
   while (delta <= -Math.PI) delta += Math.PI * 2;
   return delta;
 }
 
-/**
- * Map every snapshot member through a group rotation: each center orbits the
- * group center by `deltaAngle` and each angle advances by the same delta, so
- * relative layout is preserved while members spin in place like the group
- * does. Linear/freedraw points need no remapping — they rotate rigidly with
- * their element's angle.
- */
 export function groupRotateMapping(
   snapshot: ReadonlyMap<string, DriplElement>,
   center: Point,

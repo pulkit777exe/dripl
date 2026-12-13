@@ -9,7 +9,6 @@ export const createUiSlice: StateCreator<CanvasStoreState, [], [], UiSlice> = se
   lastSaved: null,
   aiGenerating: false,
 
-  // UI state (moved from RoughCanvas local state)
   isDragging: false,
   isPanning: false,
   isResizing: false,
@@ -24,7 +23,6 @@ export const createUiSlice: StateCreator<CanvasStoreState, [], [], UiSlice> = se
   markSaved: () => set({ isSaving: false, lastSaved: Date.now() }),
   setAiGenerating: aiGenerating => set({ aiGenerating }),
 
-  // UI state setters
   setIsDragging: isDragging => set({ isDragging }),
   setIsPanning: isPanning => set({ isPanning }),
   setIsResizing: isResizing => set({ isResizing }),

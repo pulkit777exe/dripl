@@ -40,13 +40,6 @@ function seed(elements: DriplElement[], selectedIds: string[]) {
   useCanvasStore.getState().setSelectedIds(new Set(selectedIds));
 }
 
-/**
- * Exercises the controller's public beginResize/beginRotate contract directly
- * (PR4: the former useTransformStart wrapper was removed). The controller
- * captures the pointer on the interactive canvas selected by its `data-layer`
- * role, so the harness needs a real container with two labelled canvases: the
- * static one must be skipped.
- */
 function setup(options: { readOnly?: boolean; captured?: number[] } = {}) {
   const container = document.createElement('div');
   const overlay = document.createElement('canvas');
@@ -292,7 +285,6 @@ describe('CanvasInteractionController.beginResize', () => {
     expect(useCanvasStore.getState().isResizing).toBe(false);
     expect(lockElementsForGesture).not.toHaveBeenCalled();
     expect(setEditingElementId).not.toHaveBeenCalled();
-    // The overlay handle must not fall through to the canvas beneath it.
     expect(stopPropagation).toHaveBeenCalled();
   });
 
@@ -327,8 +319,6 @@ describe('CanvasInteractionController.beginResize', () => {
     expect(interaction.resizeHandle).toBe('se');
     expect(interaction.resizeInitialEl).toBeNull();
     expect(Array.from(interaction.resizeInitialEls?.keys() ?? [])).toEqual(['a', 'b']);
-    // Union frame of the two 100x80 boxes at x 100 and x 300, padded by
-    // half the 2px stroke on every side (the same box the overlay draws).
     expect(interaction.resizeGroupFrame).toEqual({ x: 99, y: 49, width: 302, height: 82 });
     expect(useCanvasStore.getState().isResizing).toBe(true);
     expect([...lockElementsForGesture.mock.calls[0]![0]].sort()).toEqual(['a', 'b']);
@@ -413,7 +403,6 @@ describe('CanvasInteractionController.beginRotate', () => {
     expect(interaction.rotating).toBe(true);
     expect(interaction.rotateInitialEl).toBeNull();
     expect(Array.from(interaction.rotateInitialEls?.keys() ?? [])).toEqual(['a', 'b']);
-    // Union of two 100x80 boxes at x 10 and x 110 -> center (110, 60).
     expect(interaction.rotateCenter).toEqual({ x: 110, y: 60 });
     expect(useCanvasStore.getState().isRotating).toBe(true);
     expect([...lockElementsForGesture.mock.calls[0]![0]].sort()).toEqual(['a', 'b']);

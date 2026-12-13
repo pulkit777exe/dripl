@@ -1,8 +1,5 @@
 #!/bin/bash
 
-# Google Cloud Run Deployment Script for Dripl Backend
-# Usage: ./scripts/deploy-cloudrun.sh [http|ws|all|secrets|help]
-
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -215,7 +212,6 @@ Deployment settings:
 EOF
 }
 
-# Main
 case "${1:-all}" in
   help|--help|-h)
     show_help

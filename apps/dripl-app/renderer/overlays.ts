@@ -2,17 +2,7 @@ import type { DriplElement, Point } from '@dripl/common';
 import { getElementBounds } from '@dripl/math/intersection';
 import type { CollaboratorCursor, MarqueeSelection, SceneViewport } from './sceneTypes';
 
-/**
- * Scene overlays — extracted verbatim from `interactiveScene.ts`.
- *
- * Everything drawn on top of (or under) the element pass: grid dots,
- * multi-selection box, marquee, collaborator cursors, remote-lock
- * overlays, binding indicators, and the eraser trail. The composer in
- * `interactiveScene.ts` owns transform setup and draw order.
- */
-
 const MARQUEE_DASH = [6, 4];
-/** Minimum on-screen spacing between grid dots, mirroring the static grid pass. */
 const MIN_GRID_CELL_PX = 10;
 
 export function worldToScreen(point: Point, viewport: SceneViewport): Point {
@@ -31,8 +21,6 @@ export function drawGridDots(
   gridSize: number
 ) {
   if (!(gridSize > 0)) return;
-  // Coarsen like the static grid pass so dots stay ≥10px apart instead of
-  // merging into a wash (or being hard-hidden below an arbitrary zoom).
   const cellPx = gridSize * viewport.zoom;
   const step = gridSize * Math.max(1, Math.ceil(MIN_GRID_CELL_PX / cellPx));
   if (!(step > 0)) return;
@@ -47,8 +35,6 @@ export function drawGridDots(
 
   ctx.save();
   ctx.fillStyle = theme === 'dark' ? 'rgba(255,255,255,0.16)' : 'rgba(0,0,0,0.16)';
-  // One path + one fill for all dots: per-dot beginPath/arc/fill was O(dots)
-  // fill calls for identical output.
   ctx.beginPath();
   for (let x = startX; x <= worldRight; x += step) {
     for (let y = startY; y <= worldBottom; y += step) {
@@ -73,8 +59,6 @@ export function drawSelectionBox(
   );
   if (selected.length === 0) return;
 
-  // Only draw axis-aligned selection box if multiple elements are selected.
-  // Single elements use the highly-optimized rotated HTML SelectionOverlay.
   if (selected.length <= 1) return;
 
   let minX = Infinity;
@@ -227,13 +211,11 @@ export function drawBindingIndicator(
 
   ctx.save();
 
-  // Different colors for start vs end binding
   ctx.strokeStyle = bindingPoint === 'start' ? '#3B82F6' : '#E8462A';
   ctx.lineWidth = lineWidth;
   ctx.setLineDash([6 / viewport.zoom, 4 / viewport.zoom]);
   ctx.globalAlpha = 0.8;
 
-  // Draw dashed rectangle around the bound shape
   ctx.beginPath();
   ctx.roundRect(
     bounds.x - padding,
@@ -244,7 +226,6 @@ export function drawBindingIndicator(
   );
   ctx.stroke();
 
-  // Draw a small circle at the center to indicate binding mode
   const centerX = bounds.x + bounds.width / 2;
   const centerY = bounds.y + bounds.height / 2;
   const radius = 6 / viewport.zoom;

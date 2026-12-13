@@ -36,11 +36,6 @@ import {
   resolveGestureBindingUpdates,
 } from '@/lib/canvas/arrow-binding-coordinator';
 
-/**
- * Screen-space press-then-move threshold before a press becomes a drag or a
- * marquee. Below it the gesture is a click: selection still applies on
- * pointer-down, but nothing else arms.
- */
 export const CLICK_DRAG_THRESHOLD_PX = 4;
 
 export function clickDragThresholdWorld(zoom: number): number {
@@ -54,30 +49,20 @@ export interface InteractionState {
   dragStartCanvasPos: { x: number; y: number } | null;
   dragInitialElements: Map<string, DriplElement> | null;
   dragging: boolean;
-  /**
-   * Press recorded but not yet a drag: selection is applied on pointer-down,
-   * but locks, history and `isDragging` wait until the pointer travels past
-   * CLICK_DRAG_THRESHOLD_PX (screen). A plain click therefore never churns
-   * collaboration locks or writes an undo step.
-   */
   pendingDrag: {
     startPos: { x: number; y: number };
     snapshot: Map<string, DriplElement>;
   } | null;
-  /** Empty-press recorded but not yet a marquee (same threshold gating). */
   pendingMarqueeStart: { x: number; y: number } | null;
   historyPushed: boolean;
   resizing: boolean;
   resizeHandle: string | null;
   resizeStartCanvasPos: { x: number; y: number } | null;
   resizeInitialEl: DriplElement | null;
-  /** Multi-selection resize baseline: one frozen clone per selected element. */
   resizeInitialEls: Map<string, DriplElement> | null;
-  /** Union frame of the multi-selection at gesture start. */
   resizeGroupFrame: { x: number; y: number; width: number; height: number } | null;
   rotating: boolean;
   rotateInitialEl: DriplElement | null;
-  /** Multi-selection rotate baseline + center/angle at gesture start. */
   rotateInitialEls: Map<string, DriplElement> | null;
   rotateCenter: { x: number; y: number } | null;
   rotateStartAngle: number;
@@ -157,7 +142,6 @@ export interface CanvasInteractionSnapshot {
   gridSize: number;
   isEditingElementId: string | null;
   draftElement: DriplElement | null;
-  /** Current style/drawing defaults for new shapes. */
   currentStrokeColor: string;
   currentBackgroundColor: string;
   currentStrokeWidth: number;
@@ -311,11 +295,8 @@ export interface CanvasInteractionController {
   beginResize(handle: ResizeHandle, e: React.PointerEvent): void;
   beginRotate(e: React.PointerEvent): void;
   dispose(): void;
-  /** Compatibility: mutable interaction state for legacy hooks/tests. */
   readonly state: InteractionState;
-  /** Compatibility: legacy ref-style access used by characterization tests. */
   readonly interactionRef: { current: InteractionState };
-  /** Compatibility: exposed for characterization tests. */
   readonly eraserHitIdsRef: { current: Set<string> };
   readonly lastToolBeforeSpaceRef: { current: string | null };
 }
@@ -484,8 +465,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
   }
 
   private acceptsPointer(e: React.PointerEvent): boolean {
-    // Some touchscreens report palm contacts during a stroke. They must not
-    // replace the pen's draft or finish it when the hand lifts.
     return this.activePenId === null || e.pointerId === this.activePenId;
   }
 
@@ -511,8 +490,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     this.eraserPending = [];
     this.deps.store.setEraserPath(prev => [...prev, ...batch]);
     const state = this.deps.store.getSnapshot();
-    // Screen-space constant radius: a fixed world radius is a 2px needle at
-    // zoom 0.1 and an 80px bomb at zoom 4 (Excalidraw parity).
     const radius = 20 / Math.max(state.zoom, 0.1);
     for (const point of batch) {
       const candidates = this.deps.hitTest.spatialIndex.tree.search({
@@ -531,10 +508,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         }
       });
     }
-    // Delete on contact, not on release (Excalidraw parity): the stroke
-    // erases as it touches. History is pushed once at the first hitting
-    // batch and each batch deletes with skipHistory, so the whole stroke
-    // stays one undo step — and a stroke that hits nothing writes none.
     if (this.eraserHitIdsRef.current.size > 0) {
       if (!this.eraserHistoryPushed) {
         this.captureHistory();
@@ -608,8 +581,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       });
       if (this.touchNavigation || this.state.touchPointers.size >= 2) {
         if (!this.touchNavigation) {
-          // Roll back an edit already started by the first finger before the
-          // second turns the gesture into navigation.
           this.cancelSceneGesture();
           this.touchNavigation = true;
           this.state.panning = true;
@@ -631,9 +602,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const isTemporaryPan = this.state.isSpacePressed || e.button === 1;
     if (currentTool === 'hand' || isTemporaryPan) {
       e.preventDefault();
-      // The tool itself never changes for a temporary pan (Space or middle
-      // button), so there is nothing to restore — the flag alone drives it.
-      // Recording the tool here would leave a stale restore behind.
       this.lastToolBeforeSpaceRef.current = null;
       this.state.panning = true;
       this.state.panStartClient = { x: e.clientX, y: e.clientY };
@@ -665,12 +633,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         }
       }
 
-      // Get all elements at this point for overlap resolution
       const allHitElements = this.deps.hitTest.getElementsAtPosition(x, y);
-      // `getElementsAtPosition` returns hits from top z-order to bottom.
-      // Prefer an already-selected hit so a selected object can be dragged
-      // through an overlapping object; otherwise select the first (topmost)
-      // hit rather than the bottom-most one.
       let element: DriplElement | null = null;
       if (allHitElements.length > 0) {
         const state = this.deps.store.getSnapshot();
@@ -698,8 +661,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           if (idsToTrack.has(el.id)) snapshot.set(el.id, JSON.parse(JSON.stringify(el)));
         });
 
-        // Record the press; the drag (locks, history, isDragging) arms on
-        // the first supra-threshold move, so a click never churns them.
         this.state.pendingDrag = { startPos: { x, y }, snapshot };
         this.state.pendingMarqueeStart = null;
       } else {
@@ -782,8 +743,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           }
         }
       };
-      // Dismissing the picker fires `cancel` (no `change`), which would
-      // otherwise strand the hidden input in the DOM for the session.
       input.addEventListener('cancel', detach, { once: true });
       input.click();
       return;
@@ -793,8 +752,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       this.deps.store.setIsDrawing(true);
       this.eraserHitIdsRef.current.clear();
       this.eraserHistoryPushed = false;
-      // Drop a batch stranded by an interrupted stroke; flushing here would
-      // append stale points ahead of the new stroke.
       if (this.eraserFlushId !== null) {
         if (this.deps.env.hasAnimationFrame()) {
           this.deps.env.cancelFrame(this.eraserFlushId);
@@ -891,9 +848,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
 
-    // Arm a pending press once it travels past the click threshold. Locks,
-    // history and isDragging all start here — never on pointer-down — so a
-    // click is side-effect-free beyond the selection itself.
     const pendingDrag = this.state.pendingDrag;
     if (pendingDrag && !this.state.dragging) {
       const threshold = clickDragThresholdWorld(this.deps.store.getSnapshot().zoom);
@@ -946,8 +900,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         dy,
         { shiftKey: e.shiftKey, altKey: e.altKey }
       );
-      // Bound arrows outside the selection follow via the gesture index,
-      // exactly like the single-element path.
       this.applyGestureUpdates(
         resolveGestureUpdates(
           this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
@@ -982,14 +934,12 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           ? parseInt(handle.slice('arrow-insert-'.length), 10)
           : -1;
 
-      // Handle midpoint insertion - insert a new point at the midpoint of the segment
       if (arrowInsertMatch >= 0) {
         const updatedElement = insertLinearMidpoint(el, arrowInsertMatch);
         if (!updatedElement) return;
 
         if (el.id) this.applyGestureUpdates(new Map([[el.id, updatedElement]]));
 
-        // Set up for dragging the newly inserted point
         this.state.resizeHandle = `arrow-point-${arrowInsertMatch}` as string;
         this.state.resizeInitialEl = updatedElement;
         this.state.resizeStartCanvasPos = { x, y };
@@ -998,7 +948,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       }
 
       if (isArrowEndpoint || arrowPointMatch >= 0) {
-        // Point count validation lives in dragLinearPoint (null → return).
         const pointCount =
           'points' in el && Array.isArray((el as { points?: unknown }).points)
             ? (el as { points: unknown[] }).points.length
@@ -1104,7 +1053,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       }
 
       if (el.id) {
-        // Primary plus binding follow-ups in one commit, as the drag path.
         this.applyGestureUpdates(
           resolveGestureUpdates(
             this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
@@ -1123,8 +1071,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     ) {
       const center = this.state.rotateCenter;
       const pointerAngle = Math.atan2(y - center.y, x - center.x);
-      // Snap the relative delta (the single path snaps the absolute angle;
-      // groups have no absolute angle, only this delta).
       const rawDelta = normalizeRotationDelta(
         pointerAngle - this.state.rotateStartAngle
       );
@@ -1148,7 +1094,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
     if (this.state.rotating && this.state.rotateInitialEl) {
       const el = this.state.rotateInitialEl;
-      // Shift snaps to 15° increments (Excalidraw parity).
       const rawAngle = computeRotationAngle(el, x, y);
       const angle = e.shiftKey
         ? Math.round(rawAngle / (Math.PI / 12)) * (Math.PI / 12)
@@ -1159,8 +1104,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       }
       const updatedElement: DriplElement = { ...el, angle };
       if (el.id) {
-        // Labels only: rebinding arrow endpoints mid-rotate would be a
-        // behavior change of its own, not batching.
         this.applyGestureUpdates(
           resolveGestureUpdates(
             this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
@@ -1186,7 +1129,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         this.state.historyPushed = true;
       }
 
-      // Shift constrains the move to the dominant axis (Excalidraw parity).
       const moveX = e.shiftKey && Math.abs(totalDeltaY) > Math.abs(totalDeltaX) ? 0 : totalDeltaX;
       const moveY =
         e.shiftKey && Math.abs(totalDeltaX) >= Math.abs(totalDeltaY) ? 0 : totalDeltaY;
@@ -1201,9 +1143,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
         primaryUpdates.set(id, updatedEl);
       });
-      // Primary geometry plus binding follow-ups (bound arrows, labels) in
-      // one commit: two commits re-render the canvas subtree twice per frame
-      // for a single visible frame.
       this.applyGestureUpdates(
         resolveGestureUpdates(
           this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
@@ -1218,8 +1157,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (!this.deps.store.getSnapshot().isDrawing) return;
 
     if (currentTool === 'eraser') {
-      // Accumulate the sample; the scheduled flush appends the frame's
-      // batch in one commit (see flushEraserAccumulator).
       this.eraserPending.push({ x, y });
       this.scheduleEraserFlush();
       return;
@@ -1243,14 +1180,11 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           altKey: e.altKey,
           pressure: e.pressure,
           pointerType: e.pointerType,
-          // Only pen pressure is real; mouse/touch report a constant 0.5,
-          // which would render every stroke flat. Derive it from velocity.
           simulatePressure: e.pointerType !== 'pen',
         },
         this.deps.store.getSnapshot().elements as DriplElement[]
       );
 
-      // Detect nearby shapes for binding visual feedback during arrow drawing
       if (currentTool === 'arrow') {
         const snapshot = this.deps.store.getSnapshot();
         const { hoveredBindingId, startPointBindingId } = detectArrowDrawingBindingHover(
@@ -1295,7 +1229,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const state = this.deps.store.getSnapshot();
     if (state.marqueeSelection?.active) {
       const rect = normalizeMarquee(state.marqueeSelection.start, state.marqueeSelection.end);
-      // Use spatial index to narrow candidates, then check intersection
       const candidates = this.deps.hitTest.spatialIndex.tree.search(rect);
       const candidateIds = new Set(candidates.map(c => c.id));
       const hitIds = matchMarqueeElements(
@@ -1323,9 +1256,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
 
-    // A press that never travelled past the click threshold commits
-    // nothing: a click on empty space (selection was already cleared on
-    // pointer-down) or a click on an element (selection already applied).
     if (this.state.pendingMarqueeStart) {
       this.state.pendingMarqueeStart = null;
       return;
@@ -1335,9 +1265,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
     if (this.state.resizing) {
       const state = this.deps.store.getSnapshot();
-      // Group path: commit every member the same way the single path
-      // commits its one element (version bump + broadcast + cache
-      // invalidation through updateElement).
       const groupIds = this.state.resizeInitialEls
         ? Array.from(this.state.resizeInitialEls.keys())
         : null;
@@ -1395,9 +1322,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       }
 
       if (currentTool === 'eraser') {
-        // Drain samples that never reached a frame. Hits were already
-        // deleted live per batch (single undo step from stroke start), so
-        // this only completes a tap with no frame in between.
         this.flushEraserAccumulator();
         this.clearGestureChanges();
 
@@ -1419,11 +1343,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         currentTool === 'embed'
       ) {
         if (currentTool === 'embed') {
-          // An embed without a captured URL cannot commit: the schema
-          // requires one, so finishing would store an unrenderable element.
-          // Discard the draft instead of leaving it stuck (the old fallthrough
-          // armed neither finish nor cancel) and drop the stale pending URL
-          // so the next embed does not reuse it.
           const draft = this.deps.store.getSnapshot().draftElement;
           const url = draft && 'url' in draft && typeof draft.url === 'string' ? draft.url : '';
           this.deps.store.clearPendingEmbed();
@@ -1458,15 +1377,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     else this.cancelActiveGesture();
   };
 
-  /**
-   * Roll back the armed gesture to its start snapshot and tear it down,
-   * without committing anything. Returns whether a gesture was armed.
-   *
-   * Escape calls this first (a second Escape clears the selection), and
-   * pointer-cancel calls it instead of the commit path in `handlePointerUp`.
-   * Snapshots are restored through the transient updater so no history entry
-   * is written; the matching finalize releases the collaboration locks.
-   */
   cancelActiveGesture = (): boolean => {
     this.activePenId = null;
     this.state.touchPointers.clear();
@@ -1480,8 +1390,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const state = this.deps.store.getSnapshot();
     let cancelled = false;
 
-    // Presses that never travelled past the click threshold evaporate: there
-    // is nothing visible to roll back, so they do not count as armed.
     interaction.pendingDrag = null;
     interaction.pendingMarqueeStart = null;
 
@@ -1541,7 +1449,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       if (tool === 'laser') {
         this.deps.env.dispatchEvent(new CustomEvent('dripl:laser-end'));
       } else if (tool === 'eraser') {
-        // Drop samples that have not flushed and restore earlier hits.
         if (this.eraserFlushId !== null && this.deps.env.hasAnimationFrame()) {
           this.deps.env.cancelFrame(this.eraserFlushId);
           this.eraserFlushId = null;
@@ -1571,9 +1478,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const selectedIdsArray = Array.from(state.selectedIds);
     if (selectedIdsArray.length === 0) return;
 
-    // Multi-selection: snapshot every unlocked member and arm the group
-    // path. The corner/rotate handles the overlay renders for groups were
-    // previously inert (silently dropped below); now they scale the sheet.
     if (selectedIdsArray.length > 1) {
       const members = state.elements.filter(
         el =>
@@ -1613,7 +1517,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
     const startPos = this.deps.getCanvasCoordinates(e);
 
-    // Deep clone element to freeze it as the baseline
     const frozenEl: DriplElement = JSON.parse(JSON.stringify(element));
 
     this.state.resizing = true;
@@ -1623,13 +1526,9 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     this.state.resizeInitialEl = frozenEl;
 
     this.deps.store.setIsResizing(true);
-    // Lock: prevent remote reconciliation from overwriting this element.
     this.deps.store.setEditingElementId(element.id);
     this.deps.collab.lockElementsForGesture([element.id]);
 
-    // Capture pointer on the interactive canvas so we still get events outside
-    // it. Selected by layer role, not by DOM order, so reordering the
-    // static/interactive stack cannot misdirect the capture.
     const canvas = this.deps.containerRef?.current?.querySelector(
       'canvas[data-layer="interactive"]'
     ) as HTMLCanvasElement | null;
@@ -1691,7 +1590,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     this.state.rotateInitialEl = frozenEl;
 
     this.deps.store.setIsRotating(true);
-    // Lock: prevent remote reconciliation from overwriting this element.
     this.deps.store.setEditingElementId(element.id);
     this.deps.collab.lockElementsForGesture([element.id]);
 
@@ -1710,9 +1608,6 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     this.eraserFlushId = null;
     this.eraserPending = [];
     this.deps.store.setEraserPath([]);
-    // Release any gesture-held collaboration locks so a remote element never
-    // stays locked by a dead controller (same invariant as the gesture
-    // finalize/cancel paths).
     this.deps.collab.unlockGestureElements();
     this.viewListeners.clear();
   }

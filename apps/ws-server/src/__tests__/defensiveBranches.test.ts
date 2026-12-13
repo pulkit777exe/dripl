@@ -1,12 +1,3 @@
-/**
- * The remaining defensive branches, gathered in one file because each is small
- * and none deserves a suite of its own. What they have in common is that each
- * is a place where the code decided a hostile or broken input must be handled
- * without throwing and without touching durable state.
- *
- * Where a branch is genuinely unreachable (and says so in its own comment), it
- * is left uncovered rather than contrived — see the task report.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DriplElement } from '@dripl/common';
 
@@ -58,10 +49,6 @@ describe('capacity accounting ignores entries that are not elements', () => {
   afterEach(clearSaveTimers);
 
   it('does not count nulls, primitives, arrays, or id-less objects as new ids', () => {
-    // The remote channel carries whatever a peer published. Counting a garbage
-    // entry as a new id would consume the room's usable capacity on every
-    // malformed message; under-counting would let the scene pass the cap. The
-    // only correct answer is that none of these are elements at all.
     const room = getOrCreateRoom('cap-junk');
     expect(
       wouldExceedSceneCapacity(room, [
@@ -79,10 +66,6 @@ describe('capacity accounting ignores entries that are not elements', () => {
   });
 
   it('counts one id repeated across a batch exactly once', () => {
-    // The admission funnel deduplicates by id before storing, so capacity has
-    // to agree with it: a peer that resends the same new id in every slot must
-    // consume one slot, or a legitimate batch is refused because the scene is
-    // "full".
     const room = getOrCreateRoom('cap-repeat');
     const batch = Array.from({ length: 50 }, () => rect('same-id'));
     expect(wouldExceedSceneCapacity(room, batch)).toBe(false);
@@ -103,10 +86,6 @@ describe('remote add path', () => {
   afterEach(clearSaveTimers);
 
   it('applies a peer add, marks the room, and schedules the save', () => {
-    // The success arm of the remote funnel, and the one `index.ts` gates its
-    // broadcast on. If this returned false the delta would be applied but never
-    // relayed, so two instances' clients would diverge while their owners stayed
-    // consistent with each other.
     const room = getOrCreateRoom('remote-add-ok') as RoomState;
     expect(
       applyRemoteSceneMessage(room, { type: 'add_element', element: rect('from-peer') }).changed
@@ -128,10 +107,6 @@ describe('remote add path', () => {
   });
 
   it('works on a room built without a tombstone map', () => {
-    // `getOrCreateRoom` always supplies one in production, but the tombstone
-    // helpers create it lazily on purpose so a room assembled elsewhere is not a
-    // crash. A `room.tombstones.get` without that guard would throw inside the
-    // Redis dispatch, where nothing catches it.
     const room = {
       roomId: 'no-tombstones',
       elements: new Map<string, DriplElement>(),
@@ -161,7 +136,6 @@ describe('the load-time scene envelope', () => {
     dbMock.file.updateManyAndReturn.mockResolvedValue([{ updatedAt: T1 }]);
   });
 
-  /** What a later save would write — the envelope's only consumer. */
   async function envelopeSeenBySave(roomId: string): Promise<Record<string, unknown>> {
     const room = getOrCreateRoom(roomId);
     room.elements.set('marker', rect('marker'));
@@ -175,10 +149,6 @@ describe('the load-time scene envelope', () => {
   }
 
   it('is absent when the stored scene has none', async () => {
-    // The envelope is captured at load and reused on every save. A row with no
-    // envelope must leave the room with an empty one rather than keeping a
-    // previous room's — otherwise one room's share payload gets written into
-    // another room's row.
     dbMock.file.findUnique.mockResolvedValue({
       content: JSON.stringify({ elements: [] }),
       updatedAt: T1,
@@ -208,8 +178,6 @@ describe('the load-time scene envelope', () => {
   });
 
   it('reads a malformed envelope as absent rather than as a load failure', async () => {
-    // `encryptedPayload` present but not `{iv, data}` must not crash a join and
-    // must not become a half-populated envelope that a later save writes back.
     dbMock.file.findUnique.mockResolvedValue({
       content: JSON.stringify({
         elements: [],
@@ -224,8 +192,6 @@ describe('the load-time scene envelope', () => {
   });
 
   it('accepts a flat {iv, data} envelope as well as the nested one', async () => {
-    // Two shapes exist in the column. Reading only one loses the share payload
-    // on the next save, which silently un-breaks a share link.
     dbMock.file.findUnique.mockResolvedValue({
       content: JSON.stringify({ elements: [], iv: 'flat-iv', data: 'flat-data' }),
       updatedAt: T1,
@@ -252,10 +218,6 @@ describe('a stale debounce handle on an already-clean room', () => {
   });
 
   it('drops the handle without writing', async () => {
-    // A debounce that fires after the room was already saved and cleaned: a
-    // redundant fenced UPDATE for identical content, and if the handle were
-    // re-armed the room would look permanently scheduled to a process that has
-    // nothing to write.
     const room = getOrCreateRoom('clean-debounce');
     room.recordType = 'file';
     room.dirty = false;

@@ -1,9 +1,3 @@
-/**
- * Vector globe glyph for embed placeholders, shared by the static bitmap
- * renderer and the interactive draft renderer. An emoji (`🌐`) renders
- * differently per platform and is missing entirely in some headless export
- * environments, so the placeholder is drawn: circle, meridian, equator.
- */
 export function drawGlobeGlyph(
   ctx: CanvasRenderingContext2D,
   cx: number,

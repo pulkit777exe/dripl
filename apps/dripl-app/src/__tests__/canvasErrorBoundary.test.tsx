@@ -24,7 +24,6 @@ describe('CanvasErrorBoundary', () => {
 
   it('swallows a render error so one broken layer cannot blank the canvas', () => {
     vi.spyOn(common, 'logError').mockImplementation(() => undefined);
-    // React logs the caught error itself; silence it so the run stays readable.
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     const { container } = render(
@@ -85,9 +84,6 @@ describe('CanvasErrorBoundary', () => {
       </CanvasErrorBoundary>
     );
 
-    // Re-rendering the parent does not reset hasError, so the healthy child
-    // stays hidden until the boundary itself unmounts. That is the intended
-    // behaviour for a canvas layer: remount instead of half-restoring.
     expect(screen.queryByText('healthy child')).not.toBeInTheDocument();
   });
 });

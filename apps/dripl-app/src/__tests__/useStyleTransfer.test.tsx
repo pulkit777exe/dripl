@@ -111,8 +111,6 @@ describe('useStyleTransfer paste', () => {
 
     let pasted = false;
     act(() => {
-      // Re-select: the copy step leaves the selection alone, but the target
-      // set is what matters here.
       useCanvasStore.getState().setSelectedIds(new Set(['b']));
       pasted = result.current.pasteElementStyle();
     });
@@ -201,9 +199,6 @@ describe('useStyleTransfer paste', () => {
       result.current.pasteElementStyle();
     });
 
-    // The store reports nothing changed; the hook still returned true because a
-    // snapshot and a selection existed. What must hold is that no undo step was
-    // burned on a no-op paste.
     expect(useCanvasStore.getState().past.length).toBe(before);
   });
 });

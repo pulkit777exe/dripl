@@ -41,8 +41,6 @@ const box: {
 function Probe({ viewport }: { viewport: Viewport }) {
   const elements = useCanvasStore(s => s.elements);
   const result = useSpatialIndex(elements, viewport);
-  // Capture via effect: writing a module value during render violates
-  // react-hooks/immutability, and RTL flushes effects synchronously.
   useEffect(() => {
     box.current = result;
   });

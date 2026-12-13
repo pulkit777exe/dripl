@@ -17,8 +17,6 @@ import {
 } from './intersection';
 import { rotatePoint, rotateBounds } from './geometry';
 
-// Property seeds are pinned so any failure is reproducible from this file
-// alone: fast-check prints the seed and path, and both are constants here.
 const SEED = 20_260_903;
 
 const pt = (x: number, y: number): Point => ({ x, y });
@@ -28,15 +26,6 @@ const fcPoint: fc.Arbitrary<Point> = fc.record({ x: num(-400, 400), y: num(-400,
 const fcAngle = num(-Math.PI * 2, Math.PI * 2);
 const RUNS = 300;
 
-/** Minimal shape element; `type` and geometry are overridden per test. */
-/**
- * Every field optional and explicitly `| undefined`-able.
- *
- * `Partial<DriplElement>` cannot express "this element has no stroke", because
- * `exactOptionalPropertyTypes` makes `strokeWidth?: number` reject
- * `strokeWidth: undefined` — and absent is exactly what that case means. The
- * mapped form says what the tests actually mean.
- */
 type ElementOverrides = {
   [K in keyof DriplElement]?: DriplElement[K] | undefined;
 } & { type: DriplElement['type'] };
@@ -53,7 +42,6 @@ function el(overrides: ElementOverrides): DriplElement {
   } as DriplElement;
 }
 
-/** Minimal path element; `points` are relative to (x, y), as the app stores them. */
 function path(
   type: 'freedraw' | 'line' | 'arrow',
   points: Point[],
@@ -123,26 +111,20 @@ describe('math/intersection', () => {
       const withBoundText = (type: DriplElement['type']) =>
         el({ type, boundElements: [{ id: 't', type: 'text' as const }] });
 
-      // Stroke-only shapes: never draggable from the interior.
       expect(shouldTestInside(el({ type: 'arrow' }))).toBe(false);
       expect(shouldTestInside(filled('arrow'))).toBe(false);
 
-      // Shapes need a fill or bound text.
       for (const type of ['rectangle', 'ellipse', 'diamond', 'frame', 'embed'] as const) {
         expect(shouldTestInside(el({ type }))).toBe(false);
         expect(shouldTestInside(filled(type))).toBe(true);
         expect(shouldTestInside(withBoundText(type))).toBe(true);
       }
 
-      // Text and image are always inside-testable.
       expect(shouldTestInside(el({ type: 'text' }))).toBe(true);
       expect(shouldTestInside(el({ type: 'image' }))).toBe(true);
     });
 
     it('a transparent background does not count as a fill', () => {
-      // Matches Excalidraw's `isTransparent`: alpha zero in any CSS spelling,
-      // not a list of known transparent strings. Imported scenes can carry
-      // four/eight-digit hex and modern space/slash alpha syntax.
       for (const bg of [
         '',
         'transparent',
@@ -185,7 +167,7 @@ describe('math/intersection', () => {
     });
 
     it('uses a 10px gap between the first and last point', () => {
-      expect(isPathALoop(path('line', [...loop, pt(6, 8)]) as never)).toBe(true); // gap = 10
+      expect(isPathALoop(path('line', [...loop, pt(6, 8)]) as never)).toBe(true);
       expect(isPathALoop(path('line', [...loop, pt(6.01, 8)]) as never)).toBe(false);
       expect(isPathALoop(path('line', [...loop, pt(100, 100)]) as never)).toBe(false);
     });
@@ -390,14 +372,12 @@ describe('math/intersection', () => {
     it('uses the exact ellipse equation, not its bounding box', () => {
       const e = el({ type: 'ellipse', x: 0, y: 0, width: 100, height: 100 });
       expect(isPointInElement(pt(50, 50), e)).toBe(true);
-      expect(isPointInElement(pt(5, 50), e)).toBe(true); // on the minor axis
-      expect(isPointInElement(pt(5, 5), e)).toBe(false); // corner of the box, outside the ellipse
+      expect(isPointInElement(pt(5, 50), e)).toBe(true);
+      expect(isPointInElement(pt(5, 5), e)).toBe(false);
     });
 
     it('accepts all four diamond vertices and rejects the box corners', () => {
       const d = el({ type: 'diamond', x: 0, y: 0, width: 100, height: 100 });
-      // Regression: the ray-cast interior test reported three of the four
-      // vertices as outside, so they were not hit-testable.
       expect(isPointInElement(pt(50, 0), d)).toBe(true);
       expect(isPointInElement(pt(100, 50), d)).toBe(true);
       expect(isPointInElement(pt(50, 100), d)).toBe(true);
@@ -414,15 +394,13 @@ describe('math/intersection', () => {
     });
 
     it('hits a path within strokeWidth/2 + 2 of the centreline', () => {
-      // Bounds for this path are y in [-2, 2]; the tolerance reaches 4, so the
-      // pre-filter must be inflated by the same slack or the last 2px are lost.
       const line = path('line', [pt(0, 0), pt(100, 0)], { x: 0, y: 0, strokeWidth: 4 });
       expect(getElementBounds(line)).toMatchObject({ x: -2, y: -2, width: 104, height: 4 });
       expect(isPointInElement(pt(50, 0), line)).toBe(true);
       expect(isPointInElement(pt(50, 4), line)).toBe(true);
       expect(isPointInElement(pt(50, 4.001), line)).toBe(false);
       expect(isPointInElement(pt(-2.5, 0), line)).toBe(true);
-      expect(isPointInElement(pt(-4, 0), line)).toBe(true); // 4 from the start point
+      expect(isPointInElement(pt(-4, 0), line)).toBe(true);
       expect(isPointInElement(pt(-4.001, 0), line)).toBe(false);
       expect(isPointInElement(pt(50, 40), line)).toBe(false);
     });
@@ -434,8 +412,6 @@ describe('math/intersection', () => {
     });
 
     it('hits a freedraw across its full rendered outline width', () => {
-      // strokeWidth 4 renders ±8.5px of ink (4*4.25/2); the old strokeWidth/2
-      // tolerance (±2+slack) missed clicks on visibly thick strokes.
       const stroke = path('freedraw', [pt(0, 0), pt(100, 0)], { x: 0, y: 0, strokeWidth: 4 });
       expect(isPointInElement(pt(50, 8), stroke)).toBe(true);
       expect(isPointInElement(pt(50, 10.5), stroke)).toBe(true);
@@ -454,7 +430,6 @@ describe('math/intersection', () => {
         strokeWidth: 2,
         arrowHeads: { start: 'none', end: 'triangle' },
       });
-      // headLength = 10 + 2*2 = 14 past the tip.
       const bounds = getElementBounds(arrow);
       expect(bounds.x + bounds.width).toBeGreaterThanOrEqual(114);
       expect(isPointNearElement(pt(108, 0), arrow, 0)).toBe(true);
@@ -471,8 +446,6 @@ describe('math/intersection', () => {
     });
 
     it('fills a closed freedraw but not an open one', () => {
-      // Loop gap is 1.41 here and 80 in the open case; the fill test uses a
-      // strokeWidth/2 + 1 = 2 threshold, distinct from isPathALoop's 10.
       const closed = path('freedraw', [pt(0, 0), pt(100, 0), pt(100, 100), pt(0, 100), pt(1, 1)]);
       const open = path('freedraw', [pt(0, 0), pt(100, 0), pt(100, 100), pt(0, 100), pt(0, 80)]);
       expect(isPathALoop(closed as never)).toBe(true);
@@ -656,12 +629,11 @@ describe('math/intersection', () => {
       expect(isPointOnElementOutline(pt(50, 0), rect, 0)).toBe(true);
       expect(isPointOnElementOutline(pt(100, 20), rect, 0)).toBe(true);
       expect(isPointOnElementOutline(pt(50, 40), rect, 0)).toBe(true);
-      expect(isPointOnElementOutline(pt(0, 0), rect, 0)).toBe(true); // corner
+      expect(isPointOnElementOutline(pt(0, 0), rect, 0)).toBe(true);
       expect(isPointOnElementOutline(pt(50, 20), rect, 0)).toBe(false);
     });
 
     it('flips at the analytic distance from the rectangle border', () => {
-      // Distance from (50,-3) to the border is 3; from (-3,-4) it is 5.
       expect(isPointOnElementOutline(pt(50, -3), rect, 2.9)).toBe(false);
       expect(isPointOnElementOutline(pt(50, -3), rect, 3)).toBe(true);
       expect(isPointOnElementOutline(pt(-3, -4), rect, 4.9)).toBe(false);
@@ -676,7 +648,6 @@ describe('math/intersection', () => {
 
     it('flips at the analytic distance from a diamond edge', () => {
       const d = el({ type: 'diamond', x: 0, y: 0, width: 100, height: 100 });
-      // Upper-right edge runs (50,0)->(100,50), i.e. the line x - y = 50.
       const gapOf = (x: number, y: number) => Math.abs(x - y - 50) / Math.SQRT2;
       expect(gapOf(75, 25)).toBeCloseTo(0, 9);
       expect(isPointOnElementOutline(pt(75, 25), d, 1e-9)).toBe(true);
@@ -686,8 +657,6 @@ describe('math/intersection', () => {
     });
 
     it('hits an ellipse boundary point and misses the centre', () => {
-      // The outline is a 32-gon inscribed in the ellipse, so a point on the true
-      // ellipse is at most r * (1 - cos(pi/32)) away from the sampled outline.
       const e = el({ type: 'ellipse', x: 0, y: 0, width: 100, height: 100 });
       expect(isPointOnElementOutline(pt(100, 50), e, 0)).toBe(true);
       expect(isPointOnElementOutline(pt(50, 0), e, 1e-9)).toBe(true);
@@ -776,8 +745,6 @@ describe('math/intersection', () => {
     });
 
     it('follows the rotation of a shape element, as the canvas transform does', () => {
-      // The outline test counter-rotates the probe point, so a rotated element
-      // must behave exactly like the unrotated one at the inverse-rotated point.
       const base = el({ type: 'rectangle', x: 0, y: 0, width: 120, height: 40 });
       const turned = { ...base, angle: Math.PI / 4 } as DriplElement;
       const c = centreOf(base);
@@ -797,8 +764,6 @@ describe('math/intersection', () => {
   });
 
   describe('elementIntersectsSegment', () => {
-    // Exported but with no caller anywhere in the repo; characterised here so the
-    // behaviour is pinned if it is ever wired up.
     const rect = el({ type: 'rectangle', x: 0, y: 0, width: 100, height: 40, strokeWidth: 0 });
 
     it('detects a stroke crossing the element', () => {
@@ -816,8 +781,6 @@ describe('math/intersection', () => {
     });
 
     it('gates shape hits on the threshold-expanded box, not a thicker stroke', () => {
-      // For shape elements the threshold only widens the cheap box reject; the
-      // geometric test still uses the unthickened segment.
       const stroke = { start: pt(-5, -3), end: pt(105, -3) };
       expect(elementIntersectsSegment(rect, stroke, 0)).toBe(false);
       expect(elementIntersectsSegment(rect, stroke, 4)).toBe(false);
@@ -825,12 +788,9 @@ describe('math/intersection', () => {
     });
 
     it('detects a stroke crossing a path element', () => {
-      // Regression: the old endpoint-distance-only test reported false here,
-      // because a crossing has four positive endpoint distances and distance 0.
       const line = path('line', [pt(0, 0), pt(100, 0)], { x: 0, y: 0, strokeWidth: 0 });
       expect(elementIntersectsSegment(line, { start: pt(50, -20), end: pt(50, 20) })).toBe(true);
       expect(elementIntersectsSegment(line, { start: pt(50, -20), end: pt(50, -5) })).toBe(false);
-      // Threshold widens the tolerance around the centreline for paths.
       expect(elementIntersectsSegment(line, { start: pt(50, -20), end: pt(50, -5) }, 6)).toBe(true);
     });
 
@@ -842,8 +802,6 @@ describe('math/intersection', () => {
       expect(elementIntersectsSegment(diamond, { start: pt(-10, 50), end: pt(110, 50) })).toBe(
         true
       );
-      // Horizontal at y=2: enters through the upper-left edge at x=48, and the
-      // upper-right edge at x=52.
       expect(elementIntersectsSegment(diamond, { start: pt(2, 2), end: pt(98, 2) })).toBe(true);
       expect(elementIntersectsSegment(diamond, { start: pt(-30, 2), end: pt(60, 2) })).toBe(true);
       expect(elementIntersectsSegment(diamond, { start: pt(-30, 2), end: pt(20, 2) })).toBe(false);
@@ -861,9 +819,6 @@ describe('math/intersection', () => {
     });
 
     it('rotates shape outlines by the element angle, as the canvas transform does', () => {
-      // Rotation invariance for the segment version: a rotated rectangle must
-      // intersect exactly the segments the unrotated one does, taken to the
-      // unrotated frame.
       for (const type of ['rectangle', 'diamond', 'ellipse'] as const) {
         const base = el({ type, x: 10, y: 20, width: 80, height: 60, strokeWidth: 0 });
         const turned = { ...base, angle: 0.6 } as DriplElement;
@@ -909,11 +864,8 @@ describe('math/intersection', () => {
     it('fills a closed freedraw when the stroke crosses the interior', () => {
       const closed = path('freedraw', [pt(0, 0), pt(100, 0), pt(100, 100), pt(0, 100), pt(1, 1)]);
       const open = path('freedraw', [pt(0, 0), pt(100, 0), pt(100, 100), pt(0, 100), pt(0, 80)]);
-      // A stroke wholly inside the closed shape: no edge is crossed, so this
-      // only works via the interior fill.
       expect(elementIntersectsSegment(closed, { start: pt(10, 50), end: pt(90, 50) })).toBe(true);
       expect(elementIntersectsSegment(open, { start: pt(10, 50), end: pt(90, 50) })).toBe(false);
-      // Two-point paths have no interior to fill, only the centreline test.
       expect(
         elementIntersectsSegment(path('freedraw', [pt(0, 0), pt(100, 0)]), {
           start: pt(10, 50),
@@ -1019,8 +971,6 @@ describe('math/intersection', () => {
     });
 
     it('is exactly the element-local-to-world map over points', () => {
-      // Exported but with no caller anywhere in the repo; the app uses
-      // elementLocalPointToWorld directly, so the two must not drift.
       fc.assert(
         fc.property(fc.array(fcPoint, { minLength: 0, maxLength: 8 }), fcAngle, (points, angle) => {
           const e = path('freedraw', points, { x: 20, y: 30, width: 200, height: 200, angle });

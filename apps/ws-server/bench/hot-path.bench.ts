@@ -5,40 +5,8 @@ import { sceneDeltaSchema, sceneUpdateSchema } from '../src/validation';
 import type { DriplElement } from '@dripl/common';
 import type { RoomState } from '../src/types';
 
-/**
- * Server hot-path throughput benchmark.
- *
- * The render path has a benchmark; the server side had none, so the one number the
- * source itself commits to — "an active editor emits ~20 scene-deltas/sec"
- * (`src/index.ts:410`) — had never been checked against anything.
- *
- * Two costs matter on the collaboration hot path, and they scale differently:
- *
- *   admit   zod-validating one `scene-delta` message. Pure CPU, once per message
- *           per connection, and it runs *before* any I/O. This is the cost that
- *           sets the ceiling for one connection.
- *
- *   fan out `broadcast` to every peer in the room. `broadcast` stringifies the
- *           payload **once** and reuses the string, so this is one serialisation
- *           plus N socket writes. That design is why fan-out is not quadratic in
- *           serialisation, and the benchmark reports the per-peer increment so the
- *           shape of that is visible rather than assumed.
- *
- * Everything here is in-process and CPU-only: no socket is opened and no database
- * is touched. That is a deliberate limit, and it means these numbers are an upper
- * bound on throughput and a lower bound on cost — the network and the persistence
- * debounce are not in them. A number presented as "sustains N mutations/sec" without
- * that caveat would be a claim this harness cannot support.
- *
- * Counts are the primary output. The millisecond column is printed alongside them
- * only so its own noise floor is visible, never on its own as a claim.
- *
- * Run with `pnpm --filter ws-server bench:hot`.
- */
-
 const MS = 1_000;
 
-/** Editors the ADR text assumes per room, and the per-editor delta rate. */
 const DELTAS_PER_SECOND_PER_EDITOR = 20;
 
 function element(id: string, overrides: Partial<DriplElement> = {}): DriplElement {
@@ -63,7 +31,6 @@ function element(id: string, overrides: Partial<DriplElement> = {}): DriplElemen
   } as DriplElement;
 }
 
-/** A drag moves one element per frame, so a realistic delta carries a small batch. */
 function delta(updatedCount: number): unknown {
   return {
     type: 'scene-delta',
@@ -73,16 +40,6 @@ function delta(updatedCount: number): unknown {
   };
 }
 
-/**
- * Refuse to report a number for a schema that did not actually look at the data.
- *
- * This exists because of a bug in the first version of this benchmark: the
- * snapshot case validated a `{elements, subtype}` payload against
- * `sceneDeltaSchema`, which has no `elements` key at all. Zod strips unknown keys,
- * so it succeeded having parsed nothing and reported 0 us for a 5 000-element
- * scene — a number that looked like a finding and was pure fiction. A benchmark
- * that cannot detect its own no-op is worse than none.
- */
 function assertConsumed(
   label: string,
   schema: { safeParse: (v: unknown) => { success: boolean; data?: unknown } },
@@ -104,10 +61,8 @@ function assertConsumed(
   }
 }
 
-/** A room snapshot sync carries the whole scene. */
 function snapshot(sceneSize: number): unknown {
   return {
-    // `sceneUpdateSchema` discriminates on 'scene-update', not 'scene-delta'.
     type: 'scene-update',
     subtype: 'init',
     elements: Array.from({ length: sceneSize }, (_, i) => element(`el-${i}`)),
@@ -129,7 +84,6 @@ function measure(
   bytesPerOp: number,
   body: () => void
 ): Measurement {
-  // Warm up so the first sample does not carry JIT and module-load cost.
   for (let i = 0; i < Math.min(iterations, 2_000); i += 1) body();
 
   const started = performance.now();
@@ -146,10 +100,6 @@ function measure(
   };
 }
 
-/**
- * Report the noise floor: the same body measured several times, so a reader can
- * see the spread and discount a difference smaller than it.
- */
 function noiseFloor(label: string, body: () => void, runs = 5): number[] {
   const samples = Array.from({ length: runs }, () => {
     const started = performance.now();
@@ -185,7 +135,6 @@ function main(): void {
       'persistence debounce are deliberately not in these numbers.\n'
   );
 
-  // ── Noise floor, before anything is claimed ───────────────────────────────
   process.stdout.write('\n-- noise floor --\n');
   noiseFloor('noop', () => undefined);
   noiseFloor('sceneDeltaSchema.safeParse (1 element)', () => {
@@ -194,7 +143,6 @@ function main(): void {
 
   const rows: Measurement[] = [];
 
-  // ── Admission: validate one incoming delta ────────────────────────────────
   process.stdout.write('\n-- admission: zod validation of one scene-delta --\n');
   for (const count of [1, 5, 20, 100]) {
     const payload = delta(count);
@@ -226,7 +174,6 @@ function main(): void {
 
   table(rows);
 
-  // ── Fan-out: broadcast one delta to N peers ───────────────────────────────
   process.stdout.write(
     '\n-- fan-out: broadcast to N peers --\n' +
       'Peers are fakes whose send() only counts bytes, so this measures the\n' +
@@ -248,9 +195,6 @@ function main(): void {
         color: '#000000',
         ws: {
           readyState: WebSocket.OPEN,
-          // Counts nothing on purpose: the byte column is derived from the
-          // payload length and the peer count, which is exact. Accumulating here
-          // measured this harness rather than the server.
           send(_data: string) {},
         } as unknown as WebSocket,
       });
@@ -271,9 +215,6 @@ function main(): void {
   }
   table(fanRows);
 
-  // The point of the fan-out rows: bytes written per op is peers x payload, which
-  // is the memory-bandwidth term. Report it explicitly rather than leaving it in
-  // the table to be inferred.
   process.stdout.write('\n  bytes written per broadcast = peers x payload bytes\n');
   for (const row of fanRows) {
     const peers = Number(row.label.match(/to\s+(\d+)\s+peers/)?.[1] ?? '0');
@@ -283,7 +224,6 @@ function main(): void {
     );
   }
 
-  // ── What that means against the documented load ──────────────────────────
   const delta1 = rows.find(r => r.label.includes('  1 element'))!;
   const delta100 = rows.find(r => r.label.includes('100 element'))!;
   const snap5000 = rows.find(r => r.label.includes('5000 elements'))!;
@@ -325,8 +265,6 @@ function main(): void {
       '  server. Answering that needs real sockets and a real network.\n'
   );
 
-  // Count-based summary of what was exercised, which is the part that survives a
-  // change of machine.
   process.stdout.write('  exercised:\n');
   process.stdout.write(
     '    sceneDeltaSchema.safeParse over 4 delta sizes, sceneUpdateSchema over 3 snapshot sizes\n'

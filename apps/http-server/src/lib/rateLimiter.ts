@@ -16,11 +16,6 @@ interface MemoryWindow {
   resetAt: number;
 }
 
-/**
- * Create a rate limiter that uses Upstash when configured and a bounded
- * process-local window otherwise. Redis is an operational optimization, not a
- * reason for a single-instance development server to reject every request.
- */
 export function createRateLimiter(options: {
   limit: number;
   windowMs: number;
@@ -82,19 +77,14 @@ export function createRateLimiter(options: {
             resetAt: result.reset,
           };
         } catch {
-          // Fall through to the local limiter if the remote provider fails.
+          /* fall through to local limiter */
         }
       }
 
-      // Prevent unbounded identity retention in long-running single-process
-      // deployments while keeping the hot path allocation-free.
       if (memory.size > 10_000) {
         for (const [key, window] of memory) {
           if (window.resetAt <= now()) memory.delete(key);
         }
-        // If every key is still active, evict oldest entries rather than
-        // allowing a long-running process-local fallback to grow without
-        // bound. Distributed rate limiting remains the production default.
         while (memory.size >= 10_000) {
           const oldest = memory.keys().next().value;
           if (oldest === undefined) break;

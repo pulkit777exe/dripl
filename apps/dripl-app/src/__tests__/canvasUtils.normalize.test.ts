@@ -4,32 +4,8 @@ import type { DriplElement } from '@dripl/common';
 import { normalizeElement } from '@/utils/canvasUtils';
 import { FONT_PREFERENCES } from '@/utils/fontPreferences';
 
-/**
- * `normalizeElement`: the standardiser every element passes through on the way
- * into a scene, no matter whether it arrived from a tool, a JSON payload, or a
- * remote delta.
- *
- * Every branch here *substitutes a default*, so the tests are written as "this
- * input yields this default" rather than as round-trip snapshots -- a snapshot
- * would pass for an element that was normalized wrongly in the same way the
- * fixture was built. Three of the substitutions have a geometry claim behind them
- * that a user can see:
- *
- *   size    -- a zero or negative width/height renders nothing, so both are
- *              floored at 1px. A rectangle dragged to zero width is a normal
- *              gesture, so this is the common path, not an edge case.
- *   angle   -- an angle is normalised into [0, 2*PI). This is what makes a
- *              rotation of 3*PI equal a rotation of PI, and a negative angle
- *              equal the positive one; without it, two elements at the same
- *              visual rotation compare as different.
- *   default font -- a text element with no font family takes the *user's*
- *              preference, so the default is read from `fontPreferences` rather
- *              than hardcoded here.
- */
-
 const TWO_PI = 2 * Math.PI;
 
-/** A rectangle carrying only the schema-required fields. */
 const bare = (over: Partial<DriplElement> = {}): DriplElement =>
   ({
     id: 'e1',
@@ -41,10 +17,6 @@ const bare = (over: Partial<DriplElement> = {}): DriplElement =>
     ...over,
   }) as DriplElement;
 
-/**
- * The property every normalization guarantees, as an invariant rather than a
- * list of expected literals: the output is a usable element.
- */
 const isNormalized = (element: DriplElement) => {
   expect(typeof element.id).toBe('string');
   expect(element.id.length).toBeGreaterThan(0);
@@ -70,9 +42,6 @@ describe('normalizeElement — required fields', () => {
     expect(out.strokeColor).toBe('#ff0000');
   });
 
-  // Regression: the missing-id path. An element with no id renders but cannot be
-  // selected, locked, bound, or undone by reference -- and it makes every map
-  // keyed by id silently collapse.
   it('mints an id when one is missing', () => {
     const input = { ...bare(), id: '' } as DriplElement;
 
@@ -95,8 +64,6 @@ describe('normalizeElement — required fields', () => {
     expect(out.type).toBe('rectangle');
   });
 
-  // Regression: the coordinate defaults. `?? 0` rather than `|| 0` means a
-  // deliberate `x: 0` survives, which is the common case for a first element.
   it.each([
     ['x', 0],
     ['y', 0],
@@ -118,9 +85,6 @@ describe('normalizeElement — required fields', () => {
 });
 
 describe('normalizeElement — size floor', () => {
-  // Regression: a zero-width rectangle is what a click-drag produces, and it
-  // renders as nothing. Flooring at 1px keeps the element present and
-  // selectable rather than invisible-and-unreachable.
   it.each([
     ['a zero width', { width: 0 }],
     ['a negative width', { width: -50 }],
@@ -133,9 +97,6 @@ describe('normalizeElement — size floor', () => {
     expect(out.height).toBeGreaterThanOrEqual(1);
   });
 
-  // The floor is a minimum, not a replacement: a large element must keep its
-  // size. Asserting only ">= 1" would pass for an implementation that sets
-  // everything to 1.
   it('leaves a size above the floor untouched', () => {
     const out = normalizeElement(bare({ width: 250, height: 175 }));
 
@@ -156,9 +117,6 @@ describe('normalizeElement — size floor', () => {
 });
 
 describe('normalizeElement — angle', () => {
-  // Regression: the wrap. An angle left outside [0, 2*PI) makes two elements at
-  // the same visual rotation compare as different, which shows up as z-order and
-  // hit-testing disagreeing about what is on top.
   it.each([
     ['a full turn plus a quarter', 2.5 * Math.PI, 0.5 * Math.PI],
     ['two full turns plus a quarter', 4.5 * Math.PI, 0.5 * Math.PI],
@@ -168,9 +126,6 @@ describe('normalizeElement — angle', () => {
     expect(out.angle).toBeCloseTo(expected, 10);
   });
 
-  // Regression: the negative branch, which is the half a plain `%` cannot
-  // produce. JavaScript's `%` keeps the sign of the dividend, so `-0.25 * 2PI` is
-  // still negative after the modulo and has to be corrected by adding 2*PI.
   it('corrects a negative angle into the positive range', () => {
     const out = normalizeElement(bare({ angle: -0.25 * TWO_PI }));
 
@@ -195,9 +150,6 @@ describe('normalizeElement — angle', () => {
     expect(out.angle).toBeLessThanOrEqual(TWO_PI);
   });
 
-  // Regression: the non-number guard. `angle` is set by a rotation gesture, and a
-  // payload carrying `angle: null` must not reach the modulo as `null`, which
-  // coerces to 0 for the division but not for the range check.
   it.each([
     ['null', null],
     ['a string', '90'],
@@ -209,16 +161,6 @@ describe('normalizeElement — angle', () => {
     isNormalized(out);
   });
 
-  // The guard is finiteness, not `typeof`. `typeof NaN === 'number'` and so is
-  // `typeof Infinity`, so a `typeof` guard waved all three through; the modulo then
-  // yielded `NaN` for each, `NaN < 0` is false so nothing corrected them, and the
-  // element left normalisation with a `NaN` rotation — poisoning every coordinate
-  // computed from it, which is much harder to trace back than a zeroed angle.
-  //
-  // `JSON.stringify` renders all three as `null`, so none can arrive from a stored
-  // scene or a remote delta. The live path is an in-process producer: a pointer
-  // coordinate going non-finite mid-gesture makes `computeRotationAngle`'s `atan2`
-  // return `NaN`, which is stored as the angle.
   it.each([
     ['NaN', Number.NaN],
     ['Infinity', Number.POSITIVE_INFINITY],
@@ -227,8 +169,6 @@ describe('normalizeElement — angle', () => {
     const out = normalizeElement({ ...bare(), angle } as unknown as DriplElement);
 
     expect(out.angle).toBe(0);
-    // The consequence that made this worth fixing: a non-finite rotation turns every
-    // derived coordinate non-finite too.
     expect(Number.isFinite(out.x)).toBe(true);
     expect(Number.isFinite(out.y)).toBe(true);
     expect(Number.isFinite(out.width)).toBe(true);
@@ -254,14 +194,6 @@ describe('normalizeElement — angle', () => {
     expect(normalizeElement(input).angle).toBe(0);
   });
 
-  // Unreachable branch, pinned so it cannot drift silently.
-  //
-  // The `else` at line 47 assigns 0 when `normalized.angle` is not a number, but
-  // the object literal above it already normalised `angle` to
-  // `typeof element.angle === 'number' ? element.angle : 0`. So by the time the
-  // `typeof` re-test runs, the value is a number for *every* input. The proof is
-  // one-directional, as an unreachable branch's must be: feeding the full range of
-  // non-numeric inputs still leaves a numeric angle.
   it('cannot reach the non-number else branch, whatever the input angle is', () => {
     const nonNumeric = [
       null,
@@ -281,8 +213,6 @@ describe('normalizeElement — angle', () => {
       const out = normalizeElement({ ...bare(), angle } as unknown as DriplElement);
       expect(typeof out.angle).toBe('number');
     }
-    // And the reachable path still works, so the invariant above is not vacuous:
-    // a wrong `angle` that *is* numeric still reaches the modulo.
     expect(normalizeElement(bare({ angle: 2.5 * Math.PI })).angle).toBeCloseTo(0.5 * Math.PI, 10);
   });
 });
@@ -315,9 +245,6 @@ describe('normalizeElement — style defaults', () => {
     expect(typeof out.versionNonce).toBe('number');
   });
 
-  // Regression: `?? 2` rather than `|| 2` for the numeric fields. A stroke width
-  // of 0 is legitimate ("no outline") and an opacity of 0 is legitimate ("fully
-  // transparent"), so a falsy coercion would silently make both visible.
   it('keeps a falsy numeric style value rather than replacing it with the default', () => {
     const out = normalizeElement(bare({ strokeWidth: 0, opacity: 0, roughness: 0 }));
 
@@ -326,10 +253,6 @@ describe('normalizeElement — style defaults', () => {
     expect(out.roughness).toBe(0);
   });
 
-  // Regression: `version: element.version || 1`. Version 0 is not a legal value,
-  // so folding it to 1 is the intended coercion -- unlike the geometry fields,
-  // where 0 is meaningful. Pinned to keep the two conventions from being unified
-  // by accident.
   it('folds a zero version to the initial version', () => {
     expect(normalizeElement(bare({ version: 0 })).version).toBe(1);
     expect(normalizeElement(bare({ version: 7 })).version).toBe(7);
@@ -365,9 +288,6 @@ describe('normalizeElement — style defaults', () => {
 });
 
 describe('normalizeElement — points for linear elements', () => {
-  // Regression: a line/arrow/freedraw with no `points` array is the shape a
-  // two-click arrow arrives in. Rendering indexes `points[0]`, so the absent
-  // array has to become an empty one rather than being left `undefined`.
   it.each(['line', 'arrow', 'freedraw'] as const)('gives a %s an empty points array', type => {
     const input = { ...bare(), type } as DriplElement;
     delete (input as unknown as Record<string, unknown>).points;
@@ -378,11 +298,6 @@ describe('normalizeElement — points for linear elements', () => {
     expect(out.points).toEqual([]);
   });
 
-  // Regression: the `!Array.isArray` half. A payload carrying a *truthy*
-  // non-array -- `points: "0,0"` from a naive serialiser, or an object from a
-  // hand-edited scene -- passes a truthiness check on `points` alone, so the array
-  // check is the only thing that catches it. `null` alone would not: it is falsy
-  // and would be caught by the first half of the `||`.
   it.each([
     ['null', null],
     ['a string', '0,0'],
@@ -409,8 +324,6 @@ describe('normalizeElement — points for linear elements', () => {
     expect(out.points).toEqual(points);
   });
 
-  // Regression: the type gate. Only the three linear types consume `points`, so a
-  // rectangle with a stale `points` must keep it rather than having it emptied.
   it('does not touch points on a non-linear element', () => {
     const out = normalizeElement({
       ...bare(),
@@ -423,10 +336,6 @@ describe('normalizeElement — points for linear elements', () => {
 });
 
 describe('normalizeElement — text defaults', () => {
-  // Regression: the font-size/family pair. A text element with no `text` still
-  // renders a text box, and the renderer reads `fontSize` and `fontFamily`
-  // unconditionally -- so the two defaults have to be applied together or the
-  // element renders with `undefined` geometry.
   it('gives a text element with no content an empty string and both font defaults', () => {
     const input = { ...bare(), type: 'text' } as DriplElement;
     delete (input as unknown as Record<string, unknown>).text;
@@ -437,8 +346,6 @@ describe('normalizeElement — text defaults', () => {
 
     expect(out.text).toBe('');
     expect(out.fontSize).toBe(20);
-    // The default family comes from the user's stored preference, not a literal
-    // here -- read through the same source the preferences write to.
     expect(out.fontFamily).toBe(FONT_PREFERENCES.handwritten);
   });
 
@@ -456,13 +363,6 @@ describe('normalizeElement — text defaults', () => {
     expect(out.fontFamily).toBe(FONT_PREFERENCES.mono);
   });
 
-  // Regression: the guard is `type === 'text' && !text`, so the font defaults are
-  // applied *only* on the same branch that supplies the empty string. A text
-  // element that already has content keeps whatever font it carries, including
-  // none. Pinned because the pairing is what stops an existing text element's
-  // font from being rewritten on every normalization pass -- and it is also why a
-  // text element with content and no family reaches the renderer with an
-  // `undefined` family, which is a real gap rather than an intended default.
   it('applies the font defaults only on the same branch that supplies the empty text', () => {
     const withContent = normalizeElement({
       ...bare(),
@@ -497,10 +397,6 @@ describe('normalizeElement — text defaults', () => {
 });
 
 describe('normalizeElement — image defaults', () => {
-  // Regression: the `src` default. An image element with no source renders a
-  // broken-image placeholder, so it must carry `''` -- which the renderer's
-  // "is there a source" check reads as "not an image yet" rather than crashing on
-  // `undefined`.
   it('gives an image element with no source an empty src', () => {
     const input = { ...bare(), type: 'image' } as DriplElement;
     delete (input as unknown as Record<string, unknown>).src;
@@ -526,9 +422,6 @@ describe('normalizeElement — image defaults', () => {
 });
 
 describe('normalizeElement — frame defaults', () => {
-  // Regression: the padding default. A frame's padding is what separates its
-  // children from its border; leaving it undefined makes a child overlap the
-  // frame edge.
   it('gives a frame with no padding the default padding', () => {
     const input = { ...bare(), type: 'frame' } as DriplElement;
     delete (input as unknown as Record<string, unknown>).padding;
@@ -536,9 +429,6 @@ describe('normalizeElement — frame defaults', () => {
     expect(normalizeElement(input).padding).toBe(20);
   });
 
-  // The guard is `typeof !== 'number'`, so a *numeric* 0 must survive -- a frame
-  // with genuinely no padding is a legitimate layout. A falsy coercion would
-  // turn it into 20.
   it('keeps a numeric padding of zero', () => {
     expect(
       normalizeElement({ ...bare(), type: 'frame', padding: 0 } as unknown as DriplElement).padding
@@ -573,10 +463,6 @@ describe('normalizeElement — frame defaults', () => {
 });
 
 describe('normalizeElement — determinism', () => {
-  // Regression: normalization runs on every element on the autosave and collab
-  // paths, so a per-call coin flip in `versionNonce` would make two normalizations
-  // of the same element differ and defeat the LWW freshness fence, which compares
-  // `(version, versionNonce)`. Only the *missing* case is allowed to be random.
   it('is idempotent once every defaulted field is present', () => {
     const once = normalizeElement(bare());
     const twice = normalizeElement(once);
@@ -595,9 +481,6 @@ describe('normalizeElement — determinism', () => {
   });
 
   it('preserves an explicit zero nonce, which is a real value in the LWW fence', () => {
-    // Regression: `versionNonce || random` replaced a valid zero with a random
-    // nonce, so an element restored from storage no longer matched the version
-    // pair its peers had seen and could win or lose a merge for no reason.
     const out = normalizeElement(bare({ versionNonce: 0 }));
 
     expect(out.versionNonce).toBe(0);

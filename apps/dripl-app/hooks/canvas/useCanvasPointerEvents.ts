@@ -21,7 +21,6 @@ export type { InteractionState };
 
 interface CanvasPointerEventsProps {
   readOnly: boolean;
-  /** Container for client→canvas offsetting (pinch anchor, like the wheel path). */
   containerRef?: React.RefObject<HTMLDivElement | null>;
   getCanvasCoordinates: (e: React.PointerEvent | React.DragEvent) => { x: number; y: number };
   snapPointToGrid: (point: { x: number; y: number }) => { x: number; y: number };

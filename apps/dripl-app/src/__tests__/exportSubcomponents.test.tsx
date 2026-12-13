@@ -17,7 +17,6 @@ describe('ExportFormatPicker', () => {
 
   it('highlights only the selected format', () => {
     render(<ExportFormatPicker selectedFormat="svg" onSelect={vi.fn()} />);
-    // jsdom normalises colours to rgb(), so compare the resolved values.
     expect(screen.getByRole('button', { name: 'SVG' }).style.borderColor).toBe('rgb(232, 70, 42)');
     expect(screen.getByRole('button', { name: 'SVG' }).style.backgroundColor).toBe(
       'rgb(250, 232, 229)'
@@ -88,8 +87,6 @@ describe('ExportScaleOptions', () => {
     fireEvent.click(screen.getByRole('button', { name: '4x' }));
 
     expect(onScale).toHaveBeenCalledWith(4);
-    // Choosing a fixed scale must clear a pending custom size, or the two
-    // would silently fight over the export dimensions.
     expect(onCustomSize).toHaveBeenCalledWith(false);
   });
 
@@ -113,7 +110,6 @@ describe('ExportScaleOptions', () => {
         onSelectionOnly={vi.fn()}
       />
     );
-    // In custom mode no fixed scale claims to be active.
     expect(screen.getByRole('button', { name: '3x' }).style.borderColor).toBe('rgb(212, 208, 201)');
   });
 
@@ -278,13 +274,9 @@ describe('ExportActionList', () => {
   it('disables the image actions while exporting but keeps import available', () => {
     setup({ exporting: true });
 
-    // While exporting the row titles become busy labels, so the rows are
-    // located by their (unchanged) subtitles.
     expect(screen.getByText('Copy as PNG image').closest('button')).toBeDisabled();
     expect(screen.getByText('Vector graphics (scalable)').closest('button')).toBeDisabled();
     expect(screen.getByText('Document format').closest('button')).toBeDisabled();
-    // Import and the raw JSON row stay available: JSON has no raster work to
-    // wait for, and importing mid-export must not be blocked.
     expect(screen.getByText('Save all elements as JSON data').closest('button')).not.toBeDisabled();
     expect(
       screen.getByText('Merge or replace from exported JSON').closest('button')
@@ -347,7 +339,6 @@ describe('ExportStatus', () => {
     );
 
     expect(screen.getByText('PNG exported successfully')).toBeInTheDocument();
-    // The modal measures this node to drive the stroke-dash animation.
     expect(successRef.current).toBe(container.querySelector('.t-success-check'));
   });
 
@@ -367,7 +358,6 @@ describe('ExportStatus', () => {
 
 describe('ExportScale type surface', () => {
   it('accepts only the documented scales', () => {
-    // Compile-time guarantee restated at runtime so a stray value fails here.
     const scales: ExportScale[] = [1, 2, 3, 4];
     expect(scales).toHaveLength(4);
   });

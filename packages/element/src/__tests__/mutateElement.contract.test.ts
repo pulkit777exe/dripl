@@ -12,7 +12,6 @@ import {
 } from '../staticScene';
 import { getShapeFromCache, setShapeInCache } from '../shape-cache';
 
-/** A linear element, because it is the widest element union member. */
 function arrow(overrides: Partial<LinearElement> = {}): LinearElement {
   return {
     id: 'arrow-1',
@@ -31,10 +30,6 @@ function arrow(overrides: Partial<LinearElement> = {}): LinearElement {
   } as LinearElement;
 }
 
-/**
- * A freedraw element — the one type whose rotation is baked into its bitmap
- * rather than applied when the bitmap is blitted.
- */
 function freedraw(overrides: Partial<DriplElement> = {}): DriplElement {
   return {
     id: 'freedraw-1',
@@ -54,11 +49,6 @@ function freedraw(overrides: Partial<DriplElement> = {}): DriplElement {
   } as DriplElement;
 }
 
-/**
- * A canvas stand-in with a no-op context. jsdom cannot allocate a real 2D
- * context, so this exercises the *cache* half of the render path — which is
- * what the carry-forward changes — without pretending to rasterize anything.
- */
 function sceneCanvas(): HTMLCanvasElement {
   const ctx = {
     globalAlpha: 1,
@@ -105,8 +95,6 @@ afterEach(() => {
 
 describe('mutateElement version contract', () => {
   it('increments version by exactly one for every mutated field', () => {
-    // Every field the interface declares, so a new field cannot be added
-    // without this noticing that it bypasses the bump.
     const updates: ElementUpdate[] = [
       { x: 7 },
       { y: 7 },
@@ -150,8 +138,6 @@ describe('mutateElement version contract', () => {
   });
 
   it('redraws the versionNonce on every real mutation', () => {
-    // The nonce is a tie-break between replicas, so it has to move whenever the
-    // payload moves. A frozen nonce would make every same-version pair a tie.
     const nonces = new Set<number>();
     let current = arrow();
     for (let i = 0; i < 50; i += 1) {
@@ -167,16 +153,12 @@ describe('mutateElement version contract', () => {
         const updated = mutateElement(arrow(), { x: index });
         expect(Number.isInteger(updated.versionNonce)).toBe(true);
         expect(updated.versionNonce).toBeGreaterThanOrEqual(0);
-        // `Math.floor(random() * MAX)` can produce at most MAX - 1.
         expect(updated.versionNonce).toBeLessThan(MAX_NONCE);
       })
     );
   });
 
   it('honours a zero versionNonce as a real value rather than "missing"', () => {
-    // `compareElementFreshness` reads the nonce as `?? 0`, so a minted 0 is
-    // indistinguishable from an absent nonce. It is a legitimate draw and must
-    // be stored as-is rather than substituted.
     vi.spyOn(Math, 'random').mockReturnValue(0);
     const updated = mutateElement(arrow(), { x: 3 });
     expect(updated.versionNonce).toBe(0);
@@ -184,9 +166,6 @@ describe('mutateElement version contract', () => {
   });
 
   it('advances the version by one per effective edit and not at all per no-op', () => {
-    // One lineage's keys are unique by version alone; the nonce only breaks
-    // ties across replicas. So the version must advance on every commit and
-    // hold still on a rejected no-op — neither more nor less than once.
     fc.assert(
       fc.property(
         fc.array(fc.integer({ min: -3, max: 3 }), { minLength: 1, maxLength: 40 }),
@@ -216,11 +195,7 @@ describe('mutateElement no-op guard', () => {
   });
 
   it('ignores undefined values rather than clearing the field', () => {
-    // `undefined` must not be read as "set this field to undefined": it is the
-    // documented way to express "not part of this update".
     const original = arrow();
-    // `ElementUpdate` declares those keys as `x?: number`, and with
-    // `exactOptionalPropertyTypes` an explicit `undefined` needs its own cast.
     const noFields = { x: undefined, strokeColor: undefined } as unknown as ElementUpdate;
     const updated = mutateElement(original, noFields);
     expect(updated).toBe(original);
@@ -246,8 +221,6 @@ describe('mutateElement no-op guard', () => {
   });
 
   it('does not invalidate the caches for a no-op', () => {
-    // A no-op must be free. The previous frame's bitmap and drawable are still
-    // correct, and dropping them would cost a full regeneration for nothing.
     const element = arrow();
     seedCacheEntryForTest(element);
     setShapeInCache(element, { shape: 'drawable' } as never, 'light');
@@ -283,12 +256,6 @@ describe('mutateElement no-op guard', () => {
 
 describe('mutateElement cache invalidation', () => {
   it('drops both the bitmap and the drawable on a size change', () => {
-    // `width` is a pixel-affecting key: the bitmap is rasterized at the
-    // element's size, so a carry here would freeze the old bounds. The
-    // position-only counterpart is asserted in 'mutateElement cache
-    // carry-forward' below — note that both blocks assert on the *successor*
-    // object, since a cache that merely leaves the old one is not evidence of
-    // anything: it would leave even if the entry had been carried across.
     const element = arrow();
     seedCacheEntryForTest(element);
     setShapeInCache(element, { shape: 'drawable' } as never, 'light');
@@ -301,11 +268,6 @@ describe('mutateElement cache invalidation', () => {
   });
 
   it('drops both caches for an appearance-only change too', () => {
-    // This is the load-bearing claim in the source comment: the bitmap embeds
-    // stroke colour and geometry, so a geometry-only invalidation check would
-    // leave a stale image on screen. `opacity` is absent from this list on
-    // purpose — it is compositing, applied when the bitmap is placed, and
-    // generation bakes nothing; see the carry test below.
     for (const appearance of [{ strokeColor: '#ff0000' }, { strokeWidth: 7 }]) {
       const element = arrow();
       seedCacheEntryForTest(element);
@@ -320,11 +282,6 @@ describe('mutateElement cache invalidation', () => {
   });
 
   it('carries both caches for an opacity change', () => {
-    // Opacity is applied when the finished bitmap is placed (`drawElement` at
-    // blit, `renderDraftElement` for a direct draw); generation no longer
-    // multiplies it into the pixels, so the cached pixels stay valid. It used
-    // to be baked as `globalAlpha` and then applied again at blit — a stored
-    // opacity of 0.5 rendered as 0.25.
     const element = arrow({ opacity: 1 });
     seedCacheEntryForTest(element);
     setShapeInCache(element, { shape: 'drawable' } as never, 'light');
@@ -336,12 +293,6 @@ describe('mutateElement cache invalidation', () => {
   });
 
   it('invalidates the bitmap keyed by id even when the id map holds another object', () => {
-    // `invalidateElementCache` is string-keyed while the bitmap cache is keyed
-    // by object identity, so the lookup has to go through the id map. Seeding
-    // two objects under one id proves which side of that bridge is consulted.
-    // The mutation has to be one that invalidates: a position-only change now
-    // *carries* the entry to the successor, which would make this pass for a
-    // reason that has nothing to do with the id bridge.
     const original = arrow({ id: 'shared' });
     seedCacheEntryForTest(original);
     expect(hasCachedBitmapForTest(original)).toBe(true);
@@ -349,18 +300,12 @@ describe('mutateElement cache invalidation', () => {
     const replacement = mutateElement(original, { width: 1 });
     expect(replacement.id).toBe('shared');
     expect(hasCachedBitmapForTest(original)).toBe(false);
-    // The mutated object is a different reference, and the change reached the
-    // pixels, so it never had a bitmap.
     expect(hasCachedBitmapForTest(replacement)).toBe(false);
   });
 });
 
 describe('mutateElement cache carry-forward', () => {
   it('moves both caches to the successor on a position-only change', () => {
-    // A drag must not rebuild anything: the bitmap is generated in the
-    // element's local frame and re-positioned at blit time, so the pixels are
-    // identical wherever the element sits. Both caches therefore follow the
-    // new object rather than dying with the old one.
     for (const position of [{ x: 42 }, { y: 7 }, { fractionalIndex: 'a3' }]) {
       const element = arrow();
       seedCacheEntryForTest(element);
@@ -369,28 +314,18 @@ describe('mutateElement cache carry-forward', () => {
       const moved = mutateElement(element, position);
 
       expect(moved).not.toBe(element);
-      // Left the object it was cached under...
       expect(hasCachedBitmapForTest(element)).toBe(false);
       expect(getShapeFromCache(element, 'light')).toBeUndefined();
-      // ...and arrived on the successor, so the next frame can hit it.
       expect(hasCachedBitmapForTest(moved)).toBe(true);
       expect(getShapeFromCache(moved, 'light')).toEqual({ shape: 'drawable' });
     }
   });
 
   it('is a cache hit on the next frame, not merely still present', () => {
-    // Presence alone would prove nothing: `getOrCreateElementCanvas` compares
-    // the entry's recorded version against the element's, so a carry that
-    // forgot to refresh it would leave an entry that exists and is missed
-    // every single frame — the same waste with better optics instead of the
-    // fix.
     const element = arrow({ x: 10, y: 10 });
     seedCacheEntryForTest(element);
 
     const moved = mutateElement(element, { x: 60 });
-    // A holder rather than a `let`: the frame arrives through a callback that
-    // TypeScript cannot see running, so a local would narrow to `null` and then
-    // to `never` at the assertions.
     const seen: { frame: StaticSceneFrameStats | null } = { frame: null };
     renderStaticScene(
       sceneCanvas(),
@@ -415,8 +350,6 @@ describe('mutateElement cache carry-forward', () => {
   });
 
   it('carries angle for types rotated when blitted', () => {
-    // Every type but freedraw is rotated by `drawElement` at blit time, so the
-    // angle never reaches the stored pixels.
     const element = arrow();
     seedCacheEntryForTest(element);
     setShapeInCache(element, { shape: 'drawable' } as never, 'light');
@@ -428,11 +361,6 @@ describe('mutateElement cache carry-forward', () => {
   });
 
   it('carries both caches for a freedraw rotation', () => {
-    // Rotation is compositing: `renderRoughElement` generates the outline
-    // unrotated and `drawElement` rotates the bitmap at blit, exactly like
-    // every other type — so a freedraw angle is pixel-invisible to the cache.
-    // It used to be baked while generating, which made a rotated stroke turn
-    // by 2θ on the cached path.
     const element = freedraw();
     seedCacheEntryForTest(element);
     setShapeInCache(element, { shape: 'drawable' } as never, 'light');
@@ -444,8 +372,6 @@ describe('mutateElement cache carry-forward', () => {
   });
 
   it('drops both caches when a move arrives with a content change', () => {
-    // One content key among position keys still makes the render stale, so the
-    // decision is taken over *every* key that actually changed, not the first.
     const element = arrow();
     seedCacheEntryForTest(element);
     setShapeInCache(element, { shape: 'drawable' } as never, 'light');
@@ -457,11 +383,6 @@ describe('mutateElement cache carry-forward', () => {
   });
 
   it('refuses to carry a bitmap that embeds another element', () => {
-    // An arrow's label is cut out of the arrow's own bitmap. Whether that label
-    // moved with the arrow is a question about label layout, not about this
-    // element, so such an owner drops its entry exactly as any other content
-    // change would — and the version check on lookup keeps guarding it
-    // afterwards, because a label edited later bumps its version regardless.
     const element = arrow({ labelId: 'label-1' } as Partial<LinearElement>);
     seedCacheEntryForTest(element, 120, 90, new Map([['label-1', 3]]));
 

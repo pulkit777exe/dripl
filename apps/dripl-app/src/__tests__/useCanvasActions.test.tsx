@@ -42,7 +42,6 @@ function seed(elements: DriplElement[] = []) {
   useCanvasStore.getState().setElements(elements, { skipHistory: true });
 }
 
-/** The hook closes over `elements` from its props, so callers pass the live array. */
 function setup(elements: DriplElement[] = useCanvasStore.getState().elements) {
   return renderHook(() => useCanvasActions({ elements }));
 }
@@ -168,7 +167,6 @@ describe('useCanvasActions.applyFrameGrouping', () => {
       result.current.applyFrameGrouping(frame);
     });
 
-    // Same array identity: no store write happened at all.
     expect(useCanvasStore.getState().elements).toBe(before);
     expect(useCanvasStore.getState().selectedIds.size).toBe(0);
   });
@@ -221,14 +219,12 @@ describe('useCanvasActions.handleTextSubmit', () => {
     });
 
     const created = useCanvasStore.getState().elements[0]!;
-    // 5 chars × (20 × 0.55 = 11) = 55, above the 40px floor.
     expect(created).toMatchObject({
       id: 'text-1',
       type: 'text',
       x: 30,
       y: 40,
       width: 55,
-      // One line × (20 × 1.25 = 25).
       height: 25,
       text: 'hello',
       fontSize: 20,
@@ -248,9 +244,7 @@ describe('useCanvasActions.handleTextSubmit', () => {
     });
 
     const created = useCanvasStore.getState().elements[0]!;
-    // Widest line is 10 chars × 11 = 110.
     expect(created.width).toBe(110);
-    // 3 lines × 25.
     expect(created.height).toBe(75);
   });
 
@@ -297,7 +291,6 @@ describe('useCanvasActions.handleTextSubmit', () => {
       text: 'new text',
       x: 100,
       y: 200,
-      // Measurement uses the element's own font size: 8 chars × (48 × 0.55).
       width: 8 * 48 * 0.55,
       height: 48 * 1.25,
       fontSize: 48,
@@ -354,7 +347,6 @@ describe('useCanvasActions.handleTextSubmit', () => {
 
     expect(useCanvasStore.getState().elements).toHaveLength(0);
     expect(useCanvasStore.getState().textInput).toBeNull();
-    // read-only returns before the reversion branch, so the tool is unchanged.
     expect(useCanvasStore.getState().activeTool).toBe('text');
   });
 

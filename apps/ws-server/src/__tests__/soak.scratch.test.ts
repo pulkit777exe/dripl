@@ -4,10 +4,6 @@ import { once } from 'node:events';
 import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 
-// Scratch soak test (not for CI gating): hammers the real process with
-// concurrent clients and mutations, then checks convergence. Delete or
-// quarantine if it ever flakes; its value is the findings, kept as
-// deterministic tests elsewhere.
 const dbMock = {
   initializeDb: vi.fn().mockResolvedValue(undefined),
   $disconnect: vi.fn().mockResolvedValue(undefined),
@@ -141,7 +137,6 @@ describeSoak('ws-server soak', () => {
     for (let i = 0; i < N_CLIENTS; i++) {
       const c = await openClient(port, `soak-u${i}`);
       clients.push(c);
-      // Attach the listener before sending: syncs can arrive immediately.
       syncs.push(waitFor(c, m => m.type === 'sync_room_state', 10_000, 'initial-sync'));
     }
     clients.forEach((c, i) => {
@@ -149,8 +144,6 @@ describeSoak('ws-server soak', () => {
     });
     await Promise.all(syncs);
 
-    // Every client rapidly adds, bumps, and deletes disjoint element sets,
-    // paced under the 30 msg/s rate limit (one round per 150ms tick).
     await Promise.all(
       clients.map((c, ci) =>
         (async () => {
@@ -195,12 +188,10 @@ describeSoak('ws-server soak', () => {
       )
     );
 
-    // Let the per-connection serialization queues drain.
     await new Promise(resolve => setTimeout(resolve, 3_000));
 
     const room = rooms.get('room-soak');
     expect(room).toBeDefined();
-    // Odd rounds survive per client: N_ROUNDS/2 each.
     const expected = new Set<string>();
     for (let ci = 0; ci < N_CLIENTS; ci++) {
       for (let r = 0; r < N_ROUNDS; r++) {
@@ -212,7 +203,6 @@ describeSoak('ws-server soak', () => {
       expect(el.version).toBe(2);
     }
 
-    // Server still responsive after the storm.
     const pinger = clients[0]!;
     const pong = waitFor(pinger, m => m.type === 'pong', 5_000, 'post-storm-pong');
     pinger.send(JSON.stringify({ type: 'ping' }));

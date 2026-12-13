@@ -17,15 +17,6 @@ interface Ref<T> {
   current: T;
 }
 
-/**
- * Context for the collaboration message router.
- *
- * All hook-owned mutable state arrives as refs (stable identity, read at
- * dispatch time), all store writes as the stable Zustand actions. This keeps
- * the router a pure dispatch function over its inputs — no hook calls, no
- * JSX — so it can live outside the 800-line `useCollaboration` orchestrator
- * without changing a single merge semantic.
- */
 export interface MessageRouterContext {
   activeUserIdRef: Ref<string>;
   prevElementsRef: Ref<DriplElement[]>;
@@ -42,9 +33,7 @@ export interface MessageRouterContext {
   removeRemoteUser: (userId: string) => void;
   setElementLock: (elementId: string, userId: string) => void;
   releaseElementLock: (elementId: string) => void;
-  /** Re-run the coalesced outbound broadcast (healing / post-sync replay). */
   flushElementBroadcast: () => void;
-  /** Send raw text on the current socket (offline-queue replay path). */
 }
 
 function guestName(userName?: string, displayName?: string): string {
@@ -90,9 +79,6 @@ function handleSyncRoomState(
       ])
     )
   );
-  // Cursor positions arrive via updateRemoteCursor below and live
-  // cursor-move messages; the collaborators view derives from the
-  // store, so no second map is kept here.
   for (const cursor of message.cursors ?? []) {
     if (cursor.userId === synchronizedUserId) continue;
     ctx.updateRemoteCursor(cursor.userId, {
@@ -120,11 +106,6 @@ export function applySceneDelta(
   return changed ? Array.from(nextById.values()) : baseline;
 }
 
-/**
- * Merge a server scene batch into the local scene and refresh the outbound
- * delta baseline. Empty batches are no-ops so baseline identity is stable
- * when nothing changed.
- */
 function mergeSceneBatch(
   ctx: MessageRouterContext,
   added: DriplElement[],
@@ -134,8 +115,6 @@ function mergeSceneBatch(
 ): void {
   if (!added.length && !updated.length && !deleted.length && !moved.length) return;
 
-  // Apply the incoming packet to the wire baseline first. The displayed scene
-  // can contain local work that the coalescing timer has yet to send.
   const previous = ctx.prevElementsRef.current;
   const next = applySceneDelta(previous, { type: 'scene-delta', added, updated, deleted, moved });
   if (next !== previous) {
@@ -146,10 +125,6 @@ function mergeSceneBatch(
   ctx.onRemoteElementsRef.current?.(added, updated, deleted, moved);
 }
 
-/**
- * Route one parsed server message. Returns `true` when the message was
- * handled (including intentional no-ops); unknown shapes return `false`.
- */
 export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterContext): boolean {
   if (message.type === 'sync_room_state' || message.type === 'room-state') {
     handleSyncRoomState(message, ctx);
@@ -157,7 +132,6 @@ export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterCon
   }
 
   if (message.type === 'scene-update') {
-    // Legacy packets contain only a subset of the live scene.
     mergeSceneBatch(ctx, message.elements, [], []);
     return true;
   }
@@ -172,12 +146,6 @@ export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterCon
     );
     return true;
   }
-
-  // NOTE: the server fans every scene mutation out as `scene-delta`
-  // (uniform relay — see apps/ws-server/src/handlers/scene.ts), so there
-  // are intentionally no `add_element` / `update_element` / `delete_element`
-  // / `element-update` receiver branches here. Those shapes only ever
-  // travel client→server from legacy senders.
 
   if (message.type === 'cursor_move' || message.type === 'cursor-move') {
     if (message.userId === ctx.activeUserIdRef.current) return true;
@@ -201,7 +169,6 @@ export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterCon
   }
 
   if (message.type === 'user_leave' || message.type === 'user-leave') {
-    // removeRemoteUser also drops that user's cursor from the store.
     ctx.removeRemoteUser(message.userId);
     return true;
   }
@@ -217,7 +184,6 @@ export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterCon
   }
 
   if (message.type === 'viewport-update') {
-    // Apply viewport from followed user
     if (ctx.followedUserIdRef.current === message.userId) {
       const store = useCanvasStore.getState();
       store.setPan(message.panX, message.panY);
@@ -226,7 +192,5 @@ export function routeCollabMessage(message: ServerMessage, ctx: MessageRouterCon
     return true;
   }
 
-  // `pong` (heartbeat acks, incl. clientMsgId dedup acks) and `error`
-  // carry no scene state; the socket lifecycle owns them.
   return false;
 }

@@ -1,20 +1,4 @@
 #!/usr/bin/env node
-/**
- * Pre-push gate: verify that a clean checkout of HEAD has no unresolvable
- * relative imports.
- *
- * Catches files that were imported by a commit but never `git add`ed (the
- * roomAccess.ts incident) and files left behind importing modules that no
- * longer exist (the api/index.src.ts incident). Worktree-green runs cannot
- * see either class of defect because the missing file is present locally.
- *
- * Usage: node scripts/check-head-imports.mjs            (checks HEAD)
- *        IMPORT_SCAN_REV=<rev> node scripts/check-head-imports.mjs
- * Exits 1 on any gap.
- *
- * The Prisma client (packages/db/src/generated) is gitignored by design and
- * rebuilt by `db:generate`; it is excluded.
- */
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 
@@ -44,7 +28,7 @@ for (const file of headFiles) {
   const content = git('show', `${rev}:${file}`);
   for (const match of content.matchAll(importRe)) {
     const rel = match[1];
-    if (rel.includes('generated/client')) continue; // prisma, rebuilt
+    if (rel.includes('generated/client')) continue;
     const base = path.normalize(path.join(path.dirname(file), rel));
     if (!candidates(base).some(c => headSet.has(c))) {
       missing.push(`  ${file} -> ${rel}`);

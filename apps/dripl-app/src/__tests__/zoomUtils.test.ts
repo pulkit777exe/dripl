@@ -65,8 +65,6 @@ describe('zoomToCursor', () => {
   });
 
   it('clamps the zoom before computing the pan anchor', () => {
-    // At max zoom the cursor must not drift: the anchor has to be computed
-    // for the clamped zoom, not for the requested one.
     const view = { zoom: maxZoom, panX: 0, panY: 0 };
     const next = zoomToCursor(view, 400, 300, 2, minZoom, maxZoom);
     expect(next.zoom).toBe(maxZoom);

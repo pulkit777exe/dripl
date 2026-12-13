@@ -7,13 +7,6 @@ import {
 import { unbindAffectedByDeletion } from '@/utils/arrow-binding';
 import { repairBindings } from '@dripl/common/arrow-binding';
 
-/**
- * Characterization for the arrow-binding coordinator surface before refactor.
- *
- * Pins creation-binding detection/commit, reverse-index maintenance on delete,
- * and dangling-binding repair invariants. These are the pure/semi-pure seams
- * that controller and hook orchestration depend on.
- */
 
 const rect = (id: string, extra: Partial<DriplElement> = {}): DriplElement =>
   ({
@@ -157,7 +150,6 @@ describe('arrow creation binding commit (characterization)', () => {
       { x: 160, y: 10 },
     ]);
     const detected = detectArrowBindings(a, [left, right, a], 'orbit');
-    // Preview already carries bindings; commit should preserve them and update shapes.
     const committed = detected.preview as LinearElement;
 
     const next = bindCommittedArrow(committed, detected.startMatch, detected.endMatch, [
@@ -193,7 +185,6 @@ describe('arrow creation binding commit (characterization)', () => {
     const detected = detectArrowBindings(a, [shape, a], 'orbit');
     const committed = detected.preview as LinearElement;
 
-    // This characterizes current behavior; both ends may detect same shape.
     if (detected.startMatch && detected.endMatch) {
       const next = bindCommittedArrow(committed, detected.startMatch, detected.endMatch, [
         shape,
@@ -202,10 +193,8 @@ describe('arrow creation binding commit (characterization)', () => {
       const arrowAfter = next.find((e) => e.id === 'a') as LinearElement;
       expect(arrowAfter.startBinding?.elementId).toBe('shape');
       expect(arrowAfter.endBinding?.elementId).toBe('shape');
-      // Shape should have arrow in boundElements (deduped by bindArrowToElement).
       expect(boundIds(next.find((e) => e.id === 'shape'))).toEqual(['a']);
     } else {
-      // If geometry doesn't bind both ends, still ensure commit is coherent.
       const next = bindCommittedArrow(committed, detected.startMatch, detected.endMatch, [
         shape,
         committed,

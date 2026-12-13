@@ -1,6 +1,5 @@
 import type { DriplElement } from '@dripl/common';
 
-/** Bounded, in-memory delete markers for the current room. */
 export interface TombstoneFilter {
   blocks(element: { id: string; version?: number }): boolean;
 }
@@ -58,7 +57,6 @@ export class TombstoneStore implements TombstoneFilter {
     return !!marker && (marker.version === undefined || (element.version ?? 0) <= marker.version);
   }
 
-  /** A new authoritative snapshot establishes which IDs are live. */
   forget(ids: Iterable<string>): void {
     for (const id of ids) this.markers.delete(id);
   }

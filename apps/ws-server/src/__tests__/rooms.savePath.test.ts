@@ -1,14 +1,3 @@
-/**
- * The rest of `rooms.ts`: the load path, the `canvasRoom` branch of the fenced
- * write, the merge-retry's failure modes, and the debounce timer that bounds
- * what a crash can lose.
- *
- * `rooms.persistence.test.ts` covers the `file` happy path and two merge
- * outcomes. What it does not cover is the part that decides *how much work can
- * be lost*: `scheduleSave`'s re-arm policy, and the paths where a bad read or a
- * bad write leaves the room dirty. A regression in either is silent data loss
- * — the room looks healthy in memory and the row in Postgres is stale forever.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dbMock = vi.hoisted(() => ({
@@ -59,11 +48,6 @@ function writtenContent(model: { mock: { calls: unknown[][] } }, index = 0): str
 }
 
 describe('parseStoredElements: malformed stored content', () => {
-  // The deliberate swallow. A column that is not parseable must not crash a
-  // join: the room loads empty and the client re-sends its scene. What matters
-  // is that the swallow is *bounded* — it returns exactly `[]`, never a
-  // partially-trusted structure — and that it cannot escalate into a write of
-  // the truncated value over a healthy row.
   it('returns an empty scene for unparseable content instead of throwing', () => {
     expect(() => parseStoredElements('{"elements": [ truncated')).not.toThrow();
     expect(parseStoredElements('{"elements": [ truncated')).toEqual([]);
@@ -73,8 +57,6 @@ describe('parseStoredElements: malformed stored content', () => {
     expect(parseStoredElements('42')).toEqual([]);
     expect(parseStoredElements('"a string"')).toEqual([]);
     expect(parseStoredElements('null')).toEqual([]);
-    // An object whose `elements` is not an array: the envelope key exists, so
-    // this is the shape most likely to be trusted by mistake.
     expect(parseStoredElements('{"elements": {"a": 1}}')).toEqual([]);
     expect(parseStoredElements('{"elements": null}')).toEqual([]);
   });
@@ -86,8 +68,6 @@ describe('parseStoredElements: malformed stored content', () => {
   });
 
   it('accepts both the bare array and the enveloped shape', () => {
-    // Historical rows are bare arrays; current rows are enveloped. Refusing
-    // either shape silently empties a room on load.
     expect(parseStoredElements(stored([rect('a')])).map(e => e.id)).toEqual(['a']);
     expect(parseStoredElements(JSON.stringify([rect('b')])).map(e => e.id)).toEqual(['b']);
   });
@@ -119,8 +99,6 @@ describe('loadRoomElements', () => {
     const elements = await loadRoomElements('file-load');
 
     expect([...elements.keys()]).toEqual(['a']);
-    // Without the remembered fence the next save would write unfenced and
-    // clobber a concurrent writer.
     expect(room.recordType).toBe('file');
     expect(room.lastPersistedUpdatedAt).toEqual(T1);
     expect(room.storedMetadata).toEqual({
@@ -131,9 +109,6 @@ describe('loadRoomElements', () => {
   });
 
   it('falls back to the canvas room row and tags the record type', async () => {
-    // Both persistence models share this transport; writing a canvas-room
-    // scene back into the `file` table (or refusing to save at all) would lose
-    // it outright.
     dbMock.file.findUnique.mockResolvedValue(null);
     dbMock.canvasRoom.findUnique.mockResolvedValue({
       content: stored([rect('c')]),
@@ -195,8 +170,6 @@ describe('canvasRoom fenced writes', () => {
 
     await expect(saveRoomElements('canvas-conflict', room.elements)).resolves.toBe(true);
 
-    // Both the local edit and the peer's stored-only element survive, and the
-    // retry was fenced on the re-read timestamp rather than the stale one.
     expect(writtenContent(dbMock.canvasRoom.updateManyAndReturn, 1)).toContain('"mine"');
     expect(writtenContent(dbMock.canvasRoom.updateManyAndReturn, 1)).toContain('"peer"');
     expect(room.elements.has('peer')).toBe(true);
@@ -206,9 +179,6 @@ describe('canvasRoom fenced writes', () => {
   });
 
   it('probes a canvas room for a room that never loaded, instead of writing unfenced', async () => {
-    // The probe closes an unfenced-write hole: the room has no row identity
-    // because it never loaded (or its row vanished), and a write without a
-    // fence silently overwrites whatever is there now.
     dbMock.file.findUnique.mockResolvedValue(null);
     dbMock.canvasRoom.findUnique.mockResolvedValue({ content: stored([]), updatedAt: T1 });
     dbMock.canvasRoom.updateManyAndReturn.mockResolvedValue([{ updatedAt: T2 }]);
@@ -243,9 +213,6 @@ describe('merge-retry failure modes', () => {
   });
 
   it('keeps memory when the merge re-read fails outright', async () => {
-    // The re-read is the only way to know what the winner contains. If it
-    // throws, retrying blindly would overwrite the winner with this room's
-    // copy. Refusing keeps the room dirty so a later tick retries.
     dbMock.file.updateManyAndReturn.mockResolvedValue([]);
     dbMock.file.findUnique.mockRejectedValue(new Error('connection reset'));
     const room = getOrCreateRoom('merge-read-fail');
@@ -270,8 +237,6 @@ describe('merge-retry failure modes', () => {
     room.elements.set('mine', rect('mine') as unknown as DriplElement);
 
     await expect(saveRoomElements('merge-write-fail', room.elements)).resolves.toBe(false);
-    // Nothing was adopted from a write that did not land, so the next attempt
-    // still re-reads and re-merges rather than assuming the peer is in memory.
     expect(room.elements.has('peer')).toBe(false);
     expect(room.elements.has('mine')).toBe(true);
   });
@@ -288,10 +253,6 @@ describe('merge-retry failure modes', () => {
   });
 
   it('does not let a malformed winner wipe the room it is merging into', async () => {
-    // The exact data-loss shape this task was pointed at: the fence is lost, the
-    // re-read returns garbage, and a naive "stored wins" merge would persist the
-    // empty parse over a healthy in-memory scene. `mergeMemoryWithStored` starts
-    // from the stored set and *adds* memory, so memory survives.
     dbMock.file.updateManyAndReturn
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ updatedAt: T2 }]);
@@ -307,7 +268,6 @@ describe('merge-retry failure modes', () => {
   });
 
   it('does not resurrect an element it deleted when the winner is malformed', async () => {
-    // Same shape, with a tombstone: the delete must survive a garbage re-read.
     dbMock.file.updateManyAndReturn
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ updatedAt: T2 }]);
@@ -324,15 +284,9 @@ describe('merge-retry failure modes', () => {
   });
 
   it('sheds the stalest stored-only elements when the union would overflow', async () => {
-    // Capacity is enforced on admission, but a merge unions two capped scenes.
-    // Persisting an over-cap scene is not an option — no client could have
-    // built it — so the oldest stored-only survivors are dropped and this
-    // room's own elements are never shed.
     dbMock.file.updateManyAndReturn
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ updatedAt: T2 }]);
-    // A full stored row plus two ids this room holds that it does not: the
-    // union is over the cap, so something has to go.
     const storedElements = Array.from({ length: MAX_SCENE_ELEMENTS }, (_, i) => ({
       ...rect(`peer-${i}`, 1),
       version: i + 1,
@@ -353,21 +307,15 @@ describe('merge-retry failure modes', () => {
       elements: Array<{ id: string }>;
     };
     const persistedIds = persisted.elements.map(e => e.id);
-    // Exactly at the cap: no client could have built an over-cap scene, and
-    // persisting one would wedge every future add in the room.
     expect(persistedIds).toHaveLength(MAX_SCENE_ELEMENTS);
-    // This room's own elements are never shed — only stored-only survivors are.
     expect(persistedIds).toContain('mine-a');
     expect(persistedIds).toContain('mine-b');
-    // And the ones shed are the stalest of them.
     expect(persistedIds).not.toContain('peer-0');
     expect(persistedIds).not.toContain('peer-1');
     expect(persistedIds).toContain('peer-4999');
   });
 
   it('refuses to write when the room no longer exists in memory', async () => {
-    // A debounced save can fire after the room was GC'd. Writing without the
-    // load-time envelope would erase the row's share/appState metadata.
     await expect(saveRoomElements('vanished', new Map())).resolves.toBe(false);
     expect(dbMock.file.updateManyAndReturn).not.toHaveBeenCalled();
   });
@@ -382,8 +330,6 @@ describe('saved scene shape', () => {
   });
 
   it('orders the persisted scene by fractional index', async () => {
-    // Z-order is the stored contract: the client re-derives layering from it,
-    // so an insertion-ordered save changes what every client draws.
     const room = getOrCreateRoom('order');
     room.recordType = 'file';
     room.lastPersistedUpdatedAt = T1;
@@ -419,8 +365,6 @@ describe('markRoomDirty', () => {
   });
 
   it('ignores an unknown room rather than creating one', () => {
-    // Creating state here would resurrect a GC'd room purely from a stale
-    // reference, leaving an empty room pinned to this process forever.
     markRoomDirty('never-existed');
     expect(rooms.has('never-existed')).toBe(false);
   });
@@ -459,8 +403,6 @@ describe('scheduleSave debounce policy', () => {
   }
 
   it('coalesces a burst of mutations into one write', async () => {
-    // 200 mutations must cost one fenced write, not 200: this is the write
-    // amplification bound that keeps a busy room affordable.
     dirtyRoom('burst');
     for (let i = 0; i < 200; i++) scheduleSave('burst');
     await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
@@ -468,8 +410,6 @@ describe('scheduleSave debounce policy', () => {
   });
 
   it('stops rearming once the room is saved and clean', async () => {
-    // A room that re-arms forever never releases its debounce handle and is
-    // paid a write on every interval for the life of the process.
     dirtyRoom('clean-after');
     scheduleSave('clean-after');
     await vi.advanceTimersByTimeAsync(SAVE_DEBOUNCE_MS);
@@ -479,15 +419,9 @@ describe('scheduleSave debounce policy', () => {
   });
 
   it('rearms when a mutation landed while the write was in flight', async () => {
-    // The load-bearing case. Clearing dirty on a write that started before the
-    // last mutation is what loses edits: the row is written, the in-memory
-    // change is marked clean, and it is never written again.
     const room = dirtyRoom('mid-flight');
     scheduleSave('mid-flight');
     dbMock.file.updateManyAndReturn.mockImplementationOnce(async () => {
-      // A mutation lands while the *first* UPDATE is on the wire. The second
-      // pass must find the room quiet, or this test cannot tell "re-armed and
-      // then succeeded" from "re-armed forever".
       room.elements.set('y', rect('y') as unknown as DriplElement);
       room.dirty = true;
       room.mutationVersion += 1;
@@ -503,8 +437,6 @@ describe('scheduleSave debounce policy', () => {
   });
 
   it('keeps retrying after a failed write instead of dropping pending work', async () => {
-    // A transient database failure must not convert into a lost edit. The room
-    // stays dirty and visible until a later attempt succeeds.
     const room = dirtyRoom('flaky');
     scheduleSave('flaky');
     dbMock.file.updateManyAndReturn
@@ -521,8 +453,6 @@ describe('scheduleSave debounce policy', () => {
   });
 
   it('drops the handle when the room vanished before the timer fired', async () => {
-    // GC races the debounce. A leaked entry makes shutdown clear a handle for a
-    // room that no longer exists and keeps the map growing.
     dirtyRoom('gc-race');
     scheduleSave('gc-race');
     rooms.delete('gc-race');
@@ -532,12 +462,9 @@ describe('scheduleSave debounce policy', () => {
   });
 
   it('rearms when the periodic tick already owns the write', async () => {
-    // `busy` means another writer has the room; the debounce must come back
-    // rather than assume that writer will also clear this room's dirt.
     const room = dirtyRoom('busy');
     scheduleSave('busy');
     dbMock.file.updateManyAndReturn.mockImplementation(async () => {
-      // Simulate the periodic tick holding `saving` for this room.
       getOrCreateRoom('busy').saving = true;
       return [];
     });
@@ -547,8 +474,6 @@ describe('scheduleSave debounce policy', () => {
   });
 
   it('leaves the periodic-save interval and the empty-room TTL alone', () => {
-    // Pinned because these two constants are the numbers the architecture
-    // documents as "what a crash can lose" and "how long an idle room is held".
     expect(SAVE_DEBOUNCE_MS).toBe(2_000);
     expect(MAX_EMPTY_ROOM_TTL_MS).toBe(5 * 60 * 1000);
   });

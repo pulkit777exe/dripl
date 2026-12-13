@@ -1,38 +1,5 @@
 #!/usr/bin/env node
 /* eslint-disable no-console -- this is a CLI preflight whose printed report is its output */
-/**
- * Preflight check for Google sign-in.
- *
- * A failed Google login surfaces as a browser redirect to
- * `/login?error=token_exchange_failed`, which says nothing about the cause. The
- * three real causes - a rotated secret, a mismatched id/secret pair, and an
- * unregistered redirect URI - all collapse into that one string, and the
- * existing log line reports `hasClientSecret: true` for a secret that is
- * present but rejected. This turns that into a specific verdict.
- *
- * What it checks:
- *   1. the required env vars exist and are shaped like Google credentials
- *   2. the authorize step and the callback agree on the redirect URI, since a
- *      mismatch only shows up as an opaque failure after consent
- *   3. Google accepts the client id/secret pair, by calling the token endpoint
- *      and reading the error class
- *   4. Google has the redirect URI registered, by calling the authorize endpoint
- *      and reading where it redirects
- *
- * Check 4 is separate because the token endpoint does NOT validate redirect_uri
- * against the console's list when the authorization code is already invalid:
- * it answers `invalid_grant` for both a registered and an unregistered URI.
- * Treating that as proof of registration is how this script used to print PASS
- * for a callback Google would reject at sign-in. The authorize endpoint does
- * validate it, so it is the only reliable no-browser probe.
- *
- * What it cannot check: that a real person consents, or that a session is
- * issued. Those need a browser and a live credential. Check 3 is the boundary -
- * a correct credential pair returns `invalid_grant` here (the dummy code is
- * rejected, which is expected); a bad one returns `invalid_client`.
- *
- * Secrets are read from the environment and never printed.
- */
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,19 +44,10 @@ const appUrl = (env('NEXT_PUBLIC_APP_URL') || 'http://localhost:3000').replace(/
 const callbackPath = '/api/auth/google/callback';
 const redirectUri = `${appUrl}${callbackPath}`;
 
-/**
- * Google's error redirect carries a base64-encoded protobuf message in
- * `authError`. Decoding it lets the check distinguish `redirect_uri_mismatch`
- * from every other authorize failure without scraping the HTML error page.
- */
 function decodeAuthError(location) {
   try {
     const encoded = new URL(location).searchParams.get('authError');
     if (!encoded) return null;
-    // `authError` is standard base64 today; accept the URL-safe alphabet too so
-    // a future encoding change does not silently turn a mismatch into UNKNOWN.
-    // URLSearchParams decodes an unescaped `+` as a space, and base64 uses `+`,
-    // so restore that before decoding or a mismatch can turn into UNKNOWN.
     const normalized = encoded.replaceAll(' ', '+').replaceAll('-', '+').replaceAll('_', '/');
     return Buffer.from(normalized, 'base64').toString('utf8');
   } catch {
@@ -97,11 +55,6 @@ function decodeAuthError(location) {
   }
 }
 
-/**
- * Ask Google to authorize with this exact redirect URI, without following the
- * redirect. A registered URI reaches the sign-in/consent page; an unregistered
- * one reaches `/signin/oauth/error` with a decodable `redirect_uri_mismatch`.
- */
 async function probeRedirectRegistration() {
   const authorize = new URL('https://accounts.google.com/o/oauth2/v2/auth');
   authorize.searchParams.set('client_id', clientId);
@@ -151,7 +104,6 @@ async function probeRedirectRegistration() {
   }
 }
 
-// 1. Presence and shape.
 if (!clientId) problems.push('GOOGLE_CLIENT_ID is not set');
 if (!clientSecret) problems.push('GOOGLE_CLIENT_SECRET is not set');
 
@@ -169,7 +121,6 @@ if (clientSecret && !/^GOCSPX-/.test(clientSecret)) {
   );
 }
 
-// 2. Authorize and callback must agree, or the failure appears only after consent.
 try {
   const configSrc = readFileSync(
     resolve(repoRoot, 'apps/dripl-app/app/api/auth/google/google-config.ts'),
@@ -202,7 +153,6 @@ if (!/^https?:\/\//.test(appUrl)) {
 notes.push(`redirect URI in use: ${redirectUri}`);
 notes.push(`register exactly that string in the Google console's Authorized redirect URIs`);
 
-// 3. Does Google accept the credential pair?
 let credentialVerdict = 'SKIPPED';
 if (clientId && clientSecret) {
   try {
@@ -244,10 +194,6 @@ if (clientId && clientSecret) {
   }
 }
 
-// 4. Is the redirect URI registered? The token endpoint cannot answer this
-// (see the header comment), so ask the authorize endpoint where it sends an
-// unauthenticated request. A registered URI reaches sign-in; an unregistered
-// one reaches Google's error page with a decodable redirect_uri_mismatch.
 let redirectVerdict = 'SKIPPED';
 if (clientId) {
   const probe = await probeRedirectRegistration();
@@ -259,9 +205,6 @@ if (clientId) {
   }
 }
 
-// 5. Is the running server using these values? A stale process (edited .env,
-// forgot restart) is the most common cause of a persistent failure after a
-// correct fix. The status endpoint exposes only a client ID prefix.
 if (clientId && appUrl) {
   try {
     const statusUrl = `${appUrl}/api/auth/google/status`;

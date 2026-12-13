@@ -71,7 +71,6 @@ function mountLaser() {
   Object.defineProperty(container, 'clientHeight', { configurable: true, value: 300 });
   document.body.appendChild(container);
   const utils = render(<LaserCanvas />, { container });
-  // LaserCanvas positions absolutely, so it lands inside the container we pass.
   return { ...utils, container };
 }
 
@@ -139,9 +138,7 @@ describe('LaserCanvas', () => {
 
     const moves = calls.calls.filter(c => c.startsWith('moveTo'));
     const lines = calls.calls.filter(c => c.startsWith('lineTo'));
-    // 5 * 2 + 10 = 20, 7 * 2 - 5 = 9.
     expect(moves).toContain('moveTo(20,9)');
-    // 25 * 2 + 10 = 60, 17 * 2 - 5 = 29.
     expect(lines).toContain('lineTo(60,29)');
     expect(calls.calls).toContain('stroke()');
     expect(canvas).toBeTruthy();
@@ -158,7 +155,6 @@ describe('LaserCanvas', () => {
     frame(3);
     const arcsAfterEnd = calls.calls.filter(c => c.startsWith('arc')).length;
 
-    // After laser-end the trail keeps fading but no new head dot is drawn.
     emit('move', { x: 40, y: 40 });
     frame(2);
     expect(calls.calls.filter(c => c.startsWith('arc'))).toHaveLength(arcsAfterEnd);
@@ -170,7 +166,6 @@ describe('LaserCanvas', () => {
     frame(2);
     emit('end');
 
-    // Mid-fade: the loop is still running so the trail visibly dissolves.
     const before = calls.calls.filter(c => c.startsWith('clearRect(')).length;
     act(() => {
       vi.advanceTimersByTime(300);
@@ -178,8 +173,6 @@ describe('LaserCanvas', () => {
     });
     expect(calls.calls.filter(c => c.startsWith('clearRect(')).length).toBeGreaterThan(before);
 
-    // Past the 1s fade window pruning empties the trail and the loop stops
-    // scheduling entirely, so an idle canvas costs nothing.
     act(() => {
       vi.advanceTimersByTime(1200);
       for (let i = 0; i < 3; i++) vi.advanceTimersToNextFrame();

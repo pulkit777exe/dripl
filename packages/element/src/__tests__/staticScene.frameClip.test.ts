@@ -8,14 +8,6 @@ import {
   type StaticSceneViewport,
 } from '../staticScene';
 
-/**
- * Frame clipping applies to explicit frame IDs and legacy synthetic groups.
- *
- * jsdom has no canvas backend, so element bitmaps report `failed` here — but
- * the clip is established before any of that, which is exactly what this
- * suite observes through a recording context.
- */
-
 interface RecordedCall {
   method: string;
   args: unknown[];
@@ -111,7 +103,6 @@ describe('frame clipping', () => {
     const clips = calls.filter(c => c.method === 'clip');
     expect(clips).toHaveLength(1);
     const rects = calls.filter(c => c.method === 'rect');
-    // Stroke width 0: the frame box is exactly 100,100 200x200.
     expect(rects).toContainEqual({ method: 'rect', args: [100, 100, 200, 200] });
   });
 

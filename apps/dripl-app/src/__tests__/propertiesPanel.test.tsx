@@ -63,9 +63,6 @@ describe('PropertiesPanel shape gating', () => {
     setup(null);
     const panel = document.querySelector('[data-open]')!;
     expect(panel).toHaveAttribute('data-open', 'false');
-    // Without a selection the panel edits the current tool defaults, and the
-    // global export action is offered twice over (the action row plus the
-    // dedicated button).
     expect(screen.getAllByRole('button', { name: 'Export' }).length).toBeGreaterThan(0);
   });
 
@@ -132,8 +129,6 @@ describe('PropertiesPanel shape gating', () => {
     setup(element('somethingNew'));
     expect(screen.queryByText('Stroke')).not.toBeInTheDocument();
     expect(screen.queryByText('Opacity')).not.toBeInTheDocument();
-    // An unmapped type gets an empty section list, so even the action row is
-    // hidden. Worth pinning: a new element type silently has no properties UI.
     expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
   });
@@ -164,8 +159,6 @@ describe('PropertiesPanel multi-selection', () => {
     act(() => useCanvasStore.getState().setSelectedIds(new Set(['a', 'b'])));
 
     setup(element('rectangle'));
-    // Two grids offer left alignment (ArrangeSection and AlignSection); the
-    // first is the multi-select one.
     fireEvent.click(screen.getAllByRole('button', { name: 'Align left' })[0]!);
 
     const xs = useCanvasStore.getState().elements.map(el => el.x);
@@ -256,8 +249,6 @@ describe('PropertiesPanel editing', () => {
 
   it('does nothing on a style change without an element or handler', () => {
     render(<PropertiesPanel selectedElement={null} />);
-    // No onUpdateElement and no selection: the store default path still runs,
-    // but with no element nothing should be written.
     fireEvent.click(screen.getByRole('button', { name: 'Width 4' }));
     expect(useCanvasStore.getState().currentStrokeWidth).toBe(4);
   });

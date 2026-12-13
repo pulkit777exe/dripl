@@ -25,22 +25,6 @@ export { clearTextMeasurementCache };
 const DEFAULT_GRID_SIZE = 20;
 const HIT_CULL_PADDING = 20;
 
-/**
- * Ids the overlay pass can ask for, and nothing else.
- *
- * The selection box, the remote-lock overlays and the two binding indicators
- * resolve a bounded number of elements per frame. The composer used to answer
- * those lookups by indexing the *whole* scene with `new Map(elements.map(...))`,
- * which is O(scene) per frame to serve a handful of reads. Measured on a
- * 10,000-element scene it cost ~0.7 ms per frame — ~84% of this composer's own
- * cost — and it did not appear in docs/performance-benchmark.md because none of
- * the recorded browser phases had a selection, so the interactive layer read as
- * flat.
- *
- * Collecting the wanted ids up front keeps the index proportional to what is
- * drawn over rather than to what exists. An overlay that starts looking up
- * elements has to add its ids here; the unit test pins that contract.
- */
 function collectOverlayLookupIds(options: {
   selectedIds: ReadonlySet<string>;
   lockOwners: ReadonlyMap<string, string>;
@@ -55,13 +39,6 @@ function collectOverlayLookupIds(options: {
   return wanted;
 }
 
-/**
- * Index only `wanted`, in scene order.
- *
- * Scene order is preserved for one reason: if the scene somehow carried two
- * elements under the same id, the last one wins, exactly as a full `Map` built
- * from the same array would.
- */
 function indexWantedElements(
   elements: readonly DriplElement[],
   wanted: ReadonlySet<string>
@@ -73,15 +50,6 @@ function indexWantedElements(
   }
   return index;
 }
-
-/**
- * Scene composer — the public render entry (`renderInteractiveScene`).
- *
- * Element drawing lives in `elements.ts`, overlays in `overlays.ts`, shared
- * types in `sceneTypes.ts`. This module owns only transform setup, viewport
- * culling, and draw order: clear → world pass (grid, elements, draft,
- * bindings, eraser, locks) → screen pass (marquee, selection, cursors).
- */
 
 function isElementVisible(
   element: DriplElement,
@@ -135,9 +103,6 @@ export function renderInteractiveScene({
     ctx.restore();
   }
 
-  // Lazy, and proportional to what the overlays actually ask for. Building the
-  // index eagerly would cost a scene scan on frames that draw no overlays at
-  // all, which is the common case: no selection, no locks, no binding hover.
   let elementsById: ReadonlyMap<string, DriplElement> | undefined;
   const getElementsById = (): ReadonlyMap<string, DriplElement> => {
     if (!elementsById) {
@@ -146,9 +111,6 @@ export function renderInteractiveScene({
         collectOverlayLookupIds({
           selectedIds,
           lockOwners,
-          // These are optional in the scene state but required by the lookup,
-          // so coalesce `undefined` rather than widening the parameter to a
-          // three-valued type that every caller would then have to handle.
           hoveredBindingId: hoveredBindingId ?? null,
           startPointBindingId: startPointBindingId ?? null,
         })
@@ -158,10 +120,6 @@ export function renderInteractiveScene({
   };
 
   ctx.save();
-  // Same device-pixel pan snap as the static layer (`snapPanToDevicePixels`):
-  // without it the draft preview drifts up to half a device pixel from the
-  // committed bitmap during fractional pans, and the stroke visibly jumps on
-  // commit. Mirrors Excalidraw's `snapScrollToDevicePixels`.
   ctx.setTransform(
     viewport.zoom * dpr,
     0,
@@ -194,7 +152,6 @@ export function renderInteractiveScene({
     if (clipFrame) ctx.restore();
   }
 
-  // Draw binding indicators for both endpoint and start point
   if (hoveredBindingId) {
     drawBindingIndicator(ctx, getElementsById(), hoveredBindingId, viewport, 'end');
   }

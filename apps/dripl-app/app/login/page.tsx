@@ -14,7 +14,6 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { InlineError } from '@/components/ui/ErrorState';
 
-/** Human-readable text for the ?error= codes set by the auth callback routes. */
 function loginErrorMessage(code: string): string {
   switch (code) {
     case 'oauth_not_configured':
@@ -46,12 +45,6 @@ export default function LoginPage(): React.ReactNode {
   const [error, setError] = useState<ReactNode>('');
   const [callbackError, setCallbackError] = useState('');
   const [loading, setLoading] = useState(false);
-  // A ref, not the `loading` state, closes the double-submit window. `disabled`
-  // is not in the DOM until React re-renders, and inside one batch the second
-  // `handleSubmit` still closes over `loading === false` -- so a state guard is
-  // inert by construction and two submits in the same tick fire two sign-in
-  // requests. `DashboardFiles` already uses this shape. Released in the `finally`
-  // so one failure does not wedge the form.
   const inFlightRef = useRef(false);
   const router = useRouter();
   const { login } = useAuth();
@@ -60,9 +53,6 @@ export default function LoginPage(): React.ReactNode {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     setNextPath(authReturnPath(params.get('next')));
-    // OAuth and auth failures redirect back here with ?error=<code> but
-    // otherwise fail silently. Surface them so a failed login is diagnosable
-    // without opening devtools.
     const errorParam = params.get('error');
     if (errorParam) {
       setCallbackError(loginErrorMessage(errorParam));
@@ -70,8 +60,6 @@ export default function LoginPage(): React.ReactNode {
   }, []);
 
   const handleSubmit = async (event?: React.FormEvent) => {
-    // Latched before the first await, so a second submit in the same tick
-    // returns instead of racing a duplicate registration or sign-in.
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     if (event) event.preventDefault();
@@ -83,11 +71,6 @@ export default function LoginPage(): React.ReactNode {
       await login(email, password);
       router.replace(nextPath);
     } catch (err: unknown) {
-      // Non-enumerating login: the server answers the same 401
-      // INVALID_CREDENTIALS for unknown, unverified, and wrong-password, so
-      // there is no pending-verification branch here. Every refusal renders as
-      // generic text with no resend link (the pre-change wire revealed pending
-      // accounts via NEEDS_VERIFICATION and this page linked to verify-pending).
       const errorMessage = err instanceof Error ? err.message : 'Failed to login';
       setError(errorMessage);
     } finally {
@@ -105,9 +88,6 @@ export default function LoginPage(): React.ReactNode {
       {callbackError && <InlineError message={callbackError} className="mb-4" />}
       {error && (
         <InlineError
-          // Passed through as-is. This used to collapse to
-          // `typeof error === 'string' ? error : 'An error occurred'`, which threw
-          // away the node built above. `InlineError` renders a node.
           message={error}
           onRetry={async () => {
             setError('');

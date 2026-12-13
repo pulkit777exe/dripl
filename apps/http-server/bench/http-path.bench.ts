@@ -4,43 +4,13 @@ import { Readable } from 'node:stream';
 import { z } from 'zod';
 import { createRateLimiter } from '../src/lib/rateLimiter';
 
-/**
- * HTTP server throughput benchmark — the REST half of the server story.
- *
- * `ws-server` has a hot-path benchmark; this is its counterpart. The question is
- * the same one: what does a request actually cost, and what is the floor that every
- * caller pays regardless of what the route does?
- *
- * There is no database here. Every figure is CPU on one thread, so these are an
- * upper bound on throughput and a lower bound on cost. Nothing here measures
- * network, Prisma, or Redis, and the output says so rather than letting the
- * numbers imply otherwise.
- *
- * Two things dominate and scale differently, so they are measured separately:
- *
- *   floor    the middleware chain — helmet, compression, CORS, rate limit, body
- *            parsing, cookie parsing — which runs on *every* request and is the
- *            price of having any of it.
- *   payload  the same chain with a body and a response large enough to matter.
- *            `express.json` is configured with a 5 MB limit and `compression` will
- *            gzip any compressible response, so cost here is not linear in the
- *            route's own work.
- *
- * Counts are the primary output; the millisecond column is printed alongside only
- * so its own noise floor is visible, never on its own as a claim.
- *
- * Run with `pnpm --filter http-server bench:http`.
- */
-
 const MS = 1_000;
 
-/** Deterministic, compressible payload — repeated text gzips well. */
 function makeBody(targetBytes: number): Record<string, unknown> {
   const unit = 'canvas element payload ';
   return { prompt: unit.repeat(Math.ceil(targetBytes / unit.length)) };
 }
 
-/** One element of the scene fixture used by the admission rows. */
 function SCENE_ITEM(i: number): Record<string, unknown> {
   return { id: `el-${i}`, type: 'rectangle', x: i, y: i, width: 10, height: 10, version: 1 };
 }
@@ -59,8 +29,6 @@ async function measure(
   bytes: number,
   body: () => Promise<unknown>
 ): Promise<Measurement> {
-  // Warm up so the first sample does not carry JIT and lazy-import cost. The rate
-  // limiter and the middleware stack are built once, so this is not repeated setup.
   for (let i = 0; i < Math.min(iterations, 50); i += 1) await body();
 
   const started = performance.now();
@@ -76,7 +44,6 @@ async function measure(
   };
 }
 
-/** The same operation, sampled five times, so a reader can discount noise. */
 async function noiseFloor(
   label: string,
   body: () => Promise<unknown>,
@@ -96,7 +63,6 @@ async function noiseFloor(
   return samples;
 }
 
-/** Write a paragraph wrapped to the terminal, indented two spaces. */
 function say(text: string, width = 78): string {
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];
@@ -142,10 +108,8 @@ async function main(): Promise<void> {
 
   const rows: Measurement[] = [];
 
-  // -- Body parsing: express.json at the configured 5 MB limit ---------------
   const json = express.json({ limit: '5mb' });
 
-  /** Drive a body-parsing middleware with a synthetic request/response pair. */
   function parseBody(middleware: express.RequestHandler, raw: string): Promise<number> {
     return new Promise((resolve, reject) => {
       const req = Readable.from([Buffer.from(raw)]) as express.Request & {
@@ -200,7 +164,6 @@ async function main(): Promise<void> {
     );
   }
 
-  // -- The in-memory rate limiter --------------------------------------------
   const limiter = createRateLimiter({ limit: 1_000_000, windowMs: 60_000, prefix: 'bench' });
   await noiseFloor('rateLimiter.limit()', () => limiter.limit('bench-identity'));
 
@@ -210,7 +173,6 @@ async function main(): Promise<void> {
     )
   );
 
-  // A second identity, so the row measures a map with two entries rather than one.
   await limiter.limit('bench-identity-2');
   rows.push(
     await measure('rateLimiter.limit(), two identities', 20_000, 0, () =>
@@ -218,9 +180,6 @@ async function main(): Promise<void> {
     )
   );
 
-  // -- Route-level admission -------------------------------------------------
-  // The zod schema shape a real scene route validates, so the row reflects a real
-  // admission cost rather than a toy one.
   const idSchema = z.string().min(1).max(100);
   const itemSchema = z.object({
     id: idSchema,
@@ -239,9 +198,6 @@ async function main(): Promise<void> {
 
   for (const size of [1, 100, 1000, 5000]) {
     const body = { elements: Array.from({ length: size }, (_, i) => SCENE_ITEM(i)) };
-    // Probe outside the loop and throw on rejection. A schema that refuses the
-    // fixture parses almost nothing and reports a fast, meaningless number — that
-    // mistake produced a whole misleading table in an earlier version of this file.
     const probe = sceneSchema.safeParse(body);
     if (!probe.success) {
       throw new Error(`scene/${size}: fixture rejected, measurement would be void`);
@@ -256,7 +212,6 @@ async function main(): Promise<void> {
 
   table(rows);
 
-  // -- Reading ---------------------------------------------------------------
   const parse1k = rows.find(r => r.label.includes('JSON.parse only'));
   const parse1 = rows.find(r => r.label.includes('express.json,    1 kB'));
   const parse512kb = rows.find(r => r.label.includes('512 kB'));
@@ -278,10 +233,6 @@ async function main(): Promise<void> {
     );
   }
   if (parse512kb && parse2mb) {
-    // Marginal rate between the two largest sizes, which is the only honest way to
-    // state the scaling: a ratio of two endpoints conflates the fixed cost with the
-    // per-byte cost. An earlier version of this file reported "superlinear" from a
-    // 216x time / 2048x bytes endpoint ratio, which is sublinear, not superlinear.
     const marginalUsPerKb =
       (parse2mb.perOpUs - parse512kb.perOpUs) / ((parse2mb.bytes - parse512kb.bytes) / 1024);
     process.stdout.write(

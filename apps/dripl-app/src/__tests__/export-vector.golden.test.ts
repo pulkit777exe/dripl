@@ -5,17 +5,6 @@ import type { DriplElement } from '@dripl/common';
 import { exportToSvg } from '@/utils/export/vector';
 import { linear, rectangle } from './helpers/elements';
 
-/**
- * SVG golden files: `exportToSvg` is fully deterministic (seeded Rough
- * options never reach SVG, perfect-freehand is pure math, no timestamps),
- * so representative scenes are pinned byte-for-byte under `golden/`.
- * A diff here means the visible export changed — review the SVG, not just
- * the test.
- *
- * Regenerate after an intentional rendering change with:
- *   UPDATE_GOLDENS=1 pnpm vitest run src/__tests__/export-vector.golden.test.ts
- */
-
 const GOLDEN_DIR = path.join(__dirname, 'golden');
 
 function svgOf(elements: DriplElement[], options: Record<string, unknown> = {}): Promise<string> {

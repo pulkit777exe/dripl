@@ -3,10 +3,6 @@ import type { Handler } from './types';
 import { broadcast } from '../broadcast';
 import { cursorMoveSchema, cursorMoveKebabSchema } from '../validation';
 
-// No local schema copy: the message already passed `messageSchema` in the
-// dispatch prologue, and these are the same bounded schemas it was validated
-// against. A third, looser copy here could never reject anything the first
-// pass accepted — it was pure redundancy.
 const schema = z.union([cursorMoveSchema, cursorMoveKebabSchema]);
 
 type CursorMove = z.infer<typeof schema>;

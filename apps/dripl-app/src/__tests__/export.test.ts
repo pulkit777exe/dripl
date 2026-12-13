@@ -28,7 +28,6 @@ async function readBlob(blob: Blob): Promise<string> {
   });
 }
 
-/** Shared style the open path's schema defaults, so `scene` is canonical. */
 const STYLE = {
   angle: 0,
   strokeColor: '#1e1e1e',
@@ -42,12 +41,6 @@ const STYLE = {
   versionNonce: 7,
 };
 
-/**
- * One representative element of every type in `ElementTypeSchema`, carrying the
- * Dripl-only fields that used to be stripped by the export's denylist
- * (fractionalIndex, frameId, groupId, containerId, rotation, flips, zIndex, points,
- * arrowHeads, arrowStyle, bindings).
- */
 const REPRESENTATIVE_SCENE = [
   {
     ...STYLE,
@@ -229,8 +222,6 @@ describe('scene import/export', () => {
     };
     const byId = new Map(document.elements.map(element => [element.id, element]));
 
-    // The fields the old export had to strip, plus the arrow binding/head
-    // mapping it used to translate into foreign names.
     expect(byId.get('rect-1')).toMatchObject({
       fractionalIndex: 'a0',
       zIndex: 1,
@@ -266,8 +257,6 @@ describe('scene import/export', () => {
       appState: Record<string, unknown>;
     };
 
-    // `handleOpenFile` accepts arrays and `{ elements }` envelopes, and runs
-    // `CanvasContentSchema.parse(scene.elements)` on the latter.
     expect(document.type).toBe(DRIPL_SCENE_TYPE);
     expect(CanvasContentSchema.parse(document.elements)).toEqual(canonical);
     expect(document.appState).toEqual({ zoom: 1.5 });
@@ -376,9 +365,6 @@ describe('scene import/export', () => {
     ).toThrow(/no valid elements/i);
   });
   describe('one reader for .dripl, so the open path and the import path agree', () => {
-    // A file with one readable element and one the schema rejects. This is
-    // the case that used to diverge: the open path refused it outright while
-    // the import path loaded the readable half and reported success.
     const PARTIAL_FILE = JSON.stringify({
       version: 1,
       type: 'dripl-scene',
@@ -393,15 +379,10 @@ describe('scene import/export', () => {
     });
 
     it('rejects a partly-readable file on replace, rather than half-loading it', () => {
-      // Replacing means discarding the current scene in exchange for this
-      // file. Silently producing a subset of what the user chose to load is
-      // the one outcome that must not happen.
       expect(() => importFromJson(PARTIAL_FILE, [], 'replace')).toThrow(/not a complete/i);
     });
 
     it('still merges a partly-readable file, but reports what it dropped', () => {
-      // Merging keeps the user's own scene, so a partial load is useful —
-      // provided the user is told, rather than shown a clean success.
       const result = importFromJson(PARTIAL_FILE, [], 'merge');
       expect(result.elements).toHaveLength(1);
       expect(result.partial).toBe(true);
@@ -409,8 +390,6 @@ describe('scene import/export', () => {
     });
 
     it('does not call a file over the element cap "partial"', () => {
-      // Exceeding the documented cap is a limit, not corruption, and counting
-      // it as a drop would report damage that did not happen.
       const oversized = JSON.stringify({
         version: 1,
         type: 'dripl-scene',
@@ -424,11 +403,6 @@ describe('scene import/export', () => {
     });
 
     it('treats an under-specified arrow binding as a partial read', () => {
-      // The realistic version of this bug. `DriplElementSchema` requires
-      // `mode` on a binding, but normalisation defaults it when it is absent.
-      // Before one reader existed, that made a file written by an older or
-      // other build refuse to open while importing "successfully" — the same
-      // bytes, two verdicts.
       const missingBindingMode = JSON.stringify([
         rectangle('shape-1'),
         {
@@ -446,17 +420,11 @@ describe('scene import/export', () => {
         },
       ]);
 
-      // Repaired, not lost: normalisation supplies the missing `mode`, so
-      // every element survives. `partial` and `dropped` are deliberately
-      // separate signals — a file can need repair while losing nothing, and a
-      // merge only has something to report to the user in the latter case.
       const repaired = parseDriplDocument(missingBindingMode);
       expect(repaired.partial).toBe(true);
       expect(repaired.dropped).toBe(0);
       expect(repaired.elements).toHaveLength(2);
 
-      // Still refused on replace: these bytes are not what Dripl writes, so
-      // opening them would hand the user a scene Dripl never authored.
       expect(() => importFromJson(missingBindingMode, [], 'replace')).toThrow(/not a complete/i);
       expect(importFromJson(missingBindingMode, [], 'merge').elements).toHaveLength(2);
     });

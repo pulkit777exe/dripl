@@ -49,7 +49,6 @@ export function LandingNavbar() {
       }`}
     >
       <div className="flex items-center justify-between px-6 py-3.5 md:px-10">
-        {/* Logo */}
         <Link href="/" className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E8462A] text-white">
             <PenLine className="h-4 w-4" />
@@ -57,7 +56,6 @@ export function LandingNavbar() {
           <span className="text-lg font-semibold tracking-tight text-[#E8462A]">Dripl</span>
         </Link>
 
-        {/* Desktop nav */}
         <div className="hidden items-center gap-8 md:flex">
           {navLinks.map(link => (
             <a
@@ -70,7 +68,6 @@ export function LandingNavbar() {
           ))}
         </div>
 
-        {/* Desktop CTAs */}
         <div className="hidden items-center gap-2 md:flex">
           <Link
             href="/login"
@@ -86,7 +83,6 @@ export function LandingNavbar() {
           </Link>
         </div>
 
-        {/* Mobile hamburger */}
         <button
           onClick={() => setMobileOpen(o => !o)}
           className="flex h-9 w-9 items-center justify-center rounded-md text-[#6B6860] transition-colors hover:bg-[#E8E5DE] hover:text-[#1A1917] md:hidden"
@@ -98,7 +94,6 @@ export function LandingNavbar() {
         </button>
       </div>
 
-      {/* Mobile slide-down panel */}
       <div
         id="mobile-menu"
         aria-hidden={!mobileOpen}

@@ -82,7 +82,7 @@ function pasteText(text: string) {
   try {
     decoded = JSON.parse(text);
   } catch {
-    // Ordinary text is also a valid clipboard payload.
+    /* not JSON */
   }
   if (Array.isArray(decoded) && decoded.length === 0) return;
   if (

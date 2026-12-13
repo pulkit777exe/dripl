@@ -99,8 +99,6 @@ describe('AuthService', () => {
     });
 
     it('performs the bcrypt comparison even when no account exists', async () => {
-      // not_found and invalid_password share one 401; skipping bcrypt for an
-      // unknown address would make response time distinguish them.
       const { db } = await import('@dripl/db');
       const bcrypt = (await import('bcryptjs')).default;
       vi.mocked(db.user.findUnique).mockResolvedValue(null);
@@ -163,11 +161,6 @@ describe('AuthService', () => {
     });
 
     it('retires every earlier token so only the newest one is live', async () => {
-      // Minting without deleting let an arbitrary number of tokens stay live
-      // until their own expiry — a stale link from a week ago, or one an
-      // attacker observed, still reset the password after the user requested a
-      // fresh one. One live token per address is the contract, and it is
-      // established by deleting the old rows before the new one is created.
       const { db } = await import('@dripl/db');
       const { sendResetPasswordEmail } = await import('../../lib/mailer');
 
@@ -180,9 +173,6 @@ describe('AuthService', () => {
       expect(db.passwordResetToken.deleteMany).toHaveBeenCalledWith({
         where: { email: 'known@example.com' },
       });
-      // The delete must precede the mint: a reordered pair would still leave
-      // two live tokens for one request. The fallbacks bias the comparison to
-      // fail if either call never happened.
       const deleteOrder =
         vi.mocked(db.passwordResetToken.deleteMany).mock.invocationCallOrder[0] ?? Infinity;
       const createOrder =
@@ -208,13 +198,6 @@ describe('AuthService', () => {
     });
   });
 
-  /**
-   * Register, forgot-password and resend-verification answer one uniform wire
-   * body whether or not the address holds an account, so the response may not
-   * wait on a mail that only goes out for some of those states: an SMTP round
-   * trip dominates the request and turns the uniform body into a timing oracle.
-   * These tests hold each mail promise open; awaiting it would hang the test.
-   */
   describe('mail delivery does not gate the response', () => {
     it('forgotPassword resolves before the reset email settles', async () => {
       const { db } = await import('@dripl/db');

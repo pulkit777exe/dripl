@@ -1,19 +1,6 @@
 import { getStroke } from 'perfect-freehand';
 import type { DriplElement, Point } from '@dripl/common';
 
-/**
- * Freedraw outline geometry — shared by the static (cached bitmap) and
- * interactive (draft preview) renderers so a stroke looks identical while
- * being drawn and after commit.
- *
- * Mirrors Excalidraw's variable-width freedraw path
- * (`packages/element/src/shape.ts`): `perfect-freehand`'s `getStroke` with
- * `size = strokeWidth * 4.25`, `thinning 0.6`, `smoothing 0.5`, easeOutSine
- * easing and `last: true`. Dripl stores per-sample `pressureValues` (0-1);
- * when they are absent or length-mismatched we fall back to simulated
- * pressure, which is Excalidraw's `simulatePressure` behaviour.
- */
-
 const SIZE_FACTOR = 4.25;
 const THINNING = 0.6;
 const SMOOTHING = 0.5;
@@ -46,11 +33,6 @@ function inputForStroke(
   return { points: world.map(p => [p.x, p.y]), simulatePressure: true as const };
 }
 
-/**
- * Outline polygon for a freedraw element in world coordinates.
- * Returns an empty array for empty input, and a small dot polygon for a
- * single point so taps remain visible.
- */
 export function getFreedrawOutline(element: DriplElement): Point[] {
   const world = toWorldPoints(element);
   if (world.length === 0) return [];

@@ -9,12 +9,6 @@ import {
 
 const colorSchema = z.string().regex(/^#[0-9a-f]{3,8}$/i, 'Invalid color');
 
-// Element wire format is owned by @dripl/common. A previous revision kept a
-// second, looser copy of this union here; the two drifted (roughness 10 vs 2,
-// image src with no protocol check vs ImageSourceSchema, unbounded
-// angle/strokeWidth vs bounded) while only the inner strict parse in
-// toDriplElement actually protected storage. One schema now.
-
 export const joinRoomSchema = z.object({
   type: z.literal('join_room'),
   roomId: z.string().min(1).max(100),

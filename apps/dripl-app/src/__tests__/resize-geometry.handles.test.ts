@@ -7,17 +7,6 @@ import {
   shouldPushHistory,
 } from '@/lib/canvas/resize-geometry';
 
-/**
- * The compass-handle geometry and the sparse-point guards.
- *
- * `computeBoxResize` has eight handles and each is a separate arithmetic branch that
- * decides which edge moves and which corner stays pinned. A branch that is never run
- * is invisible in review, so every handle is asserted here on both the edge it moves
- * and the corner it holds fixed — the second half is what catches a handle that
- * resizes but forgets to re-anchor the origin.
- */
-
-/** Identity snap, so `gridEnabled: false` leaves the arithmetic under test. */
 const options = (over: Partial<Parameters<typeof computeBoxResize>[4]> = {}) => ({
   shiftKey: false,
   gridEnabled: false,
@@ -28,21 +17,8 @@ const options = (over: Partial<Parameters<typeof computeBoxResize>[4]> = {}) => 
 
 const box = { x: 100, y: 200, width: 80, height: 40 };
 
-/**
- * Mirrors the module's private `MIN_SIZE`. Duplicated rather than exported because it
- * is not part of the module's surface — and asserted against the source in the test
- * below, so a change to the constant cannot silently make every clamp assertion pass
- * or fail for the wrong reason.
- */
 const MIN_SIZE = 4;
 
-/**
- * A line whose `points` are taken verbatim, so a genuine array hole survives.
- *
- * Holes, not explicit `undefined`: `Array.prototype.map` *skips* holes but *visits*
- * an explicit undefined, so `[a, undefined, b].map(p => p.x)` throws where
- * `[a, , b].map(p => p.x)` yields a hole. Only the hole reaches the guard under test.
- */
 const linear = (points: unknown[]): DriplElement =>
   ({
     id: 'line-1',
@@ -69,9 +45,6 @@ describe('computeBoxResize — every compass handle', () => {
 
   it('sw: moves the width and height and holds the right edge fixed', () => {
     const out = computeBoxResize(box, 'sw', 20, 10, options());
-    // Expectation derived from the box rather than typed as a literal. Dragging a
-    // west/south corner shrinks from the left, so x moves RIGHT by the shrink amount
-    // to keep the right edge where it was.
     expect(out.width).toBe(box.width - 20);
     expect(out.height).toBe(box.height + 10);
     expect(out.x).toBe(box.x + 20);
@@ -120,8 +93,6 @@ describe('computeBoxResize — every compass handle', () => {
   });
 
   it('leaves the box untouched for an unknown handle', () => {
-    // No default case exists in the source, so an unrecognised handle is a no-op
-    // rather than a crash. Pinned because a future `default:` arm would change it.
     expect(computeBoxResize(box, 'nwse', 20, 10, options())).toEqual(box);
   });
 
@@ -135,16 +106,11 @@ describe('computeBoxResize — every compass handle', () => {
     ['s', 0, 10],
     ['n', 0, 10],
   ])('clamps %s to the minimum size instead of inverting', (handle, dx, dy) => {
-    // Dragging an edge far past the opposite one would otherwise produce a negative
-    // width, which flips the element inside out rather than just making it small.
     const out = computeBoxResize(box, handle, dx, dy, options());
     expect(out.width).toBeGreaterThanOrEqual(MIN_SIZE);
     expect(out.height).toBeGreaterThanOrEqual(MIN_SIZE);
   });
 
-  // The case above never reaches the clamp: `box` is 80x40 and those deltas leave
-  // both dimensions positive. These deltas are chosen to overshoot the box entirely,
-  // so the clamp is genuinely exercised rather than merely asserted about.
   it.each([
     ['sw', 200, 10],
     ['ne', 20, 200],
@@ -157,7 +123,6 @@ describe('computeBoxResize — every compass handle', () => {
     const shrinkingHeight = ['ne', 'nw', 'n'].includes(handle);
     if (shrinkingWidth) expect(out.width).toBe(MIN_SIZE);
     if (shrinkingHeight) expect(out.height).toBe(MIN_SIZE);
-    // Whichever dimension grew keeps its real value; only the inverted one is clamped.
     expect(Number.isFinite(out.x)).toBe(true);
     expect(Number.isFinite(out.y)).toBe(true);
   });
@@ -168,7 +133,6 @@ describe('computeBoxResize — shift-key aspect lock', () => {
     options({ shiftKey: true, ...over });
 
   it('preserves the original aspect ratio', () => {
-    // The starting box is 80x40, so a locked resize must stay 2:1.
     const out = computeBoxResize(box, 'se', 40, 40, locked());
     expect(out.width / out.height).toBeCloseTo(2, 10);
   });
@@ -217,8 +181,6 @@ describe('computeBoxResize — grid snapping', () => {
   });
 
   it('snaps the size to the grid as well as the origin', () => {
-    // Grid mode snaps width and height to multiples of gridSize, so an unsnapped
-    // expectation here would be wrong: box.height + 10 is 50, which rounds to 60.
     const out = computeBoxResize(
       box,
       'se',
@@ -234,10 +196,6 @@ describe('computeBoxResize — grid snapping', () => {
   });
 
   it('lets grid size-snapping override the aspect lock', () => {
-    // Order is aspect lock, then grid snap. The lock produces 60x30, and snapping the
-    // height to a 20px grid turns that into 60x40 — a 1.5 ratio, not the 2 the lock
-    // asked for. Recorded because it is surprising: with the grid on, shift-drag no
-    // longer guarantees a square-cornered box.
     const out = computeBoxResize(
       box,
       'nw',
@@ -257,8 +215,6 @@ describe('computeBoxResize — grid snapping', () => {
   });
 
   it('keeps the aspect exactly when the grid is off', () => {
-    // The control for the test above: same gesture, same shift key, no grid.
-    // `options`, not `locked` — that helper is scoped to the shift-key block.
     const out = computeBoxResize(box, 'nw', 20, 10, options({ shiftKey: true }));
     expect(out.width / out.height).toBeCloseTo(2, 10);
   });
@@ -266,8 +222,6 @@ describe('computeBoxResize — grid snapping', () => {
 
 describe('insertLinearMidpoint — sparse points', () => {
   it('returns null when a point is a hole inside the valid index range', () => {
-    // The index guard admits 1 <= index < pts.length, but a hole still reads as
-    // undefined there. Dereferencing `.x` off it would throw mid-gesture.
     const pts: Array<{ x: number; y: number } | undefined> = [];
     pts[0] = { x: 0, y: 0 };
     pts[2] = { x: 40, y: 40 };
@@ -306,8 +260,6 @@ describe('insertLinearMidpoint — sparse points', () => {
 
 describe('dragLinearPoint — sparse points', () => {
   it('returns null when the dragged point is a hole', () => {
-    // Same hole-in-range case as the midpoint insert: the index is in bounds, and
-    // `.map` preserves the hole, so only the explicit check stops the dereference.
     const pts: Array<{ x: number; y: number } | undefined> = [];
     pts[0] = { x: 0, y: 0 };
     pts[2] = { x: 40, y: 40 };
@@ -321,15 +273,11 @@ describe('dragLinearPoint — sparse points', () => {
     ]);
     const out = dragLinearPoint(el, 1, 5, -3);
     expect(out).not.toBeNull();
-    // `movedPoint` is absolute; the element's stored `points` are re-expressed
-    // relative to the origin the box was re-anchored to. Asserting the stored point
-    // directly would be asserting the rebox arithmetic instead of the drag.
     expect(out!.movedPoint).toEqual({ x: 25, y: -3 });
 
     const pts = out!.element.points as Array<{ x: number; y: number }>;
     expect(out!.element.x + pts[1]!.x).toBe(out!.movedPoint.x);
     expect(out!.element.y + pts[1]!.y).toBe(out!.movedPoint.y);
-    // The box followed the point: dragging down re-anchored the origin to the new min.
     expect(out!.element.y).toBe(-3);
   });
 
@@ -342,9 +290,6 @@ describe('dragLinearPoint — sparse points', () => {
     const out = dragLinearPoint(rotated, 1, 10, 0);
     expect(out).not.toBeNull();
 
-    // Asserted by preserved length and a changed direction rather than a typed
-    // coordinate: rotation keeps the offset 10 long but must not leave it pointing
-    // along +x, which is what applying the delta raw would produce.
     const offsetX = out!.movedPoint.x - 20;
     const offsetY = out!.movedPoint.y - 0;
     expect(Math.hypot(offsetX, offsetY)).toBeCloseTo(10, 6);
@@ -360,9 +305,6 @@ describe('dragLinearPoint — sparse points', () => {
     expect(dragLinearPoint(el, 2, 5, 5)).toBeNull();
   });
   it('rejects an element with no points property at all', () => {
-    // Distinct from an empty or malformed array: `pointsOf` tests key presence
-    // first, so an element that never carried points must not fall through to the
-    // Array.isArray check with `pts` undefined.
     const noPoints = {
       id: 'line-1',
       type: 'line',
@@ -400,7 +342,6 @@ describe('dragLinearPoint — sparse points', () => {
 
 describe('shouldPushHistory', () => {
   it('does not push history when one was already pushed this gesture', () => {
-    // The guard that stops a single drag from recording one entry per pointermove.
     expect(shouldPushHistory(true, 100, 100)).toBe(false);
   });
 
@@ -410,7 +351,6 @@ describe('shouldPushHistory', () => {
   });
 
   it('ignores movement below the threshold', () => {
-    // A 0.5px threshold: sub-pixel jitter must not each become an undo step.
     expect(shouldPushHistory(false, 0.4, 0.4)).toBe(false);
   });
 

@@ -65,18 +65,6 @@ export class ShareService {
     };
   }
 
-  /**
-   * Idempotently set a file's share token + permission for the
-   * given user. Only the file owner may modify its share state.
-   *
-   * `expiresAt` is required: product decision Q1 makes every file share a
-   * bounded capability, so there is no service path that writes a permanent
-   * link. Re-sharing keeps an existing token (live links stay valid) but may
-   * extend its expiry; it never shortens the expiry the owner already chose.
-   *
-   * Returns a discriminated result so the route layer can map to
-   * the right HTTP status without inspecting error shapes.
-   */
   static async upsertShareToken(
     fileId: string,
     userId: string,
@@ -98,7 +86,6 @@ export class ShareService {
     if (!file) return { kind: 'not_found' };
     if (file.userId !== userId) return { kind: 'forbidden' };
 
-    // Revoke: explicit null clears the share state.
     if (permission === null) {
       const revoked = await db.file.updateMany({
         where: { id: fileId, userId, updatedAt: file.updatedAt },
@@ -108,16 +95,11 @@ export class ShareService {
       return { kind: 'ok', token: null, expiresAt: null };
     }
 
-    // Idempotent: if the existing token + permission already match,
-    // don't rotate the token (would invalidate live shared links).
     if (
       file.shareToken &&
       file.sharePermission === permission &&
       (!file.shareExpiresAt || file.shareExpiresAt.getTime() > Date.now())
     ) {
-      // A legacy token with no expiry becomes bounded from now; an existing
-      // shorter expiry is extended by the request; a longer one is kept so
-      // re-sharing at the default never silently shortens the owner's choice.
       const nextExpiry =
         !file.shareExpiresAt || file.shareExpiresAt.getTime() < expiresAt.getTime()
           ? expiresAt
@@ -132,7 +114,6 @@ export class ShareService {
       return { kind: 'ok', token: file.shareToken, expiresAt: nextExpiry };
     }
 
-    // New or permission changed: rotate.
     const token = generateToken();
     const updated = await db.file.updateMany({
       where: { id: fileId, userId, updatedAt: file.updatedAt },

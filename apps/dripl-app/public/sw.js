@@ -1,5 +1,3 @@
-/** Offline support for public editor shells and content-hashed build assets. */
-
 const CACHE_NAME = 'dripl-v5';
 const IMMUTABLE_PREFIX = '/_next/static/';
 const PUBLIC_SHELLS = new Set(['/', '/canvas']);
@@ -32,7 +30,6 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
 
-  // A reload, byte range, or request that demands revalidation belongs to the browser.
   if (['no-store', 'no-cache', 'reload'].includes(request.cache) || request.headers.has('range')) {
     return;
   }
@@ -40,8 +37,6 @@ self.addEventListener('fetch', event => {
   if (url.pathname.startsWith(IMMUTABLE_PREFIX) && !url.search) {
     event.respondWith(serveImmutable(request));
   } else if (request.mode === 'navigate') {
-    // React Server Component requests and capability URLs (including snapshot
-    // parameters on /canvas) must never share the offline shell cache.
     event.respondWith(navigate(request, !url.search && PUBLIC_SHELLS.has(url.pathname)));
   }
 });
@@ -74,11 +69,10 @@ async function storeResponse(cache, request, response, immutable) {
       const excess = keys.length - MAX_ENTRIES;
       if (excess > 0) await Promise.all(keys.slice(0, excess).map(key => cache.delete(key)));
     } else if (!immutable) {
-      // An online response can revoke permission to serve an older offline shell.
       await cache.delete(request);
     }
   } catch {
-    // Quotas and unavailable storage must never replace a real network response.
+    /* ignore cache errors */
   }
 }
 

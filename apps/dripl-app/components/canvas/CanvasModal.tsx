@@ -5,7 +5,6 @@ import type { KeyboardEvent, PropsWithChildren } from 'react';
 import { createPortal } from 'react-dom';
 
 interface CanvasModalProps extends PropsWithChildren {
-  /** The animation state is owned by the caller; this primitive is unopinionated about motion. */
   className?: string;
   overlayClassName?: string;
   overlayStyle?: React.CSSProperties;
@@ -27,14 +26,6 @@ function getTabStops(content: HTMLElement) {
   );
 }
 
-/**
- * Shared canvas-dialog shell.
- *
- * Canvas dialogs used to each reimplement portals and backdrop clicks, with
- * different keyboard and accessibility behaviour. This component intentionally
- * keeps visual styling with each dialog, but makes dismissal and focus rules
- * consistent everywhere.
- */
 export function CanvasModal({
   children,
   className = '',

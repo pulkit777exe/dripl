@@ -6,14 +6,10 @@ export const MAX_ROOMS_PER_DAY = 10;
 export const MAX_SLUG_ATTEMPTS = 5;
 
 export function generateSlug(): string {
-  // Use CSPRNG: 6 random bytes → 8 hexadecimal characters
   return crypto.randomBytes(6).toString('hex').slice(0, 8);
 }
 
 export function isValidRoomContent(value: string): boolean {
-  // String form goes through the memoized validator: room saves carry the
-  // already-serialized scene, so repeat saves of one scene skip the Zod walk.
-  // Identical verdicts to parse-then-validate by construction (same bytes in).
   return isValidSceneString(value);
 }
 

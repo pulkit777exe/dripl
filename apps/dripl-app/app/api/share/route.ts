@@ -26,18 +26,8 @@ function forwardedCookie(request: NextRequest, csrfToken?: string): string {
   return `${withoutOld}${withoutOld ? '; ' : ''}csrf-token=${encodeURIComponent(csrfToken)}`;
 }
 
-/**
- * Authenticated BFF proxy for share creation.
- *
- * The old implementation wrote directly to Prisma and trusted a caller-
- * supplied file id. Ownership and CSRF enforcement now live in the HTTP
- * server's owner-scoped `/files/:id/share` route; this adapter only forwards
- * the authenticated request and never accepts scene content or names.
- */
 function configuredAppOrigin(): string | null {
   const value = process.env.NEXT_PUBLIC_APP_URL ?? process.env.APP_URL;
-  // Shared normalizer (also used by lib/server/origin.ts and http-server
-  // CORS): non-HTTP(S) values read as null rather than as an origin string.
   return normalizeOrigin(value);
 }
 

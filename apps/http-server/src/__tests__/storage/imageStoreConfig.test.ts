@@ -29,7 +29,6 @@ function expectNotConfigured(fn: () => unknown, variable: string): void {
     expect(error).toBeInstanceOf(ImageStoreError);
     const storeError = error as ImageStoreError;
     expect(storeError.code).toBe('not_configured');
-    // The message names the variable. It must never contain its value.
     expect(storeError.message).toContain(variable);
     return;
   }
@@ -67,8 +66,6 @@ describe('resolveImageStoreConfig — the default path', () => {
   });
 
   it('needs no object-storage variable at all', () => {
-    // The regression this whole change could have introduced: a deployment
-    // that has never heard of S3 must not have to configure anything.
     expect(() => resolveImageStoreConfig({})).not.toThrow();
     expect(createImageStore(resolveImageStoreConfig({})).kind).toBe('filesystem');
   });
@@ -172,8 +169,6 @@ describe('resolveImageStoreConfig — misconfiguration is refused, loudly and sa
   });
 
   it('refuses a bucket name that could escape its path prefix or add a URL part', () => {
-    // The bucket is spliced into a URL, so these are the shapes that would put
-    // a path escape, a query, a fragment or userinfo into a signed request.
     for (const bucket of [
       'bucket/../other',
       'bucket?x=1',
@@ -198,8 +193,6 @@ describe('resolveImageStoreConfig — misconfiguration is refused, loudly and sa
   });
 
   it('accepts a bucket name that merely looks like a hostname, which cannot redirect', () => {
-    // The request host comes from IMAGE_S3_ENDPOINT alone, so a hostname-shaped
-    // bucket is a label, not a destination.
     expect(resolveImageStoreConfig({ ...FULL_S3_ENV, IMAGE_S3_BUCKET: 'a.b.example' }).kind).toBe(
       's3'
     );
@@ -266,8 +259,6 @@ describe('describeImageStoreConfig — the loggable view', () => {
   });
 
   it('cannot be coerced into exposing credentials, because the type has no such field', () => {
-    // A structural assertion: adding a `credentials` key to the description is
-    // a type error, so this test fails to compile rather than passing quietly.
     expect(
       Object.keys(describeImageStoreConfig(resolveImageStoreConfig(FULL_S3_ENV)))
     ).not.toContain('credentials');
@@ -337,9 +328,6 @@ describe('createImageStore', () => {
   });
 
   it('re-checks the bucket name at construction, for a hand-built config', () => {
-    // `createImageStore` is exported and callable with a config object that did
-    // not come from `resolveImageStoreConfig`, so the URL-safety check has to be
-    // at the point of construction too rather than only at the env boundary.
     const config = {
       kind: 's3',
       bucket: 'bucket@evil.example.com',

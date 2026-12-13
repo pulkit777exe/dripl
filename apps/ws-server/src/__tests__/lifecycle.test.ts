@@ -178,9 +178,6 @@ describe('lifecycle sweeps', () => {
       room.users.set('u1', makeUser('u1', makeWs()));
       room.elements.set('a', el('a') as never);
       room.dirty = true;
-      // Saves are fenced: a room needs its loaded identity (record type +
-      // fence timestamp) or the write probes for it. A hand-built room with
-      // neither refuses rather than writing unfenced.
       room.recordType = 'file';
       room.lastPersistedUpdatedAt = new Date('2026-01-01T00:00:00.000Z');
       await runPeriodicSave();
@@ -227,8 +224,6 @@ describe('lifecycle sweeps', () => {
       room.users.set('u1', makeUser('u1', makeWs()));
       room.recordType = 'file';
       room.elements.set('mem-only', el('mem-only') as never);
-      // Reconciliation only verifies dirty rooms (failed/conflicted writes);
-      // clean rooms match their last successful write by construction.
       room.dirty = true;
       dbMock.file.findUnique.mockResolvedValue({
         content: JSON.stringify({ elements: [] }),

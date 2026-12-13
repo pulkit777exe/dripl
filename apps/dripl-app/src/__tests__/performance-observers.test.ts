@@ -3,20 +3,8 @@ import { getPerformanceSnapshot, startPerformanceObservers } from '@/utils/perfo
 
 type ObservedInit = { type: string; buffered?: boolean; durationThreshold?: number };
 
-/**
- * `scripts` is not a declared `PerformanceEntry` property: the module reaches it
- * through a cast, because only long-animation-frame entries carry it. Fixtures widen
- * the type the same way rather than being cast at each use.
- */
 type PerfEntry = Partial<PerformanceEntry> & { scripts?: Array<Record<string, unknown>> };
 
-/**
- * Captures the observer callback so entries can actually be delivered.
- *
- * The previous mock discarded it, which is why every line from `addSample` onward was
- * unreachable: no test could ever make the observer fire, so the sample collection,
- * the attribution mapping and the ring-buffer trim had no way to be exercised.
- */
 const SUPPORTED = ['longtask', 'event', 'long-animation-frame'];
 
 class MockPerformanceObserver {
@@ -36,7 +24,6 @@ class MockPerformanceObserver {
     this.observed.push(init);
   }
 
-  /** Deliver entries as the browser would on a callback tick. */
   emit(...entries: PerfEntry[]) {
     this.callback({ getEntries: () => entries as PerformanceEntry[] });
   }
@@ -60,7 +47,6 @@ function entry(over: PerfEntry = {}): PerfEntry {
   };
 }
 
-/** jsdom has no measure buffer; the module reads it defensively, so it is stubbed. */
 function stubMeasures(measures: PerfEntry[]) {
   const getEntriesByType = vi.fn((type: string) => (type === 'measure' ? measures : []));
   const clearMeasures = vi.fn();
@@ -73,11 +59,6 @@ function stubMeasures(measures: PerfEntry[]) {
 }
 
 describe('performance observers', () => {
-  /**
-   * The module holds `started`, `observers` and `samples` at module scope, so a test
-   * that starts the collector must stop it or the next test inherits a started module
-   * and silently registers nothing. Tracked here rather than left to each test.
-   */
   let cleanup: (() => void) | null = null;
   const start = () => {
     cleanup = startPerformanceObservers();
@@ -86,18 +67,12 @@ describe('performance observers', () => {
 
   beforeEach(() => {
     MockPerformanceObserver.instances = [];
-    // Restored, not just cleared: two tests narrow `supportedEntryTypes`, and because
-    // it is a static, leaving it narrowed made every later test register only `event`
-    // and fail with "no observer registered".
     MockPerformanceObserver.supportedEntryTypes = SUPPORTED;
     vi.stubGlobal('PerformanceObserver', MockPerformanceObserver);
     stubMeasures([]);
   });
 
   afterEach(() => {
-    // Clear BEFORE stopping: `stop()` deletes `window.__driplPerformance`, so reading
-    // the handle afterwards yields undefined and the clear silently never runs --
-    // leaving one test's samples to be asserted on by the next.
     const perf = (window as Window & { __driplPerformance?: { clear: () => void } })
       .__driplPerformance;
     perf?.clear();
@@ -134,8 +109,6 @@ describe('performance observers', () => {
       buffered: true,
       durationThreshold: 16,
     });
-    // A threshold on a long-animation-frame observer would drop most frames, so it is
-    // deliberately omitted rather than defaulted.
     expect(observerFor('long-animation-frame').observed[0]).toEqual({
       type: 'long-animation-frame',
       buffered: true,
@@ -150,7 +123,6 @@ describe('performance observers', () => {
   });
 
   it('survives a browser that advertises a type it cannot observe', () => {
-    // A throwing `observe` must not take the editor down with it.
     MockPerformanceObserver.supportedEntryTypes = ['event'];
     const boom = vi.spyOn(MockPerformanceObserver.prototype, 'observe').mockImplementation(() => {
       throw new Error('not observable here');
@@ -163,8 +135,6 @@ describe('performance observers', () => {
     start();
     const before = MockPerformanceObserver.instances.length;
 
-    // A second start must not register a duplicate set of observers, which would
-    // double-count every sample.
     const second = startPerformanceObservers();
     expect(MockPerformanceObserver.instances.length).toBe(before);
     second();
@@ -197,8 +167,6 @@ describe('performance observers', () => {
       })
     );
 
-    // This is the whole point of the collector: turning "a frame was slow" into
-    // "this function was slow".
     expect(getPerformanceSnapshot().samples[0]!.attribution).toEqual([
       { name: 'render', sourceURL: 'app.js', sourceFunctionName: 'drawScene', duration: 22 },
     ]);
@@ -223,10 +191,6 @@ describe('performance observers', () => {
 
   it('omits attribution when scripts is present but not a list', () => {
     start();
-    // A malformed entry from a browser that does not match the spec. The `isArray`
-    // guard is the only thing between this and `.map` on a non-array, so the test has
-    // to pass a non-array: with `scripts: undefined` a loosened `!scripts` guard would
-    // behave identically and the branch would be untested.
     observerFor('long-animation-frame').emit(
       entry({
         entryType: 'long-animation-frame',
@@ -247,14 +211,12 @@ describe('performance observers', () => {
   it('keeps only the most recent samples', () => {
     start();
     const observer = observerFor('longtask');
-    // One over the cap, emitted as a single batch: the oldest must be dropped.
     for (let i = 0; i < 201; i += 1) {
       observer.emit(entry({ name: `canvas:${i}`, duration: i }));
     }
 
     const samples = getPerformanceSnapshot().samples;
     expect(samples).toHaveLength(200);
-    // The oldest went, so the first retained sample is #1 and the newest is #200.
     expect(samples[0]!.name).toBe('canvas:1');
     expect(samples[199]!.name).toBe('canvas:200');
   });
@@ -276,9 +238,6 @@ describe('performance observers', () => {
     observerFor('longtask').emit(entry({ name: 'canvas:a' }));
 
     const first = getPerformanceSnapshot();
-    // A complete sample literal, not a partial entry: `samples` is typed
-    // `PerformanceSample[]` with required fields, so a partial fixture needs a cast and
-    // the cast would hide exactly the mismatch this test is about.
     first.samples.push({ type: 'measure', name: 'injected', startTime: 0, duration: 0 });
     expect(getPerformanceSnapshot().samples).toHaveLength(1);
   });
@@ -300,20 +259,15 @@ describe('performance observers', () => {
     const cleanup = start();
     const instances = [...MockPerformanceObserver.instances];
     cleanup();
-    // A retained observer would keep buffering entries for a torn-down editor.
     expect(instances.every(instance => instance.disconnect.mock.calls.length === 1)).toBe(true);
   });
 
   it('reports no measures when the performance API is absent', () => {
-    // SSR and hardened browser contexts. `currentMeasures` guards on the global
-    // existing at all, which is a different check from the empty-buffer case.
     vi.stubGlobal('performance', undefined);
     expect(getPerformanceSnapshot().measures).toEqual([]);
   });
 
   it('still clears when the performance API is absent', () => {
-    // `clear` guards the same way; without it a missing API would throw during teardown
-    // in exactly the environment that cannot afford it.
     vi.stubGlobal('performance', undefined);
     const perf = (window as Window & { __driplPerformance?: { clear: () => void } })
       .__driplPerformance;
@@ -323,7 +277,6 @@ describe('performance observers', () => {
   it('does nothing when PerformanceObserver is unavailable', () => {
     vi.stubGlobal('PerformanceObserver', undefined);
     const cleanup = start();
-    // SSR and older browsers land here; the editor must not depend on the collector.
     expect(() => cleanup()).not.toThrow();
     expect(getPerformanceSnapshot().samples).toEqual([]);
   });

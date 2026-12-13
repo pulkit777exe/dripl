@@ -3,29 +3,11 @@ import path from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
 
-/**
- * Tests the real `public/sw.js`, loaded and executed rather than reimplemented
- * here. That distinction is the point of the file: the worker's entire job is a
- * *policy* about what may be stored, and a test that restates the policy in its
- * own words would keep passing if the shipped script were replaced by the old,
- * unsafe one. These tests load the bytes Next actually serves.
- *
- * The worker is driven through its `fetch` listener with synthetic events, the
- * way a browser drives it. Only the four globals it touches are supplied —
- * `self`, `caches`, `fetch`, and the `Response` constructor it builds its
- * offline body with.
- *
- * Only public shells and immutable build assets may enter this cache. Private
- * and capability navigations stay network-only even when a server or proxy
- * accidentally omits their cache headers.
- */
-
 const SW_SOURCE = readFileSync(path.resolve(__dirname, '../../public/sw.js'), 'utf8');
 
 const ORIGIN = 'https://app.example';
 const IMMUTABLE_PREFIX = '/_next/static/';
 
-/** The four listener types the worker registers. */
 type Listener = (event: unknown) => void;
 
 interface FakeResponse {
@@ -38,14 +20,6 @@ interface FakeResponse {
   clone(): FakeResponse;
 }
 
-/**
- * A duck-typed Response.
- *
- * Real `Response` objects would work for most cases, but `opaque` cannot be
- * constructed outside a no-cors fetch, and that case needs its own assertion.
- * The worker reads exactly `ok`, `type`, `headers.get` and `clone`, so a stand-in
- * covering those is both sufficient and the only way to reach `opaque`.
- */
 function makeResponse(options: {
   status?: number;
   type?: string;
@@ -71,7 +45,6 @@ function makeResponse(options: {
   return response;
 }
 
-/** A minimal Cache Storage: keyed by URL string, with the worker's real API. */
 function makeCaches() {
   const stores = new Map<string, Map<string, FakeResponse>>();
   return {
@@ -103,7 +76,6 @@ function makeCaches() {
   };
 }
 
-/** Execute `public/sw.js` against stubs and hand back what it registered. */
 async function loadServiceWorker(options: {
   fetchImpl: (request: { url: string }) => Promise<unknown>;
   initialCaches?: string[];
@@ -135,7 +107,6 @@ async function loadServiceWorker(options: {
   vm.createContext(sandbox);
   vm.runInContext(SW_SOURCE, sandbox, { filename: 'sw.js' });
 
-  /** Dispatch a `fetch` event and settle whatever the worker answered with. */
   async function dispatchFetch(request: {
     url: string;
     method?: string;
@@ -198,7 +169,6 @@ describe('public/sw.js — what may be stored', () => {
       await dispatchFetch({ url, mode: 'navigate' });
       expect(caches.stores.size).toBe(0);
 
-      // Even if a previous write populated this URL, it can never be served.
       const cache = await caches.open('dripl-v5');
       await cache.put({ url }, makeResponse({ body: 'old private response' }));
       offline = true;
@@ -235,7 +205,6 @@ describe('public/sw.js — what may be stored', () => {
 });
 
 describe('public/sw.js — what is not intercepted', () => {
-  // `/api/` is the session's own traffic; the worker must not sit in front of it.
   it('passes /api/ requests straight through', async () => {
     const fetchImpl = vi.fn(async () => makeResponse({ status: 200 }) as unknown as Response);
     const { dispatchFetch } = await loadServiceWorker({ fetchImpl });
@@ -268,8 +237,6 @@ describe('public/sw.js — what is not intercepted', () => {
 });
 
 describe('public/sw.js — hashed build output', () => {
-  // The performance case for the whole worker. These files carry their content
-  // hash in the name, so a hit needs no revalidation and no network.
   it('serves a cached immutable asset without hitting the network', async () => {
     const fetchImpl = vi.fn(async () =>
       makeResponse({ cacheControl: 'public, max-age=31536000, immutable' })
@@ -280,8 +247,6 @@ describe('public/sw.js — hashed build output', () => {
     const second = (await dispatchFetch({ url: staticAsset('chunk.js') })) as FakeResponse;
 
     expect(first.ok).toBe(true);
-    // `put` stores `response.clone()`, so a hit is a different object with the
-    // same bytes. What matters is that the network was reached exactly once.
     expect(second).toStrictEqual(first);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
@@ -314,8 +279,6 @@ describe('public/sw.js — hashed build output', () => {
 });
 
 describe('public/sw.js — network failure', () => {
-  // A navigation is the one case a fallback body helps: the user asked for a
-  // page and can be told it is unavailable.
   it('answers a failed navigation with a 503 rather than throwing', async () => {
     const { dispatchFetch } = await loadServiceWorker({
       fetchImpl: async () => {
@@ -331,9 +294,6 @@ describe('public/sw.js — network failure', () => {
     expect(response.status).toBe(503);
   });
 
-  // Asserted against the old behaviour: it answered *every* failure with
-  // `new Response('Offline', { status: 503 })`, which made a missing image look
-  // like a server outage and cost real time in diagnosing an unrelated bug.
   it('lets a failed subresource failure surface instead of masking it', async () => {
     const { dispatchFetch } = await loadServiceWorker({
       fetchImpl: async () => {
@@ -344,9 +304,6 @@ describe('public/sw.js — network failure', () => {
     await expect(dispatchFetch({ url: staticAsset('chunk.js') })).rejects.toThrow('network down');
   });
 
-  // Offline still works, and only for what was actually stored — which, given
-  // the rules above, means a shell page and hashed assets, never a user's
-  // dashboard.
   it('falls back to a stored response when the network is gone', async () => {
     let offline = false;
     const { dispatchFetch } = await loadServiceWorker({
@@ -371,8 +328,6 @@ describe('public/sw.js — network failure', () => {
 });
 
 describe('public/sw.js — lifecycle', () => {
-  // A cache that is never bounded is a cache that grows until the browser
-  // evicts it, which is not a policy. Oldest entries are dropped first.
   it('caps the cache by dropping the oldest entries', async () => {
     const { caches, dispatchFetch } = await loadServiceWorker({
       fetchImpl: async () =>
@@ -386,13 +341,10 @@ describe('public/sw.js — lifecycle', () => {
 
     const store = [...caches.stores.values()][0]!;
     expect(store.size).toBeLessThanOrEqual(200);
-    // The newest survives, which is what makes dropping the oldest safe.
     expect(store.has(staticAsset('asset-0259.js'))).toBe(true);
     expect(store.has(staticAsset('asset-0000.js'))).toBe(false);
   });
 
-  // Removing a stale cache on activation is what stops a deploy from leaving
-  // the previous build's bytes behind forever.
   it('deletes caches left over by an older worker on activation', async () => {
     const { listeners, caches } = await loadServiceWorker({
       fetchImpl: async () => makeResponse({ status: 200 }) as unknown as Response,
@@ -407,8 +359,6 @@ describe('public/sw.js — lifecycle', () => {
     expect(await caches.keys()).toEqual(['dripl-v5', 'another-app-cache']);
   });
 
-  // `skipWaiting` on install is what lets a new worker take over without
-  // waiting for every tab to close. Without it a deploy stalls until then.
   it('calls skipWaiting on install so an update is not held open', async () => {
     const { listeners, self } = await loadServiceWorker({
       fetchImpl: async () => makeResponse({ status: 200 }) as unknown as Response,

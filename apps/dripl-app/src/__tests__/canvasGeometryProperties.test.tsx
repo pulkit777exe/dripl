@@ -5,13 +5,6 @@ import { DEFAULT_ZOOM_SETTINGS, zoomToCursor } from '@/utils/zoomUtils';
 import { useCanvasWheel } from '@/hooks/canvas/useCanvasWheel';
 import { useCanvasStore } from '@/lib/store';
 
-/**
- * Property checks over the coordinate and viewport maths. `fast-check` is a
- * dependency of `packages/math` and `packages/common` but not of this app, and
- * adding it here is out of scope, so these use a deterministic seeded
- * generator instead: the same cases run on every invocation, and a failure is
- * reproducible from the printed seed.
- */
 function lcg(seed: number) {
   let state = seed >>> 0;
   return () => {
@@ -67,8 +60,6 @@ describe('coordinate conversions round-trip', () => {
   });
 
   it('a sign flip in either axis would break the round trip', () => {
-    // Guard against a "passes because both sides are wrong" situation: the two
-    // conversions must not be each other's inverse with a flipped sign.
     const viewport: Viewport = { x: 137, y: -41, width: 800, height: 600, zoom: 1.7 };
     const world = screenToCanvas(320, 240, viewport);
     expect(canvasToScreen(world.x, world.y, viewport).x).toBeCloseTo(320, 9);
@@ -121,8 +112,6 @@ describe('zoom about a fixed screen point', () => {
 
   it('keeps the anchor when the zoom clamps at either limit', () => {
     for (const zoom of [DEFAULT_ZOOM_SETTINGS.maxZoom, DEFAULT_ZOOM_SETTINGS.minZoom]) {
-      // Factors chosen so the product is clamped in both directions:
-      // 20 * 100 = 2000 → clamps at max; 0.1 * 0.01 = 0.001 → clamps at min.
       for (const factor of zoom === DEFAULT_ZOOM_SETTINGS.maxZoom ? [100] : [0.01]) {
         const view = { zoom, panX: 40, panY: -15 };
         const screenX = 333;
@@ -151,7 +140,6 @@ describe('zoom about a fixed screen point', () => {
           zoom: next.zoom,
         });
 
-        // When the zoom cannot move, the pan must not drift either.
         expect(next.zoom).toBe(zoom);
         expect(back.x).toBeCloseTo(screenX, 9);
         expect(back.y).toBeCloseTo(screenY, 9);
@@ -168,9 +156,6 @@ describe('wheel pan and undo', () => {
     return null;
   }
 
-  // Wheel input is accumulated per animation frame and applied once, so the viewport only
-  // moves when a frame runs -- exactly as in the browser. Frames are driven from an
-  // explicit queue rather than fake timers so the flush is deterministic.
   let pendingFrames: FrameRequestCallback[] = [];
 
   function flushFrames(): void {
@@ -215,8 +200,6 @@ describe('wheel pan and undo', () => {
       flushFrames();
       expect(useCanvasStore.getState().panX).toBeCloseTo(-dx * 1.5, 6);
 
-      // The opposite delta must undo it exactly. Accumulating from a stale
-      // base, or applying the delta to the wrong axis, would leave a residue.
       wheel(0, -dx, { shiftKey: true });
       flushFrames();
       expect(useCanvasStore.getState().panX).toBeCloseTo(0, 6);
@@ -243,8 +226,6 @@ describe('wheel pan and undo', () => {
     const zoomed = useCanvasStore.getState();
     expect(zoomed.zoom).not.toBe(zoom);
 
-    // The wheel path deliberately writes without history, so undo is not the
-    // mechanism here; assert the anchor invariant instead of a fake undo.
     const worldBefore = screenToCanvas(200, 150, {
       x: panX,
       y: panY,
@@ -321,8 +302,6 @@ describe('fit-to-screen inverse', () => {
   });
 
   it('a fit keeps every scene bound inside the padded viewport', () => {
-    // Imported lazily here so the render helper above stays the only React
-    // import in scope for the property sections.
     return import('@/hooks/canvas/useCanvasViewport').then(({ useCanvasViewport }) => {
       for (const [w, h] of [
         [800, 600],
@@ -370,10 +349,6 @@ describe('fit-to-screen inverse', () => {
           [el.x + el.width, el.y + el.height],
         ]);
 
-        // The fit centres the content, so the strongest invariant is that the
-        // content box is symmetric about the container centre and its extent
-        // fits the usable area. It can only fail to *fit* if the zoom hit a
-        // limit, which is a deliberate clamp rather than a maths error.
         const xs = corners.map(([x]) => canvasToScreen(x!, 0, viewport).x);
         const ys = corners.map(([, y]) => canvasToScreen(0, y!, viewport).y);
         const minX = Math.min(...xs);

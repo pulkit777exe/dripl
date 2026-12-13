@@ -25,7 +25,6 @@ function planMove(
   move: Move,
   canMove: (element: DriplElement) => boolean
 ) {
-  // Traverse from the destination edge, so one loop handles both directions.
   let order = [...units.values()];
   if (direction === 1) order.reverse();
   const selected = new Set(order.filter(unit => unit.selected && unit.elements.every(canMove)));
@@ -50,8 +49,6 @@ function planMove(
     }
   }
 
-  // Insert a moved run next to a stationary sibling. Leave the rest of the
-  // underlying array untouched, even if a legacy group is interleaved.
   let pending: DriplElement[][] = [];
   for (const unit of order) {
     if (moving.has(unit)) {

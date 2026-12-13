@@ -10,51 +10,10 @@ import {
   WarningBanner,
 } from '@/components/ui/ErrorState';
 
-/**
- * `components/ui/ErrorState.tsx`: five presentational states the app surfaces
- * instead of a blank screen.
- *
- * Nothing here is shared infrastructure -- these are hand-written components, so
- * every class string, role and conditional is this file's own decision and a
- * change to any of them is invisible to the rest of the suite. Two of those
- * decisions carry real weight:
- *
- *   role/aria-live -- `error` is `role="alert"` with `aria-live="assertive"`,
- *     while the non-error variants are `role="status"` with `polite`. That is the
- *     difference between a screen reader interrupting a user mid-sentence to
- *     announce a failure and waiting for a pause. It is derived from `variant`, so
- *     it is asserted per variant rather than once.
- *   the two dismiss affordances -- `ErrorState` renders a "Dismiss" *text* button
- *     in the action row **and** an icon button with an aria-label. Both call
- *     `onDismiss`. That is deliberate (one is the discoverable action, one is the
- *     corner affordance) and it is why the handler is asserted being called twice
- *     rather than once.
- *
- * The colour maps are keyed by `variant` and indexed directly, so a typo in a key
- * would render `undefined` classes. Each variant's own palette is asserted with no
- * override in play, because a merge test only proves a base value *loses*.
- */
-
 afterEach(() => {
   cleanup();
 });
 
-/**
- * The root element a component rendered.
- *
- * These components take no `data-testid` -- their props are fixed interfaces with
- * no test hook -- so the root is identified structurally: the single element the
- * render produced. Going through the container rather than through a role keeps
- * one query working for every variant, since the role is itself under test.
- */
-/**
- * The lucide class name a variant's icon carries.
- *
- * Read off the rendered `<svg>` rather than imported from `lucide-react`, so the
- * assertion is "this variant drew *this* icon" rather than "this variant drew the
- * icon the source names". `lucide` prefixes every icon, so the second class is the
- * stable identifier: `circle-alert`, `triangle-alert`, `info`.
- */
 function iconName(container: HTMLElement): string {
   const icon = container.querySelector('svg');
   if (!icon) throw new Error('no icon rendered');
@@ -66,13 +25,6 @@ function iconName(container: HTMLElement): string {
   return name;
 }
 
-/**
- * The row that holds the retry/dismiss buttons.
- *
- * Identified by its own base class string rather than by a role, because with no
- * handler the row renders as an empty `<div>` that no role query can find -- and
- * that empty row is exactly what the "no actions" assertion has to catch.
- */
 function actionRow(container: HTMLElement): HTMLElement | null {
   return container.querySelector('div.flex.items-center.gap-2.mt-3');
 }
@@ -87,9 +39,6 @@ describe('ErrorState', () => {
     expect(box).toHaveClass('bg-[#FEF3F2]', 'border-[#FECACA]');
   });
 
-  // Regression: `role`/`aria-live` are derived from `variant`, not fixed. A
-  // non-error variant announced assertively interrupts a screen reader for
-  // something that is only a warning or an aside.
   it.each([
     ['error', 'alert', 'assertive'],
     ['warning', 'status', 'polite'],
@@ -102,9 +51,6 @@ describe('ErrorState', () => {
     expect(box).toHaveAttribute('aria-live', live);
   });
 
-  // Each variant's own palette, asserted with no `className` override in play.
-  // These three maps are the only thing distinguishing the variants visually, and
-  // the shared base classes are identical across all of them.
   it.each([
     [
       'error',
@@ -133,24 +79,16 @@ describe('ErrorState', () => {
       expect(screen.getByText('T')).toHaveClass(text);
       expect(screen.getByText('M')).toHaveClass(text);
       expect(box.querySelector('svg')).toHaveClass(iconColor);
-      // The icon *identity*, not just its colour: two variants share a palette
-      // shape and a wrong icon would otherwise only be caught by colour on one of
-      // them.
       expect(iconName(container)).toBe(icon);
     }
   );
 
-  // Regression: the shared base. `t-error-msg` is a test/analytics hook, so its
-  // presence is a contract with whatever reads it rather than a style.
   it('always renders the shared base classes and the error-message hook', () => {
     const { container } = render(<ErrorState title="T" message="M" />);
 
     expect(container.firstElementChild).toHaveClass('rounded-lg', 'border', 'p-4', 't-error-msg');
   });
 
-  // Regression: the `cn` merge. Caller last, so an explicit background wins over
-  // the variant's -- reversed, the palette would be unoverridable while every
-  // variant still looked right on its own.
   it('resolves a conflicting background in the caller favour', () => {
     const { container } = render(
       <ErrorState title="T" message="M" variant="warning" className="bg-red-500" />
@@ -159,22 +97,15 @@ describe('ErrorState', () => {
 
     expect(box).toHaveClass('bg-red-500');
     expect(box.className).not.toContain('bg-[#FFFBEB]');
-    // Non-conflicting base utilities survive the merge.
     expect(box).toHaveClass('rounded-lg', 't-error-msg');
   });
 
-  // Regression: the action row is conditional. With neither handler the row is
-  // not rendered at all -- an empty flex row would still occupy space below the
-  // message.
   it('renders no action row when neither handler is given', () => {
     const { container } = render(<ErrorState title="T" message="M" />);
 
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByText('Try again')).toBeNull();
     expect(screen.queryByText('Dismiss')).toBeNull();
-    // The row itself is gone, not merely empty. Asserting only "no buttons" would
-    // pass for an always-rendered row, which still reserves a row's worth of
-    // vertical space below the message.
     expect(actionRow(container)).toBeNull();
   });
 
@@ -197,9 +128,6 @@ describe('ErrorState', () => {
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 
-  // Regression: the two dismiss affordances. `onDismiss` produces BOTH a text
-  // button in the action row and a labelled icon button, so the handler is
-  // reachable two ways. Asserting a single call would have hidden one of them.
   it('gives onDismiss two affordances, and both call the same handler', async () => {
     const onDismiss = vi.fn();
     const user = userEvent.setup();
@@ -207,9 +135,6 @@ describe('ErrorState', () => {
     render(<ErrorState title="T" message="M" onDismiss={onDismiss} />);
 
     expect(screen.getAllByRole('button')).toHaveLength(2);
-    // The text affordance is a bare button with no icon; the corner one carries
-    // only an X and is reachable by its label. Neither has the other's label, so
-    // `getByText` and the labelled-role query cannot return the same node.
     const textButton = screen.getByText('Dismiss');
     const iconButton = screen.getByRole('button', { name: 'Dismiss notification' });
 
@@ -230,7 +155,6 @@ describe('ErrorState', () => {
 
     render(<ErrorState title="T" message="M" onRetry={onRetry} onDismiss={onDismiss} />);
 
-    // Retry + Dismiss text + Dismiss icon.
     expect(screen.getAllByRole('button')).toHaveLength(3);
     await user.click(screen.getByText('Try again'));
     expect(onRetry).toHaveBeenCalledTimes(1);
@@ -251,8 +175,6 @@ describe('ErrorState', () => {
   });
 
   it('declares no button type on its actions, so they cannot submit a surrounding form', () => {
-    // The `type="button"` on each of the three buttons is load-bearing inside a
-    // form: without it a dismiss click would submit the page.
     render(
       <form onSubmit={e => e.preventDefault()}>
         <ErrorState title="T" message="M" onRetry={() => undefined} onDismiss={() => undefined} />
@@ -266,10 +188,6 @@ describe('ErrorState', () => {
 });
 
 describe('InlineError', () => {
-  // Regression: `message` is a `ReactNode`, not a `string`. It was once a string,
-  // and a caller had to render `typeof error === 'string' ? error : 'An error
-  // occurred'`, discarding the "resend verification" link it had just built. A
-  // node in the message must therefore reach the DOM as rendered markup.
   it('renders a node message with its interactive content intact', () => {
     render(
       <InlineError
@@ -298,13 +216,10 @@ describe('InlineError', () => {
     const box = screen.getByRole('alert');
     expect(box).toHaveClass('t-error-msg');
     expect(box).toHaveClass('bg-[#FEF3F2]', 'border-[#FECACA]', 'rounded-md');
-    // The inline variant is fixed at the error palette -- there is no `variant`
-    // prop -- so the role cannot vary either.
     expect(box.querySelector('svg')).toHaveClass('text-[#e03131]', 'w-4', 'h-4');
     expect(iconName(screen.getByRole('alert').ownerDocument.body)).toBe('lucide-circle-alert');
   });
 
-  // Regression: the retry button is conditional, and the merge is caller-last.
   it('renders no retry button without an onRetry', () => {
     render(<InlineError message="M" />);
 
@@ -328,8 +243,6 @@ describe('InlineError', () => {
 });
 
 describe('SuccessState', () => {
-  // `role="status"` with `aria-live="polite"`, unconditionally -- a success notice
-  // must never interrupt.
   it('is a polite status with its own green palette', () => {
     const { container } = render(<SuccessState title="Saved" />);
     const box = container.firstElementChild as HTMLElement;
@@ -342,8 +255,6 @@ describe('SuccessState', () => {
     expect(iconName(container)).toBe('lucide-circle-check-big');
   });
 
-  // Regression: `message` is optional and the paragraph is conditional, so an
-  // omitted message must not leave an empty element.
   it('omits the message paragraph when no message is given', () => {
     render(<SuccessState title="Saved" />);
 
@@ -357,11 +268,6 @@ describe('SuccessState', () => {
     expect(screen.getByText('Your file is on disk.').tagName).toBe('P');
   });
 
-  // Regression: the truthiness guard, not merely `!== undefined`. An empty
-  // message is the falsy-but-present case, and `{message && <p/>}` renders `''`
-  // -- producing no paragraph -- while `{message !== undefined && <p/>}` renders
-  // an empty one. The two are only distinguishable on that input, which is why it
-  // is asserted here.
   it('renders no paragraph for an empty message, not an empty one', () => {
     render(<SuccessState title="Saved" message="" />);
 
@@ -406,9 +312,6 @@ describe('WarningBanner', () => {
     expect(iconName(container)).toBe('lucide-triangle-alert');
   });
 
-  // Regression: the action label is data, not a fixed string, and it is paired
-  // with `action.onClick`. Asserting the rendered text and the call separately is
-  // what catches a label/hardcoded-button mix-up.
   it('renders the action label and wires it to action.onClick', async () => {
     const onClick = vi.fn();
     const user = userEvent.setup();
@@ -424,7 +327,6 @@ describe('WarningBanner', () => {
   it('renders no action button without an action', () => {
     render(<WarningBanner message="M" />);
 
-    // Only a dismiss button would be here, and there is none without onDismiss.
     expect(screen.queryByRole('button')).toBeNull();
   });
 
@@ -457,8 +359,6 @@ describe('WarningBanner', () => {
 });
 
 describe('LoadingState', () => {
-  // Regression: the default message. A loading surface with no text is
-  // indistinguishable from a blank one for a screen reader.
   it('defaults its message to Loading...', () => {
     render(<LoadingState />);
 
@@ -472,8 +372,6 @@ describe('LoadingState', () => {
     expect(screen.queryByText('Loading...')).toBeNull();
   });
 
-  // Regression: the busy semantics. `aria-busy` plus `role="status"` is what tells
-  // assistive tech the content is in flight rather than merely empty.
   it('marks itself busy and hides the spinner from assistive tech', () => {
     const { container } = render(<LoadingState />);
     const box = container.firstElementChild as HTMLElement;

@@ -1,14 +1,5 @@
 import type { DriplElement } from '@dripl/common';
 
-/**
- * Image drop handling — extracted from `useCanvasPointerEvents`.
- *
- * Dragging image files onto the canvas uploads each one, measures it, and
- * centers a new image element on the drop point. Non-image files are
- * skipped and per-file failures are reported without aborting the rest.
- * I/O is injected so the orchestration is unit-testable.
- */
-
 export interface DroppedImageDims {
   displayWidth: number;
   displayHeight: number;

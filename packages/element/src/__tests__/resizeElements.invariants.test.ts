@@ -8,25 +8,10 @@ import { resizeSingleElement, type TransformHandleDirection } from '../resizeEle
 
 const HANDLES: readonly TransformHandleDirection[] = ['n', 'e', 's', 'w', 'ne', 'se', 'sw', 'nw'];
 
-/**
- * `fc.double` yields NaN by default, and every arithmetic below would then be
- * compared against NaN, which `toBeCloseTo` refuses. Sizes are also never NaN
- * in the product: they come from pointer deltas.
- */
 const coord = (min: number, max: number) => fc.double({ min, max, noNaN: true });
 
-/**
- * World coordinates. Bounded away from the denormal range on purpose: a
- * coordinate of 5e-324 is annihilated by adding a size delta of 49.5, so the
- * origin maths would report a 1e-324 error that is IEEE-754, not a defect.
- */
 const position = (min: number, max: number) => fc.double({ min, max, noNaN: true });
 
-/**
- * Absolute-or-relative closeness. Origin maths mixes world coordinates in the
- * thousands with deltas in the hundredths, so a fixed absolute epsilon either
- * fails on legitimate floating-point noise or hides a real error.
- */
 function expectCloseTo(actual: number, expected: number, places = 9): void {
   const tolerance = Math.max(1e-6, Math.abs(expected) * 10 ** -places);
   expect(Math.abs(actual - expected)).toBeLessThanOrEqual(tolerance);
@@ -58,7 +43,6 @@ function rect(overrides: Partial<DriplElement> = {}): DriplElement {
   } as DriplElement;
 }
 
-/** The named corner or edge midpoint of a box, in the box's own coordinates. */
 const EDGE: Record<TransformHandleDirection, (b: Box) => Point> = {
   n: b => ({ x: b.x + b.width / 2, y: b.y }),
   s: b => ({ x: b.x + b.width / 2, y: b.y + b.height }),
@@ -70,17 +54,11 @@ const EDGE: Record<TransformHandleDirection, (b: Box) => Point> = {
   sw: b => ({ x: b.x, y: b.y + b.height }),
 };
 
-/** World position after the element's own rotation about its own centre. */
 function worldOf(local: Point, box: Box, angle: number): Point {
   if (!angle) return local;
   return rotatePoint(local, box.x + box.width / 2, box.y + box.height / 2, angle);
 }
 
-/**
- * `handle` is the corner being dragged; `opposite` is the corner that must not
- * move. The two are listed explicitly rather than derived, so a mirrored anchor
- * table in the implementation cannot make the expectation follow it.
- */
 const DRAG_AND_FIXED: readonly (readonly [TransformHandleDirection, TransformHandleDirection])[] = [
   ['ne', 'sw'],
   ['nw', 'se'],
@@ -93,9 +71,6 @@ const DRAG_AND_FIXED: readonly (readonly [TransformHandleDirection, TransformHan
 ];
 
 describe('a resize pins the corner or edge the user is not dragging', () => {
-  // The headline property. A mirrored or transposed anchor table still passes
-  // every hand-written origin assertion, because those assertions were derived
-  // from the same formulas — only an independent geometric invariant catches it.
   for (const [handle, fixed] of DRAG_AND_FIXED) {
     it(`${handle} drag leaves ${fixed} exactly where it was, at any angle`, () => {
       fc.assert(
@@ -167,12 +142,6 @@ describe('resizeSingleElement size contract', () => {
   });
 
   it('never moves the origin for a south-east drag at zero angle', () => {
-    // `se` resolves to the `top-left` anchor, whose x and y deltas cancel
-    // exactly at angle 0. With no rotation the origin is therefore pinned, and
-    // the assertion is exact to floating-point precision. (At a non-zero angle
-    // the origin legitimately moves by `(Δ/2)·sin θ + (Δ/2)·(cos θ - 1)`; the
-    // general case is covered by the pinned-corner property above, which is
-    // angle-agnostic by construction.)
     fc.assert(
       fc.property(
         position(-1_000_000, 1_000_000),
@@ -212,8 +181,6 @@ describe('resize from centre', () => {
             x: (result.x as number) + (result.width as number) / 2,
             y: (result.y as number) + (result.height as number) / 2,
           };
-          // The centre is the rotation pivot, so it is the same world point
-          // before and after whatever the angle.
           expectCloseTo(after.x, before.x, 6);
           expectCloseTo(after.y, before.y, 6);
         }
@@ -259,9 +226,6 @@ describe('linear and freedraw point scaling', () => {
   }
 
   it('does not divide by zero when the gesture started on a zero-width path', () => {
-    // A vertical line has width 0. Scaling x by nextWidth/0 would put Infinity
-    // or NaN into a point, and those poison every downstream bounds
-    // computation silently instead of failing loudly.
     fc.assert(
       fc.property(coord(1, 2000), coord(1, 2000), (nextWidth, nextHeight) => {
         const element = {
@@ -278,7 +242,6 @@ describe('linear and freedraw point scaling', () => {
           expect(Number.isFinite(point.x)).toBe(true);
           expect(Number.isFinite(point.y)).toBe(true);
         }
-        // The unscaled axis is held, not blown up.
         expect((result.points as Point[])[0]!.x).toBe(0);
         expect((result.points as Point[])[1]!.y).toBeCloseTo(nextHeight, 9);
       }),
@@ -298,11 +261,6 @@ describe('linear and freedraw point scaling', () => {
 
 describe('the resize maths agrees with the culling maths', () => {
   it('produces bounds the culler reads back as the unrotated box, padding included', () => {
-    // `getElementBounds` and `getResizedOrigin` are separate code paths. If a
-    // resize returned a mirrored origin, the renderer would draw the element
-    // where the resizer says and the culler would look for it somewhere else —
-    // invisible until the next selection, and then only as "the editor lost my
-    // shape". At zero rotation the two must agree exactly, padding included.
     fc.assert(
       fc.property(
         position(-100_000, 100_000),
@@ -357,13 +315,9 @@ describe('the resize maths agrees with the culling maths', () => {
           const worldBefore = worldOf(EDGE[fixedCorner](before), before, angle);
           const worldAfter = worldOf(EDGE[fixedCorner](after), after, angle);
 
-          // The corner is pinned in world space...
           expectCloseTo(worldAfter.x, worldBefore.x, 6);
           expectCloseTo(worldAfter.y, worldBefore.y, 6);
 
-          // ...and it must lie inside the box the culler will search, or the
-          // culler is looking at a region that excludes the element's own
-          // anchor point.
           const bounds = getElementBounds({ ...element, ...result } as DriplElement);
           expect(worldBefore.x).toBeGreaterThanOrEqual(bounds.x - 1e-6);
           expect(worldBefore.x).toBeLessThanOrEqual(bounds.x + bounds.width + 1e-6);

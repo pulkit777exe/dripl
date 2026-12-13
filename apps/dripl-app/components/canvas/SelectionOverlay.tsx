@@ -160,7 +160,6 @@ export function SelectionOverlay({
     }
   `;
 
-  // Case 1: Multiple elements are selected.
   if (selected.length > 1) {
     let minX = Infinity,
       minY = Infinity,
@@ -194,7 +193,6 @@ export function SelectionOverlay({
 
     return (
       <>
-        {/* Render each individual selected element's border with no handles */}
         {selected.map(el => {
           const cx = el.x + el.width / 2;
           const cy = el.y + el.height / 2;
@@ -225,10 +223,9 @@ export function SelectionOverlay({
           );
         })}
 
-        {/* Combined bounding box for the entire group with corner handles and a rotation handle */}
         <div style={containerStyle}>
           <style dangerouslySetInnerHTML={{ __html: customStyleSheet }} />
-          {/* Corner handles */}
+
           <div
             className="dripl-corner-handle nw-handle"
             onPointerDown={e => onResizeStart('nw', e)}
@@ -245,14 +242,13 @@ export function SelectionOverlay({
             className="dripl-corner-handle sw-handle"
             onPointerDown={e => onResizeStart('sw', e)}
           />
-          {/* Floating Rotation Handle */}
+
           <div className="dripl-rotate-handle" onPointerDown={onRotateStart} />
         </div>
       </>
     );
   }
 
-  // Case 2: Exactly one element is selected.
   const el = selected[0]!;
   const isLinear = el.type === 'arrow' || el.type === 'line';
 
@@ -268,8 +264,6 @@ export function SelectionOverlay({
   maxY = b.y + b.height;
 
   if (isLinear) {
-    // Linear elements (arrows & lines) display custom circle handles at their endpoints
-    // and midpoints, but no bounding box rectangle.
     const containerStyle: React.CSSProperties = {
       position: 'absolute',
       left: minX * zoom + panX,
@@ -293,7 +287,6 @@ export function SelectionOverlay({
         isInsert: boolean;
       }> = [];
 
-      // Add point handles
       points.forEach((pt, i) => {
         const worldPt = elementLocalPointToWorld(el, pt);
         const isEndpoint = i === 0 || i === points.length - 1;
@@ -308,7 +301,6 @@ export function SelectionOverlay({
         });
       });
 
-      // Add midpoint insertion handles between segments
       for (let i = 0; i < points.length - 1; i++) {
         const pt1 = points[i];
         const pt2 = points[i + 1];
@@ -357,8 +349,6 @@ export function SelectionOverlay({
     );
   }
 
-  // Standard shapes (rectangles, diamonds, ellipses, text, images, frames)
-  // use a solid border that is perfectly rotated alongside the element.
   const cx = el.x + el.width / 2;
   const cy = el.y + el.height / 2;
   const angle = el.angle || 0;
@@ -384,12 +374,12 @@ export function SelectionOverlay({
   return (
     <div style={containerStyle}>
       <style dangerouslySetInnerHTML={{ __html: customStyleSheet }} />
-      {/* 4 Corner handles */}
+
       <div className="dripl-corner-handle nw-handle" onPointerDown={e => onResizeStart('nw', e)} />
       <div className="dripl-corner-handle ne-handle" onPointerDown={e => onResizeStart('ne', e)} />
       <div className="dripl-corner-handle se-handle" onPointerDown={e => onResizeStart('se', e)} />
       <div className="dripl-corner-handle sw-handle" onPointerDown={e => onResizeStart('sw', e)} />
-      {/* Floating Rotation Handle */}
+
       <div className="dripl-rotate-handle" onPointerDown={onRotateStart} />
     </div>
   );

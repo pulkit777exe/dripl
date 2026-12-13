@@ -8,15 +8,6 @@ const DB_VERSION = 1;
 const STORE_NAME = 'canvas-rooms';
 export const LOCAL_CANVAS_ID = 'local-canvas';
 
-/**
- * Maximum elements persisted for one local room.
- *
- * IndexedDB is not bound by the ~5 MB localStorage ceiling, so the previous
- * limit of 5,000 (inherited from the localStorage path) left large scenes
- * unpersisted and made 10k/20k scenes impossible to exercise locally. Server
- * acceptance is bounded separately by `MAX_ELEMENTS_PER_SCENE`; this is the
- * local-persistence ceiling.
- */
 export const MAX_PERSISTED_ELEMENTS = 50_000;
 
 export interface CanvasRoomData {
@@ -40,12 +31,6 @@ let dbPromise: Promise<IDBPDatabase> | null = null;
 
 function getDB(): Promise<IDBPDatabase> {
   if (!dbPromise) {
-    // A failed open must not be cached. `dbPromise` held the *rejected* promise,
-    // so one failure — private browsing, a revoked storage grant, a quota
-    // failure at open time — disabled the durable mirror for the rest of the
-    // session with no retry, even after the cause cleared. Clearing the cache on
-    // rejection means the next caller tries again, and a healthy environment
-    // recovers on its own.
     dbPromise = openDB(DB_NAME, DB_VERSION, {
       upgrade(db) {
         if (!db.objectStoreNames.contains(STORE_NAME)) {
@@ -64,10 +49,6 @@ export async function saveCanvasToIndexedDB(
   roomId: string,
   elements: DriplElement[]
 ): Promise<boolean> {
-  // Refuse to write a partial scene. Slicing here would replace a previously
-  // complete snapshot with a truncated one that looks valid, and the next load
-  // would silently return fewer elements than the user drew. Keeping the last
-  // good snapshot and reporting failure is the honest outcome.
   if (elements.length > MAX_PERSISTED_ELEMENTS) {
     logError(
       JSON.stringify({
@@ -108,8 +89,6 @@ export async function saveLocalCanvasToIndexedDB(
     const elements = snapshot.elements.map(normalizeElement);
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const done = transaction.done;
-    // A failed request also rejects the transaction. Observe that rejection
-    // even if an earlier await exits the write path before awaiting done.
     void done.catch(() => {});
     const store = transaction.objectStore(STORE_NAME);
     const stored = (await store.get(LOCAL_CANVAS_ID)) as CanvasRoomData | undefined;
@@ -117,8 +96,6 @@ export async function saveLocalCanvasToIndexedDB(
       await done;
       return 'conflict';
     }
-    // The comparison and replacement share one read/write transaction, so
-    // another tab cannot commit between them.
     await Promise.all([store.put({ ...snapshot, roomId: LOCAL_CANVAS_ID, elements }), done]);
     return 'saved';
   } catch (error) {
@@ -155,10 +132,6 @@ export async function loadCanvasSnapshotFromIndexedDB(
 export async function clearCanvasFromIndexedDB(roomId: string): Promise<void> {
   try {
     const db = await getDB();
-    // Truncated exactly as `save` and `load` do. Without it, a room id over 100
-    // characters deletes a key that was never written: save stored it truncated
-    // and load reads it truncated, so the untruncated delete missed and the stale
-    // snapshot survived a clear.
     await db.delete(STORE_NAME, roomId.slice(0, 100));
   } catch (error) {
     logError('Failed to clear canvas from IndexedDB:', error);

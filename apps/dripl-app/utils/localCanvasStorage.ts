@@ -7,7 +7,6 @@ export const LOCAL_CANVAS_STORAGE_KEYS = {
   STRUCTURED: STORAGE_KEY,
 } as const;
 
-/** User preferences (theme, tool, stroke options, viewport). */
 export interface UserPreferences {
   theme: 'light' | 'dark' | 'system';
   zoom: number;
@@ -18,30 +17,21 @@ export interface UserPreferences {
   currentStrokeWidth: number;
   currentRoughness: number;
   currentStrokeStyle: 'solid' | 'dashed' | 'dotted';
-  /** Scene background override; absent/null follows the theme default. */
   canvasBackground?: string | null;
   currentFillStyle:
     'hachure' | 'solid' | 'zigzag' | 'cross-hatch' | 'dots' | 'dashed' | 'zigzag-line';
   activeTool: string;
 }
 
-/** Element state (canvas elements and optional selection for restore). */
 export interface ElementStates {
   elements: DriplElement[];
   selectedIds?: string[];
-  /**
-   * True when `elements` holds only part of the scene because the payload did
-   * not fit in localStorage. Callers must not treat a truncated payload as a
-   * complete save.
-   */
   truncated?: boolean;
-  /** How many elements the scene actually had, when `truncated` is true. */
   totalElements?: number;
 }
 
 export type LocalCanvasState = UserPreferences;
 
-// Interface to match Dripl legacy state format for compatibility
 export interface DriplLegacyState {
   showWelcomeScreen: boolean;
   theme: 'dark' | 'light';
@@ -118,14 +108,6 @@ type LocalCanvasRecovery = {
 
 const RECOVERY_KEY = `${STORAGE_KEY}:recovery`;
 
-/**
- * Size budget for the localStorage copy, in serialized characters.
- *
- * localStorage is the fallback used when IndexedDB is unavailable, and its real
- * limit is a byte quota (commonly ~5 MB), not an element count. Budgeting by
- * size lets scenes well beyond the old 5,000-element cap survive in this path.
- * Character count is a close proxy for UTF-8 bytes, not an exact one.
- */
 const LOCAL_STORAGE_BYTE_BUDGET = 4 * 1024 * 1024;
 
 export const saveLocalCanvasToStorage = (
@@ -166,8 +148,6 @@ export const saveLocalCanvasToStorage = (
         error: new Error('scene_too_large_for_local_storage'),
       };
     }
-    // localStorage writes are all-or-nothing. Keep the previous complete save
-    // when this scene exceeds the budget or the browser quota.
     if (checkpoint && localStorage.getItem(STORAGE_KEY) !== (checkpoint.expectedValue ?? null)) {
       return {
         ok: false as const,
@@ -213,7 +193,7 @@ export function clearLocalCanvasRecovery(expectedValue?: string): void {
       sessionStorage.removeItem(RECOVERY_KEY);
     }
   } catch {
-    // Recovery is best-effort when storage is disabled.
+    /* storage unavailable */
   }
 }
 
@@ -256,8 +236,6 @@ export const loadLocalCanvasFromStorage = (
       return { elements: null, appState: null };
     }
     const rawElements = payload.elementStates.elements ?? null;
-    // No element-count truncation on load: the stored copy is already whatever
-    // fit in the budget, and `truncated` records whether that was everything.
     const elements = Array.isArray(rawElements) ? repairBindings(rawElements) : null;
     return {
       elements,
@@ -286,6 +264,6 @@ export const clearLocalCanvasStorage = () => {
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch {
-    // localStorage unavailable (private browsing, etc.)
+    /* storage unavailable */
   }
 };

@@ -108,7 +108,6 @@ describe('useContainerSize', () => {
       MockResizeObserver.instances.at(-1)!.callback([{ contentRect: { width: 0, height: 0 } }]);
     });
 
-    // A zero rect means "not laid out yet"; the client box is the better answer.
     expect(result.current.containerSize).toEqual({ width: 1024, height: 768 });
   });
 

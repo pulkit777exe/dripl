@@ -1,14 +1,3 @@
-/**
- * Unit tests for `defineRoute` (src/lib/route.ts): the auth guard, schema
- * validation, success passthrough, service-error delegation, and 500 path.
- *
- * Route-level wire cases for the folders migration live in
- * `routes/folders.contract.test.ts` and `routes/folders.authorization.test.ts`;
- * these pin the helper's own contract with a bare express app (no global
- * authMiddleware/CSRF — `defineRoute` carries its own guard, and the stub
- * middleware below only sets `req.userId` from a header so each case can
- * choose to be authenticated or not).
- */
 
 import express, { type NextFunction, type Request, type Response } from 'express';
 import request from 'supertest';
@@ -117,8 +106,6 @@ describe('defineRoute validation', () => {
     const response = await request(app).post('/').set(AUTH_HEADER, USER_ID).send({ name: '  hi  ' });
 
     expect(response.status).toBe(200);
-    // The handler sees the schema output (trimmed), not the raw payload, and
-    // the success envelope wraps it whole as `{ data }`.
     expect(response.body).toEqual({ data: { name: 'hi' } });
   });
 

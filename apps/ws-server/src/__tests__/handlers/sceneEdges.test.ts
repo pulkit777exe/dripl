@@ -1,12 +1,3 @@
-/**
- * The last few branches in `handlers/scene.ts` — the per-handler guards that sit
- * beside the admission funnel rather than inside it.
- *
- * They are duplicated per handler on purpose (each handler owns its own wire
- * effects), which is exactly why they need individual tests: a copy that drifts
- * is invisible, and the drifted copy is the one that lets an over-cap batch or a
- * replayed message through.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
 import type { DriplElement } from '@dripl/common';
@@ -85,11 +76,6 @@ describe('scene handler edge guards', () => {
   });
 
   it('reports capacity for an update to a new id in a full scene', async () => {
-    // The mirrored copy of `addElementHandler`'s capacity branch. `add` is not
-    // the only way a scene reaches its cap: an `update_element` naming an id the
-    // room has never seen is an add in disguise, and without this branch it would
-    // put the room one element over the limit that every other admission path
-    // enforces.
     const ctx = makeCtx();
     for (let i = 0; i < MAX_SCENE_ELEMENTS; i++) {
       ctx.room.elements.set(`full-${i}`, el(`full-${i}`));
@@ -106,9 +92,6 @@ describe('scene handler edge guards', () => {
   });
 
   it('ignores a scene-update whose elements field is not an array', async () => {
-    // The wire schema guarantees an array, so this can only arrive from a direct
-    // caller or a future transport. It must be a no-op rather than a crash in the
-    // dispatch, which would take the connection's whole message queue with it.
     const ctx = makeCtx();
     expect(() =>
       sceneUpdateHandler.apply(
@@ -131,9 +114,6 @@ describe('scene handler edge guards', () => {
   });
 
   it('acks a replayed scene-delta without re-applying it', async () => {
-    // The retry path for a client that missed the ack. Re-applying is not
-    // harmless: it re-relays a duplicate delta to every peer and re-bumps the
-    // room version for work already done, so the room never settles.
     const ctx = makeCtx();
     const message = {
       type: 'scene-delta' as const,
@@ -197,11 +177,6 @@ describe('scene handler edge guards', () => {
   });
 
   it('records the clientMsgId of a stale batch and reports that nothing applied', async () => {
-    // Order matters: the dedup check runs before the fences, so a batch that
-    // loses every element still burns its `clientMsgId`. A retry of that batch
-    // is then recognized as a duplicate. The current order is the one the
-    // client protocol assumes — the alternative (fence first) would let a retry
-    // of a partially-applied batch apply the rest.
     const ctx = makeCtx();
     ctx.room.elements.set('a', el('a', 9));
     const stale = {

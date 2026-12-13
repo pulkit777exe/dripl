@@ -13,26 +13,6 @@ import { LandingNavbar } from '@/components/landing/LandingNavbar';
 import { FaqAccordion } from '@/components/landing/FaqAccordion';
 import { SignedInRedirect } from '@/components/landing/SignedInRedirect';
 
-/**
- * A Server Component, deliberately.
- *
- * Every word below is static, so it belongs in the first HTML response. It used
- * to be a Client Component whose only data dependency was `useAuth()`, and the
- * page rendered `<LoadingState message="Loading..." />` at full viewport height
- * until `/auth/me` came back — so the marketing surface a first-time visitor
- * sees was a spinner wrapped around content that never needed fetching.
- *
- * Only two islands remain, both client components: the accordion, which needs
- * state, and `SignedInRedirect`, which needs the session. Nothing on this page
- * is personalised, which is what lets the route stay a static prerender.
- *
- * `new Date().getFullYear()` in the footer is evaluated at render time on the
- * server rather than in the browser, so the copyright year is baked into the
- * prerender and stops tracking the calendar mid-year. That is the right
- * trade for a page with no per-request data.
- */
-
-/* ----------  FAQ data  ---------- */
 const faqs = [
   {
     q: 'Is Dripl free to use?',
@@ -52,7 +32,6 @@ const faqs = [
   },
 ];
 
-/* ----------  Feature cards  ---------- */
 const features = [
   {
     icon: Layout,
@@ -92,7 +71,6 @@ export default function LandingPage(): React.ReactNode {
       <SignedInRedirect />
       <LandingNavbar />
 
-      {/* ═══════════  HERO  ═══════════ */}
       <section className="mx-auto max-w-5xl px-6 pt-20 pb-16 md:px-10 md:pt-28 md:pb-24 font-ui">
         <div className="max-w-2xl">
           <h1 className="text-[40px] leading-[1.05] font-semibold tracking-tight md:text-[56px]">
@@ -122,7 +100,6 @@ export default function LandingPage(): React.ReactNode {
           </div>
         </div>
 
-        {/* Product mock */}
         <div className="mt-14 rounded-xl border border-[#D4D0C9] bg-[#FAFAF7] overflow-hidden shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
           <div className="flex items-center gap-2 border-b border-[#E4E0D9] bg-[#F0EDE6] px-4 py-2.5">
             <div className="flex gap-1.5">
@@ -145,7 +122,6 @@ export default function LandingPage(): React.ReactNode {
         </div>
       </section>
 
-      {/* ═══════════  PROBLEM STATEMENT  ═══════════ */}
       <section id="how" className="py-20 text-center px-6 font-ui">
         <h2 className="text-[28px] md:text-[36px] font-medium tracking-tight leading-tight">
           Your ideas are scattered.
@@ -157,7 +133,6 @@ export default function LandingPage(): React.ReactNode {
         </p>
       </section>
 
-      {/* ═══════════  FEATURES GRID  ═══════════ */}
       <section id="features" className="mx-auto max-w-5xl px-6 py-16 md:px-10 font-ui">
         <h2 className="text-[24px] font-medium tracking-tight mb-10">
           Built so you actually use it
@@ -176,19 +151,14 @@ export default function LandingPage(): React.ReactNode {
         </div>
       </section>
 
-      {/* ═══════════  CTA BANNER  ═══════════ */}
       <section className="relative mx-auto max-w-5xl px-6 py-20 md:px-10">
         <div className="relative overflow-hidden rounded-2xl bg-[#FAFAF7] border border-[#E4E0D9]">
-          {/* Maple leaf background */}
           <div className="absolute inset-0">
             <Image
               src="/maple.webp"
               alt=""
               fill
               sizes="52vw"
-              // Pre-optimized local asset served straight from /public. Going
-              // through /_next/image would make a render-blocking request depend
-              // on the runtime optimizer, which has stalled intermittently.
               unoptimized
               className="object-cover opacity-30 mix-blend-multiply pointer-events-none"
             />
@@ -216,13 +186,11 @@ export default function LandingPage(): React.ReactNode {
         </div>
       </section>
 
-      {/* ═══════════  FAQ  ═══════════ */}
       <section id="faq" className="mx-auto max-w-2xl px-6 py-16 font-ui">
         <h2 className="text-center text-[24px] font-medium tracking-tight mb-10">FAQ</h2>
         <FaqAccordion faqs={faqs} />
       </section>
 
-      {/* ═══════════  FOOTER  ═══════════ */}
       <footer className="border-t border-[#E4E0D9] bg-[#FAFAF7] py-10 px-6 md:px-10">
         <div className="mx-auto flex max-w-5xl flex-col items-center gap-6 md:flex-row md:justify-between">
           <div className="flex items-center gap-2">

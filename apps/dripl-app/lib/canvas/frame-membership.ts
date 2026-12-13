@@ -37,7 +37,6 @@ export function isFullyContainedInFrame(element: DriplElement, frame: FrameEleme
   );
 }
 
-/** Pick the topmost containing frame from the scene's back-to-front order. */
 export function findContainingFrame(
   elements: readonly DriplElement[],
   element: DriplElement
@@ -73,7 +72,6 @@ export function isPointVisibleInParentFrame(
   );
 }
 
-/** Detach individually dragged members after they leave the clip completely. */
 export function getDepartedFrameMemberUpdates(
   initialElements: ReadonlyMap<string, DriplElement>,
   elementsById: ReadonlyMap<string, DriplElement>

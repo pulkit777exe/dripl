@@ -15,7 +15,6 @@ import {
   type TicketStorePort,
 } from '../ports';
 
-/** The ticket principal shape lives on the port; this alias keeps existing imports working. */
 export type WsTicketPrincipal = TicketPrincipal;
 
 type WsTicketEntry = { principal: WsTicketPrincipal; expiresAt: number };
@@ -25,18 +24,6 @@ const memoryTicketStore = createMemoryTicketStore(SystemClock, CryptoIds, {
   entries: ticketEntries,
 });
 
-/**
- * The selected ticket driver: the memory store above, unless the Upstash
- * variables resolve to Redis — the same Upstash-with-memory-fallback contract
- * `lib/rateLimiter.ts` uses. In memory mode this *is* `memoryTicketStore` (same
- * object, not a copy), so the memory path below behaves byte-for-byte as it
- * always did: same map, same TTL, same eviction, same sweep.
- *
- * `new Redis()` is constructed inside the `try` because it throws
- * synchronously on a malformed `UPSTASH_REDIS_REST_URL` (the ws-server Redis
- * module documents exactly that), and a typo in an env var must degrade to
- * process-local tickets rather than crash boot.
- */
 function createTicketStorePort(): TicketStorePort {
   const config = resolveTicketConfig(process.env);
   if (config.kind === 'redis') {
@@ -55,32 +42,12 @@ function createTicketStorePort(): TicketStorePort {
 
 const ticketStorePort: TicketStorePort = createTicketStorePort();
 
-/**
- * Compat shims over the ticket-store port. `wsTicketStore` is the memory
- * store's own backing map (same object, not a copy), so existing direct uses —
- * tests seeding entries, the sweep below — keep seeing live state.
- * `issueWsTicket` stays synchronous and delegates to the memory store's sync
- * core with the shared TTL.
- *
- * Both shims are memory-only by construction: a synchronous call cannot cross
- * the network. Production routes must use the async `issueTicket` /
- * `ticketStorePort` below, which reach the selected driver — in Redis mode a
- * ticket minted through these shims would be invisible to every other
- * instance, which is the split brain the Redis driver exists to remove. No
- * production caller uses them; they remain for the test suites that drive the
- * memory path directly.
- */
 export const wsTicketStore: Map<string, WsTicketEntry> = ticketEntries;
 
 export function issueWsTicket(principal: WsTicketPrincipal): string {
   return memoryTicketStore.issueSync(principal, WS_TICKET_TTL_MS);
 }
 
-/**
- * The one production minting path: through the selected driver, so a ticket
- * issued by this instance is redeemable on every instance behind the load
- * balancer. Same TTL, same principal — only the driver differs.
- */
 export function issueTicket(principal: WsTicketPrincipal): Promise<string> {
   return ticketStorePort.issue(principal, WS_TICKET_TTL_MS);
 }
@@ -117,8 +84,6 @@ const validateTicketSchema = z.object({
 });
 
 export async function redeemTicket(ticket: string): Promise<WsTicketPrincipal | null> {
-  // Consume before verification so revoked, expired, and legacy tickets cannot
-  // be replayed. A user's session may have ended since its ticket was issued.
   const principal = await ticketStorePort.consume(ticket);
   if (principal?.kind !== 'user') return principal;
   const { userId, tokenVersion, sessionExpiresAt } = principal;
@@ -152,18 +117,11 @@ export function createInternalRouter(): Router {
   }
 
   internalRouter.post('/validate-ticket', requireInternalSecret, async (req, res) => {
-    // Malformed in any way — absent, the wrong type, empty, overlong —
-    // answers the same 400: this is an internal endpoint and its wire says
-    // only "no". Reading the body through the schema also removed a latent
-    // 500: the previous destructure threw when no body parser had run.
     const parsed = validateTicketSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Ticket is required' });
       return;
     }
-    // Through the selected driver, so a ticket minted by any instance is
-    // spendable on this one. In memory mode this is the same store (and the
-    // same single-threaded atomicity) the previous sync call provided.
     const principal = await redeemTicket(parsed.data.ticket);
     if (!principal) {
       res.status(401).json({ error: 'Invalid or expired ticket' });

@@ -8,14 +8,6 @@ import {
   type ElementStyleSnapshot,
 } from '@/lib/canvas/style-transfer';
 
-/**
- * Style clipboard (copy/paste styles) — Ctrl+Shift+C / Ctrl+Shift+V.
- *
- * Copy snapshots the primary selected element's style into the current
- * tool defaults (so new shapes inherit it) and keeps it for paste.
- * Paste applies the snapshot to the selection in one history entry.
- * Memory-only per tab, like the element clipboard.
- */
 export function useStyleTransfer() {
   const copiedStyleRef = useRef<ElementStyleSnapshot | null>(null);
 
@@ -33,7 +25,6 @@ export function useStyleTransfer() {
       currentFillStyle: state.currentFillStyle,
     } satisfies CurrentStyleInput);
     copiedStyleRef.current = snapshot;
-    // Adopt as the current defaults so subsequently drawn shapes match.
     state.setCurrentStrokeColor(snapshot.strokeColor);
     state.setCurrentBackgroundColor(snapshot.backgroundColor);
     state.setCurrentStrokeWidth(snapshot.strokeWidth);

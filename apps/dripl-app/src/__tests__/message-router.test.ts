@@ -54,10 +54,6 @@ describe('routeCollabMessage sync', () => {
     });
   });
 
-  // The offline queue is gone: it could never be populated, because the only callers
-  // that send a scene-typed message sit behind `flushElementBroadcast`'s readyState
-  // guard. Recovery is `pendingElementsRef` plus the flush below, and these tests pin
-  // that single path.
   it('applies the authoritative snapshot and discards pending edits in a view-only room', () => {
     const ctx = stubContext();
     ctx.pendingElementsRef.current = [el('fresh')];
@@ -82,7 +78,6 @@ describe('routeCollabMessage sync', () => {
     expect(useCanvasStore.getState().readOnly).toBe(true);
     expect(ctx.pendingElementsRef.current).toBeNull();
     expect(ctx.flushElementBroadcast).not.toHaveBeenCalled();
-    // Presence landed in the store, excluding self.
     expect(useCanvasStore.getState().remoteUsers.has('user-2')).toBe(true);
     expect(useCanvasStore.getState().remoteCursors.get('user-2')?.x).toBe(1);
   });
@@ -94,7 +89,6 @@ describe('routeCollabMessage sync', () => {
 
     route({ type: 'sync_room_state', elements: [], users: [] }, ctx);
 
-    // The stale element is filtered out, so nothing resurrects a server-side deletion.
     expect(ctx.pendingElementsRef.current).toBeNull();
     expect(ctx.flushElementBroadcast).not.toHaveBeenCalled();
   });

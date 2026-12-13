@@ -15,9 +15,6 @@ import { normalizeModelElements } from '@/lib/ai/normalize';
 import { AiResponseError, parseModelElements, responseText } from '@/lib/ai/parse';
 import { errorStatus, isRetryableGeminiError, serializeError } from '@/lib/ai/errors';
 
-// Keep this route on the Node runtime. Session verification and the Gemini
-// client both use Node-compatible APIs, and the route must never run as an
-// Edge function with a different crypto/runtime contract.
 export const runtime = 'nodejs';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
@@ -88,12 +85,6 @@ function getAiRateLimit(): Ratelimit | null {
   return aiRateLimit;
 }
 
-/**
- * The local fallback is deliberately lazy and bounded. A timer in a Next
- * route module is not reliable in serverless runtimes and would keep a warm
- * process alive; pruning on each request gives the same memory bound without
- * a lifecycle leak.
- */
 function pruneLocalRateLimits(now: number): void {
   for (const [key, entry] of rateLimitMap) {
     if (entry.resetTime <= now) rateLimitMap.delete(key);
@@ -132,8 +123,6 @@ async function checkRateLimit(userId: string): Promise<RateLimitResult> {
   try {
     limiter = getAiRateLimit();
   } catch {
-    // A configured but broken Redis must fail closed. Falling through to the
-    // Gemini call here would turn a rate-limit outage into unbounded spend.
     return { allowed: false, retryAfter: 60, unavailable: true };
   }
 
@@ -170,18 +159,6 @@ function getSessionTokens(request: NextRequest): string[] {
   return tokens;
 }
 
-/**
- * The caller's `User.id`, or `null`.
- *
- * Asynchronous because revocation is: `verifyToken` compares the token's `ver`
- * claim against the generation stored for the account, which needs a database
- * read. A revoked token is refused exactly as a forged one is, so this endpoint
- * cannot be used to learn whether a captured token was ever valid.
- *
- * A storage failure propagates. Answering 401 for it would tell a signed-in user
- * that their session ended, when what actually happened is that the revocation
- * check could not run — and it would hide an outage behind an auth error.
- */
 async function getAuthenticatedUserId(request: NextRequest): Promise<string | null> {
   for (const token of getSessionTokens(request)) {
     const payload = await verifyToken(token, loadStoredTokenVersion);
@@ -284,8 +261,6 @@ function errorResponse(
 }
 
 async function readRequestBodyWithDeclaredLengthCheck(request: NextRequest): Promise<string> {
-  // Keep the declared-length fast path; the streaming loop itself is shared
-  // so the two body readers cannot drift again.
   const declaredLength = Number(request.headers.get('content-length'));
   if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BYTES) {
     throw new RequestBodyTooLargeError();

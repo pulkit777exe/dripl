@@ -3,14 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * Characterization seam: RoughCanvas -> CanvasLayerUI wiring contract.
- *
- * These tests pin the props/handlers RoughCanvas passes to CanvasLayerUI so a
- * refactor can move composition around without silently changing the contract.
- * Child components below CanvasLayerUI are not exercised here; CanvasLayerUI
- * itself is stubbed to capture its props.
- */
 
 const stubs = vi.hoisted(() => ({
   layerProps: null as Record<string, unknown> | null,
@@ -211,8 +203,6 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
     act(() => {
       useCanvasStore.setState({ canvasBackground: '#123456' });
     });
-    // resolveCanvasBackground is called; for a hex override it returns the resolved color.
-    // Pin the contract: a non-null canvasBackground does not fall back to theme var.
     expect((stubs.layerProps!.view as Record<string, unknown>).backgroundColor).not.toBe(
       'var(--color-canvas-bg)'
     );
@@ -239,7 +229,6 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
       expect((stubs.layerProps!.view as Record<string, unknown>).canvasCursor).toBe(cursor);
     }
 
-    // Panning overrides tool cursor.
     act(() => {
       useCanvasStore.setState({ activeTool: 'rectangle', isPanning: true });
     });
@@ -359,7 +348,6 @@ describe('RoughCanvas -> CanvasLayerUI wiring contract', () => {
   it('wires onCloseContextMenu to clear context menu state', async () => {
     renderCanvas({ roomSlug: 'r' });
     await screen.findByTestId('canvas-layer-ui');
-    // contextMenuState starts null
     expect((stubs.layerProps!.ui as Record<string, unknown>).contextMenuState).toBeNull();
     const handlers = stubs.layerProps!.handlers as Record<string, unknown>;
     act(() => {

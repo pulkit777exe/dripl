@@ -1,18 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * `utils/api/images.ts` — the one place the app talks to the blob store
- * directly.
- *
- * Authorization uses the shared JSON client. The raw binary POST goes
- * directly to the image server using the grant and no session credentials.
- *
- * `utils/tools/image.ts` (the only caller) is tested in
- * `tools-image.test.ts`, which mocks this module; keeping the two files apart
- * is what lets this one exercise the real thing.
- */
-
-/** Minimal Response stand-in: the client only reads status/json/ok/blob/clone. */
 function jsonResponse(body: unknown, init: { status?: number } = {}): Response {
   const status = init.status ?? 200;
   const text = typeof body === 'string' ? body : JSON.stringify(body);
@@ -43,19 +30,12 @@ afterEach(() => {
   vi.resetModules();
 });
 
-/**
- * Load `utils/api/images` fresh with a given `NEXT_PUBLIC_API_URL`.
- *
- * The base URL is computed once at module scope, so a test that wants a
- * different one has to re-import rather than just reassign a variable.
- */
 async function loadImagesModule(apiUrl?: string) {
   if (apiUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
   else process.env.NEXT_PUBLIC_API_URL = apiUrl;
   return import('@/utils/api/images');
 }
 
-/** Stub `fetch` and the CSRF token the upload depends on. */
 async function stubServer(response: Response, grantResponse = jsonResponse({ grant: 'grant' })) {
   const fetchMock = vi.fn().mockResolvedValueOnce(grantResponse).mockResolvedValueOnce(response);
   vi.stubGlobal('fetch', fetchMock);
@@ -98,8 +78,6 @@ describe('uploadImage: request shape', () => {
     expect(init.body).toBe(file);
     expect(init.credentials).toBe('omit');
     expect(init.redirect).toBe('error');
-    // The server matches on the exact image mime and concatenates the raw
-    // request bytes, so the content type is the file's own type.
     const headers = init.headers as Record<string, string>;
     expect(headers['Content-Type']).toBe('image/png');
     expect(headers.Authorization).toBe('Bearer grant');
@@ -155,17 +133,6 @@ describe('uploadImage: request shape', () => {
 });
 
 describe('uploadImage: error mapping', () => {
-  /**
-   * `sendError(res, status, error, message)` on the server sets `error` to a
-   * machine CODE and `message` to the human sentence (`ApiError` in
-   * `@dripl/common` is `{ error, message, statusCode }`). `lib/api.ts`'s
-   * `parseError` reads `message ?? error`, so `images.ts` must too — otherwise
-   * every user and every log line sees "PAYLOAD_TOO_LARGE" where the server
-   * meant "Image too large. Maximum size is 10MB.".
-   *
-   * This is the one test here that FAILED against the code as written; see the
-   * fix in `utils/api/images.ts`.
-   */
   it('surfaces the human message, not the machine code', async () => {
     await stubServer(
       jsonResponse(
@@ -189,9 +156,6 @@ describe('uploadImage: error mapping', () => {
       )
     );
     const { uploadImage } = await loadImagesModule();
-    // lib/api.ts's own error mapping is covered in lib-api.test.ts; here the
-    // point is that the SAME body resolves to the same human sentence in both
-    // clients, so a caller cannot tell which endpoint answered.
     const imagesError = await uploadImage(PNG()).then(
       () => {
         throw new Error('expected a rejection');

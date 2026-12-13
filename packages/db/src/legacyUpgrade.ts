@@ -1,26 +1,8 @@
-/**
- * Preflight for the historical `20260118095344_sync_canvas_room_schema`
- * migration.
- *
- * That migration adds `User.password TEXT NOT NULL` without a default. On a
- * database that already applied the initial migration and contains users, the
- * `ALTER TABLE` fails before any later migration can make the column nullable.
- * A clean-install migration test therefore says nothing about that upgrade;
- * this module inspects the live ledger and schema and refuses to let an
- * operator treat `prisma migrate deploy` as a safe path when the hazard is
- * present.
- *
- * It is deliberately read-only. The two reviewed repair procedures live in
- * `docs/database-migration-notes.md`; a preflight that guessed at one would be
- * the "silent rewrite" that document forbids.
- */
-
 export const INITIAL_MIGRATION = '20251130123626_init';
 export const LEGACY_PASSWORD_MIGRATION = '20260118095344_sync_canvas_room_schema';
 
 export interface LegacyUpgradeState {
   migrationsTableExists: boolean;
-  /** Only finished, non-rolled-back migrations. */
   appliedMigrations: string[];
   userTableExists: boolean;
   passwordColumnExists: boolean;
@@ -55,10 +37,6 @@ const POPULATED_REMEDIATION =
   'Exercise the chosen procedure on a disposable copy of production-shaped ' +
   'data before rollout.';
 
-/**
- * Pure verdict over an observed state. Every branch is reachable from a test;
- * the I/O lives in `readLegacyUpgradeState`.
- */
 export function classifyLegacyUpgrade(state: LegacyUpgradeState): LegacyUpgradeVerdict {
   const passwordApplied = state.appliedMigrations.includes(LEGACY_PASSWORD_MIGRATION);
   const initialApplied = state.appliedMigrations.includes(INITIAL_MIGRATION);
@@ -143,18 +121,10 @@ export function classifyLegacyUpgrade(state: LegacyUpgradeState): LegacyUpgradeV
   };
 }
 
-/**
- * The only SQL surface this module needs. `pg.Client` satisfies it
- * structurally, and tests provide a queue of rows instead of a database.
- */
 export interface Queryable {
   query(text: string): Promise<{ rows: Array<Record<string, unknown>> }>;
 }
 
-/**
- * Read the state the verdict needs. Four small queries, all read-only, in a
- * fixed order so a failure identifies the stage that failed.
- */
 export async function readLegacyUpgradeState(db: Queryable): Promise<LegacyUpgradeState> {
   const ledger = await db.query(
     `SELECT to_regclass('public."_prisma_migrations"') IS NOT NULL AS exists`

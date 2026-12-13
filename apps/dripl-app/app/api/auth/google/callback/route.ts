@@ -23,7 +23,6 @@ export async function GET(request: NextRequest) {
   const cookieState = cookieStore.get('oauth_state')?.value;
   const nextPath = authReturnPath(cookieStore.get('oauth_next')?.value);
 
-  // Clear the state cookies regardless of outcome
   cookieStore.delete('oauth_state');
   cookieStore.delete('oauth_next');
 

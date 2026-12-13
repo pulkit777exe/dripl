@@ -18,8 +18,6 @@ export interface HandlerCtx {
   userId: string;
   room: RoomState;
   logger: HandlerLogger;
-  /** Read-only shares reject mutations with an error reply. Passed as a
-   * closure because access lives in per-connection state. */
   rejectReadOnlyMutation: () => boolean;
 }
 

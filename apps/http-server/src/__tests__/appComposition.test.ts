@@ -1,9 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 
-// The real composition root hard-imported Upstash at module load; mock both
-// providers so createApp() can be exercised offline under either rate-limiter
-// implementation (HEAD's direct Ratelimit and the createRateLimiter wrapper).
 vi.mock('@upstash/redis', () => ({ Redis: class FakeRedis {} }));
 vi.mock('@upstash/ratelimit', () => ({
   Ratelimit: class FakeRatelimit {
@@ -16,10 +13,6 @@ vi.mock('@upstash/ratelimit', () => ({
   },
 }));
 
-// `vi.mock` is hoisted above every top-level statement, so the spy has to be
-// hoisted with it rather than declared next to the factories. `/health` is the
-// only handler that reaches the database; the spy keeps this suite deterministic
-// without a live PostgreSQL and lets the liveness test prove it reached nothing.
 const { queryRaw } = vi.hoisted(() => ({ queryRaw: vi.fn(async () => [{ ok: 1 }]) }));
 
 vi.mock('@dripl/db', () => ({
@@ -32,13 +25,6 @@ vi.mock('@dripl/db', () => ({
 import { createApp } from '../app';
 import { logger } from '../logger';
 
-// Card-6 middleware composition: nothing else exercises createApp(), so these
-// assertions pin the security chain as a client observes it. Only invariants
-// that hold regardless of in-flight app.ts work are asserted: open health,
-// helmet + CORS + auth on API reads, CSRF ordered before auth on state-changing
-// mounts, and the terminal error handler. Rate limiting passes requests through
-// in every tested configuration and is intentionally not behaviorally pinned
-// here (its provider differs across implementations).
 const app = createApp();
 
 describe('app middleware composition', () => {
@@ -93,9 +79,6 @@ describe('liveness vs readiness', () => {
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('ok');
     expect(typeof res.body.uptime).toBe('number');
-    // The whole reason this endpoint exists separately from /health: a
-    // supervisor that can restart this process must not be able to do it
-    // because Postgres is slow.
     expect(queryRaw).not.toHaveBeenCalled();
   });
 
@@ -120,8 +103,6 @@ describe('operational vs programmer errors', () => {
     await send();
     const client = warn.mock.calls.map(call => (call[0] as { event?: string } | undefined)?.event);
     expect(client).toContain('http_client_error');
-    // The point of the split: an operational error must not be logged as a
-    // server fault, or the error level stops being a signal.
     expect(
       error.mock.calls.map(call => (call[0] as { event?: string } | undefined)?.event)
     ).not.toContain('http_server_error');
@@ -151,8 +132,6 @@ describe('operational vs programmer errors', () => {
     const error = vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     const warn = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
 
-    // `/api/share/:token` reaches the database directly, outside every
-    // service try/catch, so this is the app-level handler's own path.
     const res = await request(app).get('/api/share/nope/ws-ticket');
 
     expect(res.status).toBe(500);

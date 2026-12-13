@@ -1,19 +1,3 @@
-/**
- * The scene handlers — the only place a *locally authorised* mutation is
- * admitted and relayed.
- *
- * `production-integration.test.ts` proves the happy path end to end over real
- * sockets, but a socket test cannot see the difference between "the handler
- * relayed this" and "the dispatcher relayed it", and it cannot reach a room at
- * capacity without building a 5000-element scene over the wire. Both of the
- * properties below are load-bearing and were untested at this level:
- *
- *   - a read-only principal's mutation must be refused *before* any element is
- *     stored or broadcast. A read-only viewer that can still mutate the room
- *     is the authz boundary failing, not a cosmetic issue.
- *   - `scene-update` is additive. Treating the `init` subtype as a replace is
- *     how a newly connected client with a partial local scene erases a room.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
 import type { DriplElement } from '@dripl/common';
@@ -99,11 +83,6 @@ describe('scene handlers', () => {
   });
 
   describe('read-only enforcement', () => {
-    // One test per handler, because the guard is duplicated per handler by
-    // construction: a new handler that forgets it is a read-only viewer
-    // writing to the room. Each case carries a marker element the handler
-    // would have to touch, so "the handler returned early" is distinguishable
-    // from "the handler ran and its fence happened to reject the payload".
     type ReadOnlyCase = {
       name: string;
       setup: (ctx: HandlerCtx) => void;
@@ -184,8 +163,6 @@ describe('scene handlers', () => {
 
         await apply(ctx);
 
-        // Byte-identical scene: the handler returned before touching anything.
-        // A delete that had run would also show up as a tombstone below.
         expect([...ctx.room.elements.entries()]).toEqual(before);
         expect(ctx.room.tombstones.size).toBe(0);
         expect(ctx.room.dirty).toBe(false);
@@ -197,9 +174,6 @@ describe('scene handlers', () => {
 
   describe('addElementHandler', () => {
     it('relays an add as delta-added and marks the room for save', async () => {
-      // The uniform relay contract: receivers implement one merge path, so an
-      // add arriving as a verbatim `add_element` would be dropped by every
-      // current client.
       const ctx = makeCtx();
       await addElementHandler.apply({ type: 'add_element', element: el('a') } as never, ctx);
       expect(mockedBroadcast).toHaveBeenCalledWith(
@@ -233,8 +207,6 @@ describe('scene handlers', () => {
     });
 
     it('still admits an update to an element in a full scene', async () => {
-      // Capacity gates *new* ids only. Gating updates would make a full room
-      // permanently frozen — nobody could ever delete-or-edit their way out.
       const ctx = makeCtx();
       for (let i = 0; i < MAX_SCENE_ELEMENTS; i++) {
         ctx.room.elements.set(`full-${i}`, el(`full-${i}`));
@@ -262,8 +234,6 @@ describe('scene handlers', () => {
     });
 
     it('is silent for an id the room does not have', async () => {
-      // No relay for a no-op: a delete for an absent id would tell every peer
-      // to delete something it never had.
       const ctx = makeCtx();
       await deleteElementHandler.apply(
         { type: 'delete_element', elementId: 'ghost' } as never,
@@ -276,9 +246,6 @@ describe('scene handlers', () => {
 
   describe('sceneUpdateHandler', () => {
     it('never deletes elements missing from the payload', async () => {
-      // The `init` contract. A newly connected client can hold a partial local
-      // scene; treating its snapshot as a replacement would erase the room for
-      // everyone before the first collaboration update lands.
       const ctx = makeCtx();
       ctx.room.elements.set('kept', el('kept', 4));
       await sceneUpdateHandler.apply(
@@ -305,9 +272,6 @@ describe('scene handlers', () => {
     });
 
     it('acks a replayed clientMsgId without re-applying it', async () => {
-      // The retry path for a client that did not see the ack. Re-applying is
-      // mostly harmless, but it would relay a duplicate delta to every peer and
-      // re-bump the room version for work already done.
       const ctx = makeCtx();
       const message = {
         type: 'scene-update' as const,
@@ -326,10 +290,6 @@ describe('scene handlers', () => {
     });
 
     it('refuses a snapshot larger than the cap even if the wire schema ever allowed it', async () => {
-      // Defence in depth: `sceneUpdateSchema` caps `elements` at
-      // MAX_SCENE_ELEMENTS and the handler re-checks the raw length. Both must
-      // hold — if either were loosened, an over-cap snapshot would be stored
-      // into a room no client could then add to.
       const ctx = makeCtx();
       const oversized = Array.from({ length: MAX_SCENE_ELEMENTS + 1 }, (_, i) => el(`x-${i}`));
       await sceneUpdateHandler.apply(
@@ -345,9 +305,6 @@ describe('scene handlers', () => {
 
   describe('sceneDeltaHandler', () => {
     it('relays one delta carrying only the changes that actually applied', async () => {
-      // A peer must not be told to delete an id this room never had ('other'),
-      // and must not be sent a stale update that lost its fence. Relaying
-      // anything the fence dropped would make peers diverge from the owner.
       const ctx = makeCtx();
       ctx.room.elements.set('gone', el('gone', 2));
       await sceneDeltaHandler.apply(
@@ -396,9 +353,6 @@ describe('scene handlers', () => {
     });
 
     it('relays accepted moves in compact form and drops the rest', async () => {
-      // A drag flush carries only the new origin plus freshness; peers merge
-      // it onto their own copy, so the relay must preserve the compact form
-      // rather than expanding it — and fence losers must not relay at all.
       const ctx = makeCtx();
       ctx.room.elements.set('a', el('a', 2));
       ctx.room.elements.set('t', el('t', 1));

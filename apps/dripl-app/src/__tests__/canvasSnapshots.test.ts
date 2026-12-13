@@ -11,15 +11,6 @@ import {
 } from '../../app/api/canvas/snapshots/_lib/snapshotStore';
 import { clearSnapshotRateLimitState } from '../../app/api/canvas/snapshots/_lib/snapshotRateLimit';
 
-/**
- * These tests replace the module-level `globalThis` map the routes used to keep
- * with a Prisma stand-in that lives *here*, in the test file. That inversion is
- * the whole regression guard: the routes can no longer round-trip a snapshot
- * through anything except the delegate the fake exposes, so a reintroduced
- * process-local store would answer the per-id GET with a 404 and fail these
- * assertions. `database` is created once per test file and never reset, which
- * is also how real storage behaves across module reloads.
- */
 interface StoredSnapshot {
   id: string;
   canvasId: string | null;
@@ -39,41 +30,22 @@ const harness = vi.hoisted(() => {
 
   const rows = new Map<string, Row>();
   const state = {
-    /** Fails the snapshot store. */
     failure: null as Error | null,
-    /** Fails everything, including the `File` lookup that precedes a read. */
     totalFailure: null as Error | null,
     sweeps: 0,
   };
 
-  /** `gt` is the only comparison the store generates. */
   const isLive = (row: Row, filter: Date | undefined): boolean =>
     filter === undefined || row.expiresAt.getTime() > filter.getTime();
 
   const userId = 'contract-test-user';
 
-  /**
-   * The ownership stand-in for a contract test.
-   *
-   * Every caller in *this* file is the owner of every canvas it names. That is
-   * the premise these tests were written under before ownership existed at all,
-   * and preserving it keeps each assertion about one thing — validation,
-   * durability, capacity, rate limiting — instead of two.
-   *
-   * It is deliberately not a vacuous stub: the query still runs and still
-   * returns a row, so a route that skipped the lookup, or looked up the wrong
-   * thing, still fails here. The negative cases (a stranger's canvas, a canvas
-   * that does not exist, an unauthenticated caller) are the subject of
-   * `canvasSnapshots.authz.test.ts`.
-   */
   const file = {
     findFirst: async ({
       where,
     }: {
       where: { id: string; userId?: string };
     }): Promise<{ id: string } | null> => {
-      // Only a *total* outage reaches the ownership gate; a snapshot-store
-      // outage must leave the gate working so the read path can fail on its own.
       if (state.totalFailure) throw state.totalFailure;
       if (where.userId !== undefined && where.userId !== userId) return null;
       return { id: where.id };
@@ -81,14 +53,6 @@ const harness = vi.hoisted(() => {
   };
 
   const client = {
-    /**
-     * The stored token generation for this file's single principal.
-     *
-     * `getSnapshotCaller` refuses a token whose `ver` claim does not match what is
-     * stored here, so a caller that is not in this table is refused -- which is the
-     * behaviour under test, and the reason a contract test cannot be given an
-     * anonymous caller by accident.
-     */
     user: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === userId ? { tokenVersion: 0 } : null,
@@ -97,7 +61,6 @@ const harness = vi.hoisted(() => {
     canvasSnapshot: {
       create: async ({ data }: { data: Row }) => {
         if (state.failure) throw state.failure;
-        // Prisma reports a missing nullable column as null, never undefined.
         const row = { ...data, canvasId: data.canvasId ?? null };
         rows.set(row.id, row);
         return { ...row };
@@ -136,10 +99,6 @@ const harness = vi.hoisted(() => {
       count: async ({
         where,
       }: {
-        // `canvasId` is how the capacity budget is partitioned: a string counts
-        // one canvas's history, and `null` counts the anonymous pool. A fake
-        // that ignored it would make every partition test pass for the wrong
-        // reason.
         where: { expiresAt?: { gt?: Date }; canvasId?: string | null };
       }) => {
         if (state.failure) throw state.failure;
@@ -181,15 +140,6 @@ const { GET, POST } = await import('../../app/api/canvas/snapshots/route');
 
 const { rows: database, state: storage, client: fakeClient } = harness;
 
-/**
- * The route contract here is written for an owner. `canvasSnapshots.authz.test.ts`
- * covers the refusals and the indistinguishability; this file stays about the
- * happy path, the payload gates, durability and capacity, so every request is
- * sent as the owner of whatever canvas it names.
- *
- * The secret is stubbed *before* the token is signed, because `signToken` and
- * the route both read `JWT_SECRET` at call time.
- */
 vi.stubEnv('JWT_SECRET', 'test-jwt-secret-for-snapshot-contract-tests');
 
 const OWNER_ID = harness.userId;
@@ -208,7 +158,6 @@ const element = {
   height: 20,
 };
 
-/** The old process-local store, gone. Asserted rather than assumed. */
 const legacyGlobal = '__driplCanvasSnapshots';
 
 function post(body: unknown, headers: Record<string, string> = {}) {
@@ -248,11 +197,6 @@ async function create(data: string, canvasId?: string): Promise<string> {
   return body.id;
 }
 
-/**
- * What the routes persist is the *validated* scene, so Zod's defaults are part
- * of the stored payload. Pinning the exact normalized shape is what keeps the
- * round-trip assertions honest about the existing write contract.
- */
 const VALIDATED_ELEMENT = {
   id: 'snapshot-element',
   type: 'rectangle',
@@ -317,8 +261,6 @@ describe('canvas snapshot capability route', () => {
     const response = await POST(
       new NextRequest('http://localhost:3000/api/canvas/snapshots', {
         method: 'POST',
-        // Authenticated on purpose: the origin gate must run first, so a
-        // session that would otherwise be accepted proves the ordering.
         headers: authHeaders({ 'content-type': 'application/json' }),
         body: JSON.stringify({ data: JSON.stringify([element]) }),
       })
@@ -351,7 +293,6 @@ describe('canvas snapshot durability', () => {
 
     const id = await create(JSON.stringify([element]), 'canvas-durable');
 
-    // The write landed in storage, and nowhere else.
     expect(database.has(id)).toBe(true);
     expect(legacyGlobal in globalThis).toBe(false);
 
@@ -366,9 +307,6 @@ describe('canvas snapshot durability', () => {
   it('survives the routes being re-imported, as a restarted process would', async () => {
     const id = await create(JSON.stringify([element]), 'canvas-restart');
 
-    // A fresh module registry is the closest in-process stand-in for a
-    // restart: every module-level cache in the routes is rebuilt, and only the
-    // database carries over.
     vi.resetModules();
     const restarted = await import('../../app/api/canvas/snapshots/[id]/route');
     const response = await restarted.GET(new Request('http://localhost:3000/x'), {
@@ -407,7 +345,6 @@ describe('canvas snapshot durability', () => {
     if (!stored) throw new Error('snapshot was not stored');
     stored.expiresAt = new Date(stored.createdAt.getTime() - 1);
 
-    // The row is still present, so no sweep can be what produced this 404.
     expect(database.has(id)).toBe(true);
     const response = await read(id);
     expect(response.status).toBe(404);
@@ -445,9 +382,6 @@ describe('canvas snapshot durability', () => {
   });
 
   it('reports an outage in the ownership lookup as a 500, not as a refusal', async () => {
-    // The snapshot store is healthy here, so this isolates the gate: the
-    // `File` read that decides ownership is unreachable. Answering 403 would
-    // tell the owner of a real canvas that it is not theirs.
     storage.totalFailure = new Error('connection terminated unexpectedly');
     try {
       const listed = await list('canvas-outage');
@@ -458,9 +392,6 @@ describe('canvas snapshot durability', () => {
       expect(created.status).toBe(500);
       expect(await created.json()).toEqual({ error: 'Unable to verify snapshot access.' });
 
-      // Route 3 never consults `File`, so an outage there cannot break a share
-      // link — which is the property that keeps the share feature independent
-      // of this one.
       const anonymous = await postScene(JSON.stringify([element]));
       expect(anonymous.status).toBe(200);
     } finally {
@@ -469,9 +400,6 @@ describe('canvas snapshot durability', () => {
   });
 
   it('does not let a filled anonymous pool block an owner from taking a snapshot', async () => {
-    // The regression this partition prevents: with one shared ceiling, filling
-    // the anonymous pool returned 503 to everyone, including owners whose own
-    // version history had nothing to do with the flood.
     const seeded: StoredSnapshot[] = [];
     for (let i = 0; i < MAX_ANONYMOUS_SNAPSHOTS; i++) {
       const row: StoredSnapshot = {
@@ -485,11 +413,9 @@ describe('canvas snapshot durability', () => {
       seeded.push(row);
     }
 
-    // The anonymous pool is full, so an anonymous share is refused...
     const anonymous = await postScene(JSON.stringify([element]));
     expect(anonymous.status).toBe(503);
 
-    // ...while an owner on a different canvas is unaffected.
     const owned = await postScene(JSON.stringify([element]), 'canvas-unaffected');
     expect(owned.status).toBe(200);
   });
@@ -513,7 +439,6 @@ describe('canvas snapshot durability', () => {
   });
 
   it('caps live snapshots at the ceiling, then accepts writes again once they expire', async () => {
-    // Start from a known-live set filling this canvas's own history budget.
     const seeded: StoredSnapshot[] = [];
     for (let i = 0; i < MAX_OWNED_SNAPSHOTS_PER_CANVAS; i++) {
       const row: StoredSnapshot = {
@@ -526,7 +451,6 @@ describe('canvas snapshot durability', () => {
       database.set(row.id, row);
       seeded.push(row);
     }
-    // Anything earlier in the file left behind must not count as live.
     for (const row of database.values()) {
       if (!seeded.includes(row)) row.expiresAt = new Date(row.createdAt.getTime() - 1);
     }
@@ -537,8 +461,6 @@ describe('canvas snapshot durability', () => {
       error: 'Snapshot capacity reached; try again later.',
     });
 
-    // Expiring the ceiling frees capacity without anyone deleting a row: the
-    // count is over live rows, not stored rows.
     for (const row of seeded) row.expiresAt = new Date(row.createdAt.getTime() - 1);
     const accepted = await postScene(JSON.stringify([element]), 'canvas-capacity');
     expect(accepted.status).toBe(200);
@@ -620,7 +542,6 @@ describe('canvas snapshot listing', () => {
   });
 
   it('rejects a list or a write with no session, without consulting storage', async () => {
-    // An anonymous share is anonymous by design; naming a canvas is not.
     const anonymous = new NextRequest('http://localhost:3000/api/canvas/snapshots', {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: 'http://localhost:3000' },
@@ -638,11 +559,6 @@ describe('canvas snapshot listing', () => {
   });
 
   it('rejects a scene whose serialized form exceeds the size cap', async () => {
-    // A reachable case, not a hypothetical one: Zod fills in ~150 bytes of
-    // element defaults, so a scene whose request envelope fits under the cap
-    // can still serialize past it. The write path must refuse before the
-    // oversized blob reaches the column, which the table's CHECK constraint
-    // would otherwise reject as a 500.
     const text = 't'.repeat(420);
     const scene = JSON.stringify(
       Array.from({ length: 3200 }, (_, i) => ({
@@ -655,9 +571,7 @@ describe('canvas snapshot listing', () => {
         text,
       }))
     );
-    // The request itself is comfortably inside the 2 MiB envelope cap...
     expect(JSON.stringify({ data: scene }).length).toBeLessThan(MAX_SNAPSHOT_BYTES);
-    // ...while the stored form, with defaults applied, is not.
     expect(scene.length + 3200 * 200).toBeGreaterThan(MAX_SNAPSHOT_BYTES);
 
     const response = await postScene(scene);
@@ -677,8 +591,6 @@ describe('canvas snapshot rate limiting', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
-    // `unstubAllEnvs` also drops the signing secret stubbed at module scope, so
-    // it is restored for the next test in this file.
     vi.stubEnv('JWT_SECRET', 'test-jwt-secret-for-snapshot-contract-tests');
     clearSnapshotRateLimitState();
   });
@@ -708,7 +620,6 @@ describe('canvas snapshot rate limiting', () => {
     for (let i = 0; i < 30; i++) {
       await POST(post({ data: JSON.stringify([element]) }, { 'x-forwarded-for': '198.51.100.9' }));
     }
-    // A different spoofed IP still lands in the same anonymous bucket.
     const spoofed = await POST(
       post({ data: JSON.stringify([element]) }, { 'x-forwarded-for': '198.51.100.10' })
     );
@@ -716,8 +627,6 @@ describe('canvas snapshot rate limiting', () => {
   });
 
   it('rates-limits the listing route too', async () => {
-    // As the owner, so this stays a test about the limiter rather than about
-    // access control.
     for (let i = 0; i < 30; i++) {
       expect((await list('canvas-rate-limited')).status).toBe(200);
     }

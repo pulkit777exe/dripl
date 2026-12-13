@@ -9,17 +9,6 @@ export interface CanvasPoint {
 const MIN_SIZE = 4;
 const HISTORY_PUSH_THRESHOLD = 0.5;
 
-/**
- * Resize geometry — pure helpers extracted from `useCanvasPointerEvents`.
- *
- * The gesture handler owns store writes, history, and binding detection;
- * everything here is closed-form geometry over the gesture-start snapshot,
- * so it is unit-testable and reusable. All three functions preserve the
- * exact arithmetic (including the 4px minimum and the 0.5px history gate)
- * of the inline code they replace.
- */
-
-/** History-push gate: first move past half a pixel starts an undo step. */
 export function shouldPushHistory(historyPushed: boolean, dx: number, dy: number): boolean {
   return (
     !historyPushed &&
@@ -34,7 +23,6 @@ function pointsOf(el: DriplElement): Array<CanvasPoint> | null {
   return pts as Array<CanvasPoint>;
 }
 
-/** Re-anchor absolute points to a tightened origin (4px minimum size). */
 function reboxLinearElement(el: DriplElement, absPts: CanvasPoint[]): DriplElement {
   const allX = absPts.map(p => p.x);
   const allY = absPts.map(p => p.y);
@@ -52,11 +40,6 @@ function reboxLinearElement(el: DriplElement, absPts: CanvasPoint[]): DriplEleme
   };
 }
 
-/**
- * Insert a midpoint on segment `index` (segment between points
- * `index - 1` and `index`) of a linear element. Returns `null` when the
- * element has no usable points or the index is out of range.
- */
 export function insertLinearMidpoint(el: DriplElement, index: number): DriplElement | null {
   const pts = pointsOf(el);
   if (!pts || index < 1 || index >= pts.length) return null;
@@ -64,7 +47,6 @@ export function insertLinearMidpoint(el: DriplElement, index: number): DriplElem
   const p2 = pts[index];
   if (!p1 || !p2) return null;
 
-  // Midpoint in absolute coordinates, stored relative to the origin.
   const midX = el.x + (p1.x + p2.x) / 2;
   const midY = el.y + (p1.y + p2.y) / 2;
   const newPts = [...pts];
@@ -78,15 +60,9 @@ export function insertLinearMidpoint(el: DriplElement, index: number): DriplElem
 
 export interface DragLinearPointResult {
   element: DriplElement;
-  /** The moved point in absolute canvas coordinates (binding detection). */
   movedPoint: CanvasPoint;
 }
 
-/**
- * Drag one point of a linear element by a canvas delta. Rotation-aware:
- * rotated elements map the delta into local space first. Returns `null`
- * when the element has no usable points or the index is out of range.
- */
 export function dragLinearPoint(
   el: DriplElement,
   index: number,
@@ -117,11 +93,6 @@ export interface BoxResizeOptions {
   snapPoint: (point: CanvasPoint) => CanvasPoint;
 }
 
-/**
- * Axis-aligned box resize for a compass handle. Applies the handle delta,
- * shift-key aspect lock (from the gesture-start aspect), then grid snapping.
- * Returns the new frame; point remapping stays in @dripl/element.
- */
 export function computeBoxResize(
   el: Pick<DriplElement, 'x' | 'y' | 'width' | 'height'>,
   handle: string,

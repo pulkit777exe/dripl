@@ -7,30 +7,6 @@ import { FileCanvasRoute } from '@/components/canvas/FileCanvasRoute';
 import { readFileScene } from '@/lib/file-scene';
 import type { FileDetails } from '@/lib/api';
 
-/**
- * A saved canvas, fetched on the server.
- *
- * This is the one route where moving the fetch could not have gone further: the
- * scene had to reach the browser either way, so the only question was whether
- * it travelled inside the HTML response or in a request the browser could not
- * start until after hydration. It now travels inside the HTML.
- *
- * What that removes, measured against a production build: the document, then the
- * bundle, then `/auth/me`, then `GET /files/:id` — with a centred spinner over
- * the whole of it — before the first canvas pixel.
- *
- * What does not move: the canvas, the toolbar, autosave, thumbnail generation
- * and optimistic-concurrency conflict handling. Those are browser concerns and
- * `components/canvas/FileCanvasRoute.tsx` keeps all of them, unchanged.
- *
- * Auth is not weakened. The session token is read from the cookie, verified with
- * the same `verifyToken` the API uses, and forwarded as an `Authorization:
- * Bearer` header on the one upstream call — never into HTML, never into a log.
- * An anonymous request is redirected to the same `/login?next=…` the client
- * produced, before anything is rendered. The upstream call is `no-store`: the
- * body is one person's scene and it is mutable, so neither a shared cache nor a
- * stale copy is acceptable.
- */
 export default async function FilePage({
   params,
 }: {
@@ -60,9 +36,6 @@ export default async function FilePage({
       redirect(`/login?next=${encodeURIComponent(`/file/${fileId}`)}`);
     }
 
-    // Anything else is "could not load", which is what the client rendered for
-    // a failure of any kind. 404 is the common one and gets the same panel;
-    // the log is structured and records the id and status, never the token.
     const status = serverApiError(error, [404]) ? 404 : undefined;
     logError(
       JSON.stringify({

@@ -120,27 +120,22 @@ export function PropertiesPanel({
       >
         {selectedIds.size > 1 && <ArrangeSection />}
 
-        {/* ── Stroke colour ─────────────────────────────────────────────── */}
         {showProp('strokeColor') && (
           <StrokeSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* Section divider */}
         {showProp('strokeColor') && showProp('background') && (
           <div className="h-px my-2" style={{ backgroundColor: 'var(--color-panel-divider)' }} />
         )}
 
-        {/* ── Background colour ─────────────────────────────────────────── */}
         {showProp('background') && (
           <BackgroundSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* Divider when both stroke and bg are visible */}
         {showProp('strokeColor') && showProp('background') && (
           <div className="h-px" style={{ backgroundColor: 'var(--color-panel-divider)' }} />
         )}
 
-        {/* ── Font Size ───────────────────────────────────────────────── */}
         {showProp('fontSize') && (
           <>
             <div className="h-px my-2" style={{ backgroundColor: 'var(--color-panel-divider)' }} />
@@ -148,7 +143,6 @@ export function PropertiesPanel({
           </>
         )}
 
-        {/* ── Font Family ──────────────────────────────────────────────── */}
         {showProp('fontFamily') && (
           <>
             <div className="h-px my-2" style={{ backgroundColor: 'var(--color-panel-divider)' }} />
@@ -156,48 +150,38 @@ export function PropertiesPanel({
           </>
         )}
 
-        {/* ── Stroke width ──────────────────────────────────────────────── */}
         {showProp('strokeWidth') && (
           <StrokeWidthSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Stroke style ──────────────────────────────────────────────── */}
         {showProp('strokeStyle') && (
           <StrokeStyleSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Sloppiness ────────────────────────────────────────────────── */}
         {showProp('sloppiness') && (
           <SloppinessSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Edges ─────────────────────────────────────────────────────── */}
         {showProp('edges') && (
           <EdgesSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Arrow type ────────────────────────────────────────────────── */}
         {showProp('arrowType') && (
           <ArrowTypeSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Arrowheads ────────────────────────────────────────────────── */}
         {showProp('arrowheads') && (
           <ArrowheadsSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Opacity ───────────────────────────────────────────────────── */}
         {showProp('opacity') && (
           <OpacitySection selectedElement={selectedElement} updateProp={updateProp} />
         )}
 
-        {/* ── Layers ────────────────────────────────────────────────────── */}
         {showProp('layers') && <LayersSection />}
 
-        {/* ── Align ─────────────────────────────────────────────────────── */}
         {showProp('align') && selectedIds.size > 1 && <AlignSection />}
 
-        {/* ── Actions ───────────────────────────────────────────────────── */}
         {showProp('actions') && (
           <ActionsSection
             onDuplicate={onDuplicateElement}
@@ -206,7 +190,6 @@ export function PropertiesPanel({
           />
         )}
 
-        {/* ── Global export (no selection) ──────────────────────────────── */}
         {!selectedElement && <GlobalExportSection onExport={() => setShowExportModal(true)} />}
       </div>
 

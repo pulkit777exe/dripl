@@ -1,11 +1,3 @@
-/**
- * Link input normalization — pure helper for the TransformationPanel link
- * editor. Trims, drops no-op edits, clears on empty input, and prepends
- * `https://` to bare domains so pasted `example.com` just works. Unsafe
- * schemes are still stored (collaborators may fix them) but never opened
- * or exported — see `isSafeHttpUrl`.
- */
-
 export interface NormalizedLink {
   changed: boolean;
   value: string | undefined;

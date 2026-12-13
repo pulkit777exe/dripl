@@ -45,7 +45,6 @@ describe('sendServiceError', () => {
 
   it('falls back to the table default message when the caller omits it', () => {
     const { res, json } = mockRes();
-    // Narrow kind so the messages map is required: omitting it must not typecheck.
     // @ts-expect-error - deliberately omitting the message to pin the fallback
     sendServiceError(res, { kind: 'not_found' as const }, {});
     expect(json).toHaveBeenCalledWith(

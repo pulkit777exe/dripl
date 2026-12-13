@@ -20,50 +20,16 @@ export interface SpatialIndexState {
   order: Map<string, number>;
 }
 
-/**
- * Identity predicate for `RBush#remove`.
- *
- * rbush 4 changed `remove` to match by **reference**: `findItem` is
- * `items.indexOf(item)` unless an `equalsFn` is supplied. rbush 3 defaulted to
- * structural equality, so every call site here — which builds a fresh object
- * literal for the box it wants gone — silently stopped removing anything on the
- * v3 -> v4 bump, and nothing failed loudly.
- *
- * Two consequences, both invisible until the scene grows:
- *
- *   stale boxes  — a removed element's box, and the pre-move and pre-drag boxes of
- *                  a changed one, accumulate forever. Hit testing still looks
- *                  correct because it filters through `byId`, but every query
- *                  walks a tree that only ever grows.
- *   duplicates   — the `updated` loop removes the old box and then inserts the
- *                  new one. With the remove a no-op the insert is additive, so an
- *                  element ends up in the tree twice. Marquee select and culling
- *                  then see it twice. Measured: one add leaves `tree.all()`
- *                  holding 9 entries for 8 elements.
- *
- * Passing the predicate restores removal for a literal that is equal in value.
- */
 const sameSpatialItem = (a: SpatialItem, b: SpatialItem): boolean => a.id === b.id;
 
-/** Remove the box for `id` with the bounds given, matching by id rather than reference. */
 function removeBox(tree: RBush<SpatialItem>, box: Omit<SpatialItem, 'id'> & { id: string }): void {
   tree.remove(box, sameSpatialItem);
 }
 
-/**
- * Incremental RBush spatial index plus viewport culling, extracted verbatim
- * from RoughCanvas. Purely algorithmic: no DOM, no socket, no canvas.
- *
- * The index keeps a rebuild heuristic (full rebuild past 40% churn), a
- * transient-hint fast path for in-flight edits, and a scene-order map. The
- * culling result is identity-stable: the previous array is reused when the
- * ordered ID sequence is unchanged.
- */
 export function useSpatialIndex(
   elements: DriplElement[],
   viewport: Viewport
 ): { spatialIndex: SpatialIndexState; visibleElements: DriplElement[] } {
-  // ── Spatial index ──────────────────────────────────────────────────────────
   const spatialIndexRef = useRef<SpatialIndexState>({
     tree: new RBush<SpatialItem>(),
     byId: new Map<string, DriplElement>(),
@@ -89,11 +55,6 @@ export function useSpatialIndex(
         const next = currentElementsById.get(id);
         if (!previous || !next) continue;
 
-        // Re-index whenever the element changed at all, not only when the
-        // obvious geometry fields differ. `getElementBounds` also depends on
-        // `points` and `strokeWidth`, so a polyline can move in the tree while
-        // keeping the same x/y/width/height. Comparing versions is cheaper to
-        // reason about and still O(changed), which is the point of this path.
         const needsReindex = previous.version !== next.version;
         if (needsReindex) {
           const previousBounds = getElementBounds(previous);
@@ -126,10 +87,6 @@ export function useSpatialIndex(
     const updated = elements.filter(e => {
       const prevEl = prev.byId.get(e.id);
       if (!prevEl) return true;
-      // Version covers points/strokeWidth-only changes (remote deltas, undo)
-      // that keep x/y/width/height/angle identical but move the tree box.
-      // The transient path above already compares versions for the same
-      // reason; the fallback must not be lazier.
       if (prevEl.version !== e.version) return true;
       return (
         prevEl.x !== e.x ||
@@ -213,9 +170,6 @@ export function useSpatialIndex(
       }
     }
 
-    // Geometry determines tree membership, but rendering also depends on
-    // style, text, and binding fields. Keep the object payload and scene
-    // order current even when an update does not change bounds.
     const currentIndex = spatialIndexRef.current;
     currentIndex.order.clear();
     elements.forEach((element, index) => {
@@ -226,10 +180,6 @@ export function useSpatialIndex(
     return spatialIndexRef.current;
   }, [spatialChangedIds, spatialChangedIdsVersion, spatialVersion, elements]);
 
-  // The spatial index is already maintained for hit testing. Reuse its query
-  // result for rendering as well so the static layer does not walk every
-  // scene element on each frame. Keep a full-scene fallback during the first
-  // index build to avoid a blank frame.
   const visibleElementsRef = useRef<DriplElement[]>([]);
   const visibleElementsSourceRef = useRef<DriplElement[] | null>(null);
   const visibleElementsIndexRef = useRef<SpatialIndexState | null>(null);

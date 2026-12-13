@@ -1,10 +1,3 @@
-/**
- * The HTTP contract of the folder API: status codes, response envelopes, and
- * the `serviceResult` kind → status mapping.
- *
- * The authorisation cases live in `folders.authorization.test.ts`.
- */
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -30,12 +23,6 @@ const app = buildApp([{ path: '/api/folders', router: foldersRouter }]);
 
 const FOLDER_ID = 'folder-1';
 
-/**
- * `authMiddleware` refuses a token whose subject has no stored token generation,
- * so every authenticated request in this file needs the account to exist. Called
- * next to `resetFakeDb()` rather than folded into `bearer()`, so a test that wants
- * "no such account" can still say so.
- */
 function seedSessionUsers(): void {
   seedSessionUser(OWNER_ID);
   seedSessionUser(OUTSIDER_ID);
@@ -90,8 +77,6 @@ describe('GET /api/folders', () => {
 
     const response = await get(app, '/api/folders', OWNER_ID);
 
-    // This route does not use `sendError`, so it hand-rolls the envelope. The
-    // assertion pins that difference rather than normalising it away.
     expect(response.status).toBe(500);
     expect(response.body).toEqual({
       error: 'Failed to list folders',
@@ -217,7 +202,6 @@ describe('PATCH /api/folders/:id', () => {
   });
 
   it('maps a cycle to 400 CANNOT_RE_PARENT and does not re-parent', async () => {
-    // root ── child; re-parenting root under child would close the loop.
     fakeDb().seed('folder', {
       id: 'child',
       userId: OWNER_ID,
@@ -291,9 +275,6 @@ describe('DELETE /api/folders/:id', () => {
   });
 
   it('maps a too-deep hierarchy to 409 FOLDER_HIERARCHY_TOO_DEEP', async () => {
-    // A chain longer than MAX_FOLDER_DEPTH: the guard exists so a corrupt or
-    // adversarial tree cannot hold the request open indefinitely, and the
-    // answer must be 409 rather than a 500 or a partial delete.
     const { MAX_FOLDER_DEPTH } = await import('../../services/folderService');
     fakeDb().seed('folder', {
       id: 'child',
@@ -315,12 +296,9 @@ describe('DELETE /api/folders/:id', () => {
     expect(response.status).toBe(409);
     expect(response.body).toEqual({
       error: 'FOLDER_HIERARCHY_TOO_DEEP',
-      // The route overrides `sendServiceError`'s default message with a
-      // folder-specific one, so the wire text is this, not the table's.
       message: 'Folder hierarchy is too deep to delete safely',
       statusCode: 409,
     });
-    // Nothing was deleted on the way out.
     expect(rowOf(FOLDER_ID)).toBeDefined();
     expect(fakeDb().rows('file')).toHaveLength(0);
   });

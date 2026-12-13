@@ -1,23 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
-/**
- * `POST /api/share` and `POST /api/canvas/rooms` are authenticated BFF proxies:
- * they hold no credentials of their own, forward the caller's cookie/Authorization
- * to `http-server`, and are the only place a browser-supplied payload is narrowed
- * before it reaches the room/share service.
- *
- * Both files carry their own copy of `apiBaseUrl()` and `forwardedCookie()`
- * (there is no shared module for them), so each is exercised separately here: a
- * mutation in one copy is invisible to a test that only drives the other.
- */
-
 const APP_ORIGIN = 'http://localhost:3000';
 const API_ORIGIN = 'http://api.test:3002';
 
 const fetchMock = vi.fn();
 
-/** A stand-in for a `http-server` reply. */
 function upstream(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -25,12 +13,10 @@ function upstream(body: unknown, status = 200): Response {
   });
 }
 
-/** Which URLs the route asked for, in order. */
 function calledUrls(): string[] {
   return fetchMock.mock.calls.map(call => String(call[0]));
 }
 
-/** The JSON body of the single call made to `url`. */
 function bodyFor(url: string): unknown {
   const call = fetchMock.mock.calls.find(entry => String(entry[0]).includes(url));
   if (!call) throw new Error(`no fetch call matched ${url}; saw ${calledUrls().join(', ')}`);
@@ -43,7 +29,6 @@ function headersFor(url: string): Headers {
   return new Headers(call[1]?.headers as HeadersInit);
 }
 
-/** `csrf-token` values present in a forwarded `cookie` header, in order. */
 function forwardedCsrfCookies(cookieHeader: string): string[] {
   return cookieHeader
     .split(';')
@@ -117,18 +102,11 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     vi.unstubAllEnvs();
   });
 
-  /* ------------------------------------------------------------------ *
-   * POST /api/share — origin gate
-   * ------------------------------------------------------------------ */
-
   it('refuses a production share POST with no Origin and never reaches http-server', async () => {
     const response = await shareRoute.POST(shareRequest({ origin: null }));
 
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: 'Forbidden origin' });
-    // Regression: browsers always send Origin on a same-origin POST, so its
-    // absence is the signature of a non-browser CSRF POST. Passing it through
-    // would hand the service a forged, cookie-authenticated write.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -138,8 +116,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     );
 
     expect(response.status).toBe(403);
-    // Regression: the cross-origin CSRF POST. A cookie is present, so without
-    // this gate the victim's session would create a share for the attacker's page.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -150,9 +126,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     const response = await shareRoute.POST(shareRequest({ origin: APP_ORIGIN }));
 
     expect(response.status).toBe(403);
-    // Regression: an unconfigured deployment must fail closed. If a missing
-    // `NEXT_PUBLIC_APP_URL` resolved to "allow everything", the origin gate
-    // would silently vanish in exactly the deployments that forgot to set it.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -161,30 +134,14 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
       shareRequest({ origin: APP_ORIGIN, cookie: 'dripl-session=t' })
     );
 
-    // Regression: guards the gate itself. A mutation that made the origin check
-    // unconditionally refuse would still pass every refusal test above.
     expect(response.status).toBe(200);
     expect(calledUrls()).toContain(`${API_ORIGIN}/csrf-token`);
   });
-
-  /* ------------------------------------------------------------------ *
-   * POST /api/share - the non-production origin branch
-   * ------------------------------------------------------------------ */
-
-  // The origin gate has two arms, and every test above pins only the
-  // production one, because NODE_ENV is stubbed to 'production' for the whole
-  // file. The dev arm is a genuinely different predicate: outside production a
-  // *missing* Origin is allowed (a same-origin curl or a server-side call has
-  // none, and refusing it would break local development), while a *mismatched*
-  // Origin is still refused so a page on another origin cannot drive a
-  // cookie-authenticated write even in dev. Both halves are asserted, because
-  // loosening either one is a CSRF hole rather than a dev inconvenience.
 
   async function sharePostAsNodeEnv(nodeEnv: string, origin: string | null) {
     vi.stubEnv('NODE_ENV', nodeEnv);
     vi.resetModules();
     vi.stubGlobal('fetch', fetchMock);
-    // Re-import so the module reads the newly stubbed NODE_ENV.
     const route = await import('@/app/api/share/route');
     return route.POST(shareRequest({ origin }));
   }
@@ -206,10 +163,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     expect(response.status).toBe(200);
   });
 
-  /* ------------------------------------------------------------------ *
-   * POST /api/share — size and payload validation
-   * ------------------------------------------------------------------ */
-
   it('refuses a share POST whose declared content-length exceeds the 10 kB cap', async () => {
     const response = await shareRoute.POST(
       shareRequest({ headers: { 'content-length': '10001' }, body: '{"fileId":"f"}' })
@@ -217,8 +170,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: 'Payload too large' });
-    // Regression: the declared-length fast path. Losing it costs nothing
-    // functionally but silently removes the cheap rejection of a hostile length.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -229,9 +180,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: 'Payload too large' });
-    // Regression: a chunked request that omits Content-Length is exactly what
-    // the streaming reader exists for. Without the in-flight byte cap, an
-    // undeclared multi-megabyte body would be buffered before validation.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -240,8 +188,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Invalid request payload' });
-    // Regression: unparseable input must be refused at the edge rather than
-    // forwarded to the share service as a stringified non-object.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -258,15 +204,8 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'fileId and permission are required' });
-    // Regression: this Zod object is the whole narrowing boundary for the share
-    // service. A dropped `.max(8760)` or a widened `permission` enum would let a
-    // caller mint a permanent or write-capable link the product never offers.
     expect(fetchMock).not.toHaveBeenCalled();
   });
-
-  /* ------------------------------------------------------------------ *
-   * POST /api/share — CSRF bootstrap and upstream failure modes
-   * ------------------------------------------------------------------ */
 
   it('answers 503 and skips the share call when the CSRF bootstrap itself fails', async () => {
     fetchMock.mockImplementation(async (url: string) =>
@@ -277,9 +216,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: 'Unable to initialize security token' });
-    // Regression: a 2xx-shaped failure here must not fall through to the share
-    // call. It would send an empty `x-csrf-token`, i.e. a write the service can
-    // only reject — while the caller sees a confusing 4xx instead of a 503.
     expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`]);
   });
 
@@ -292,9 +228,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: 'Unable to initialize security token' });
-    // Regression: `!csrfResponse.ok` alone is not enough — a 200 carrying
-    // `{ token: '' }` must be treated as a failed bootstrap, or the share call
-    // goes out with an empty double-submit token.
     expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`]);
   });
 
@@ -308,14 +241,7 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: 'Share service unavailable' });
-    // Regression: a transport failure has to surface as 503. Left to propagate,
-    // the client sees a 500 and the operator sees an unhandled rejection in the
-    // BFF rather than a dependency outage.
   });
-
-  /* ------------------------------------------------------------------ *
-   * POST /api/share — what is forwarded (negative space)
-   * ------------------------------------------------------------------ */
 
   it('forwards only permission and expiresInHours, never the caller-supplied id or extra fields', async () => {
     await shareRoute.POST(
@@ -333,10 +259,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     );
 
     expect(bodyFor('/share')).toEqual({ permission: 'edit', expiresInHours: 24 });
-    // Regression: the module's stated contract is that it forwards the
-    // authenticated request and "never accepts scene content or names". Extra
-    // body keys reaching `POST /files/:id/share` are pass-through of caller
-    // input into the durable share record.
   });
 
   it('omits expiresInHours entirely when the caller did not send one', async () => {
@@ -347,9 +269,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
       })
     );
 
-    // Regression: `expiresInHours: undefined` collapses out of `JSON.stringify`,
-    // so the key must be absent — not present-and-null, which the service would
-    // read as "expires at the epoch".
     expect(bodyFor('/share')).toEqual({ permission: 'view' });
     expect(Object.keys(bodyFor('/share') as object)).not.toContain('expiresInHours');
   });
@@ -363,9 +282,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     );
 
     const [shareUrl] = calledUrls().filter(url => url.includes('/files/'));
-    // Regression: `fileId` is caller-supplied and unvalidated for path syntax
-    // (only length and non-emptiness are checked). Without encoding, `../`
-    // segments would re-target the request at a different `http-server` route.
     expect(shareUrl).toBe(`${API_ORIGIN}/api/files/..%2F..%2Fadmin%2Fother-user-file/share`);
   });
 
@@ -377,9 +293,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     );
 
     const forwarded = headersFor('/files/');
-    // Regression: the double-submit check compares the header against the
-    // cookie. Forwarding both a stale and the issued token would let a caller
-    // pin whichever value the service reads first, defeating the CSRF binding.
     expect(forwardedCsrfCookies(forwarded.get('cookie') ?? '')).toEqual(['issued-csrf']);
     expect(forwarded.get('x-csrf-token')).toBe('issued-csrf');
     expect(forwarded.get('cookie')).toContain('other=keep-me');
@@ -394,9 +307,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     const response = await shareRoute.POST(shareRequest({ cookie: 'dripl-session=t' }));
 
-    // Regression: the proxy forwards `response.status` verbatim. Replacing it
-    // with a fixed status would turn "you may not share this file" into an
-    // indistinguishable server error for the client.
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: 'Forbidden origin' });
   });
@@ -409,9 +319,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     const response = await shareRoute.POST(shareRequest({ cookie: 'dripl-session=t' }));
 
-    // Regression: the `.catch(() => ({}))` fallback exists so an HTML error page
-    // from a proxy does not throw. It must not also lose the status — a caller
-    // cannot distinguish "share service is down" from "share was created".
     expect(response.status).toBe(502);
     expect(await response.json()).toEqual({});
   });
@@ -426,8 +333,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     vi.stubEnv('HTTP_SERVER_URL', undefined);
     vi.stubEnv('API_SERVER_URL', 'http://from-api-server.test:3002/api');
     await shareRoute.POST(shareRequest({ cookie: 'dripl-session=t' }));
-    // Existing deployments may still carry the old name. It remains a fallback,
-    // and a base ending in `/api` must not become `/api/api`.
     expect(calledUrls()).toContain('http://from-api-server.test:3002/csrf-token');
     expect(calledUrls().some(url => url.includes('/api/api'))).toBe(false);
   });
@@ -437,30 +342,17 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     const csrfHeaders = headersFor('/csrf-token');
     const shareHeaders = headersFor('/files/');
-    // Regression: with no credential at all the CSRF bootstrap must go out bare.
-    // Emitting `cookie: ''` or `authorization: ''` instead changes what
-    // `http-server` sees from "anonymous" to "malformed credential".
     expect(csrfHeaders.get('cookie')).toBeNull();
     expect(csrfHeaders.get('authorization')).toBeNull();
     expect(shareHeaders.get('authorization')).toBeNull();
-    // Regression: with no existing cookie, the issued token must be the whole
-    // header value. A stray leading `; ` here is what a naive concatenation
-    // produces and some cookie parsers reject.
     expect(shareHeaders.get('cookie')).toBe('csrf-token=issued-csrf');
   });
-
-  /* ------------------------------------------------------------------ *
-   * POST /api/canvas/rooms
-   * ------------------------------------------------------------------ */
 
   it('refuses a rooms POST with no Origin at all', async () => {
     const response = await roomsRoute.POST(roomsRequest({ origin: null }));
 
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: 'Forbidden origin' });
-    // Regression: `hasAllowedOrigin` deliberately requires *presence*, unlike
-    // the share route's dev-mode leniency. If this route ever went back to
-    // treating a missing Origin as acceptable, a non-browser CSRF POST through.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -468,7 +360,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     const response = await roomsRoute.POST(roomsRequest({ origin: 'https://attacker.example' }));
 
     expect(response.status).toBe(403);
-    // Regression: cross-origin room creation billed to the victim's session.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -479,8 +370,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: 'Canvas content too large.' });
-    // Regression: the declared-length fast path, which keeps a hostile
-    // Content-Length from being streamed in full before the cap is noticed.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -491,9 +380,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(413);
     expect(await response.json()).toEqual({ error: 'Canvas content too large.' });
-    // Regression: the in-flight byte cap is the only thing bounding an
-    // undeclared chunked body. Remove it and a 2 MB room body is buffered in
-    // full before anything decides it is too big.
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -502,8 +388,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Invalid canvas payload.' });
-    // Regression: a garbage body must not reach the room service as an empty
-    // scene, which would look like a successful "created an empty room".
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -516,9 +400,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     const response = await roomsRoute.POST(roomsRequest({ body }));
 
     expect(response.status).toBe(200);
-    // Regression: `content` is written to the durable scene column. Forwarding a
-    // number or an object instead of `'[]'` would store a non-array in the
-    // canvas JSON and break every reader downstream of it.
     expect(bodyFor('/rooms')).toEqual({ content: '[]' });
   });
 
@@ -562,10 +443,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     const response = await roomsRoute.POST(roomsRequest());
 
-    // Regression: the 401 pass-through is a separate branch from the CSRF 503
-    // and from the `!response.ok` passthrough. Collapsing them would tell a
-    // signed-out caller that the service is broken, which is the one distinction
-    // that makes them retry the right thing.
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'Unauthorized' });
   });
@@ -579,9 +456,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     const response = await roomsRoute.POST(roomsRequest());
 
-    // Regression: an upstream 429 must reach the client as 429 with its
-    // Retry-After semantics intact, not be rewritten into the generic
-    // 'Unable to create room.' 200-adjacent answer.
     expect(response.status).toBe(429);
     expect(await response.json()).toEqual({ error: 'Unable to create room.' });
   });
@@ -597,8 +471,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'Invalid room response.' });
-    // Regression: without this guard the client receives `{roomId: undefined}`
-    // with a 200 and stores a broken room id. The failure has to be loud.
   });
 
   it('answers 500 when the room service is unreachable', async () => {
@@ -609,8 +481,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     const response = await roomsRoute.POST(roomsRequest());
 
-    // Regression: the broad catch exists precisely so a transport failure does
-    // not escape as an unhandled rejection from the route handler.
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: 'Unable to create room.' });
   });
@@ -627,10 +497,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     );
     const tokenMissing = await roomsRoute.POST(roomsRequest());
 
-    // Regression: the rooms route had no coverage of either CSRF failure. Both
-    // must be 503 *before* `POST /rooms`, and the two must not be confused with
-    // the downstream 401/500 answers — a caller cannot otherwise tell "this
-    // deployment is broken" from "your session expired".
     expect(bootstrapFailed.status).toBe(503);
     expect(tokenMissing.status).toBe(503);
     expect(await bootstrapFailed.json()).toEqual({ error: 'Unable to initialize security token' });
@@ -646,8 +512,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ roomId: 'room-7' });
     expect(bodyFor('/rooms')).toEqual({ content: '[{"id":"e1"}]' });
-    // Regression: the caller's credential has to survive the hop, or every
-    // authenticated room creation would be refused downstream.
     expect(headersFor('/rooms').get('cookie')).toContain('csrf-token=issued-csrf');
     expect(calledUrls()).toEqual([`${API_ORIGIN}/csrf-token`, `${API_ORIGIN}/api/rooms`]);
   });
@@ -664,10 +528,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
     expect(await response.json()).toEqual({ roomId: 'room-9' });
   });
 
-  /* ------------------------------------------------------------------ *
-   * GET /api/share/[token] — public read side of the same surface
-   * ------------------------------------------------------------------ */
-
   it('serves a share read with no-store and the upstream payload', async () => {
     const response = await shareByTokenRoute.GET(
       new Request('http://localhost:3000/api/share/t1'),
@@ -678,9 +538,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ token: 'share-token-1' });
-    // Regression: a share payload is private scene content. Without `no-store` an
-    // intermediary or the browser disk cache can retain it after the link is
-    // revoked.
     expect(response.headers.get('Cache-Control')).toBe('no-store');
   });
 
@@ -694,9 +551,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
       }
     );
 
-    // Regression: the read path forwards `response.status` verbatim. A rewritten
-    // status would make a revoked link indistinguishable from a transient error,
-    // and the client would keep retrying a share that will never resolve.
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: 'Not found' });
   });
@@ -713,8 +567,6 @@ describe('BFF proxy routes: /api/share and /api/canvas/rooms', () => {
       }
     );
 
-    // Regression: the catch is what keeps an http-server outage from surfacing
-    // as an unhandled rejection in the share page's server render.
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({ error: 'Share service unavailable' });
   });

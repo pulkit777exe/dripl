@@ -1,16 +1,3 @@
-/**
- * Local, throwaway infrastructure for the ADR-002 proofs.
- *
- * Both proof scripts need the same three things: a real Redis, a real
- * Postgres with the schema applied, and the shim that lets `@upstash/redis`
- * (REST-only) talk to that Redis. They live in containers named with a
- * `dripl-proof-` prefix so they cannot collide with, or be mistaken for, any
- * other local database.
- *
- * Nothing here touches a production resource. In particular the repo `.env`
- * holds real Upstash credentials and a remote Neon `DATABASE_URL`; the proof
- * scripts always override both.
- */
 import { execFileSync } from 'node:child_process';
 
 export const REDIS_CONTAINER = 'dripl-proof-redis';
@@ -85,7 +72,6 @@ export async function ensurePostgres() {
     40_000,
     'postgres'
   );
-  // Apply migrations only when the schema is absent, so a rerun is fast.
   const hasTable = await (async () => {
     try {
       return (
@@ -118,12 +104,6 @@ export function psql(sql) {
   return docker(['exec', PG_CONTAINER, 'psql', '-U', 'proof', '-d', 'dripl', '-tAc', sql]);
 }
 
-/**
- * Kill ws-servers left behind by an earlier aborted proof run. The port arrives
- * through the environment rather than argv, so the match has to read
- * `/proc/<pid>/environ`; scoping it to this app's entrypoint and these ports is
- * what keeps it from touching anything else on the machine.
- */
 export async function killStaleWsServers(ports, entrypoint = 'src/index.ts') {
   const { readdirSync, readFileSync } = await import('node:fs');
   const killed = [];
@@ -135,7 +115,7 @@ export async function killStaleWsServers(ports, entrypoint = 'src/index.ts') {
       argv = readFileSync(`/proc/${entry}/cmdline`, 'utf8').split('\0').join(' ');
       environ = readFileSync(`/proc/${entry}/environ`, 'utf8');
     } catch {
-      continue; // exited between readdir and read
+      continue;
     }
     if (!argv.includes(entrypoint)) continue;
     if (!ports.some(port => new RegExp(`\\bWS_PORT=${port}\\b`).test(environ))) continue;

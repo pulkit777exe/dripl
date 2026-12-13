@@ -102,11 +102,6 @@ export function FileBrowser({
         setDeleteAnimState('closed');
         setLocalDeleteId(null);
         closingRef.current = false;
-        // Release the open-latch and clear the id once the modal is fully
-        // closed. `setDeleteConfirmId` is only ever called with a file id, so
-        // the effect's `!deleteConfirmId` release branch was unreachable and
-        // the latch stayed set for the life of the page — which made Delete
-        // work exactly once per mount and silently do nothing after that.
         prevDeleteRef.current = null;
         setDeleteConfirmId(null);
       }, ms);
@@ -114,9 +109,6 @@ export function FileBrowser({
     }
   }, [deleteAnimState]);
 
-  // Both mutation props are optional and every call site uses `?.`, so a row
-  // whose handler was not supplied would show a menu whose items are
-  // guaranteed no-ops. Gate each control on the handler that actually backs it.
   const canRenameFile = onRenameFile !== undefined;
   const canDeleteFile = onDeleteFile !== undefined;
   const hasFileActions = canRenameFile || canDeleteFile;
@@ -244,11 +236,7 @@ export function FileBrowser({
                     src={file.preview}
                     alt={file.name}
                     fill
-                    // The grid tiles are 1/2 to 1/6 of the viewport width
-                    // depending on the breakpoint.
                     sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
-                    // Thumbnails are inline data URLs, which the image optimizer
-                    // cannot fetch; the browser decodes them directly instead.
                     unoptimized
                     className="w-full h-full object-cover"
                   />
@@ -349,8 +337,6 @@ export function FileBrowser({
                         alt={file.name}
                         fill
                         sizes="36px"
-                        // Thumbnails are inline data URLs, which the image
-                        // optimizer cannot fetch.
                         unoptimized
                         className="w-full h-full object-cover"
                       />

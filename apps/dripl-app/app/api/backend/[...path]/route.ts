@@ -24,8 +24,6 @@ function error(status: number, message: string): NextResponse {
 
 async function proxy(request: NextRequest, context: Context): Promise<Response> {
   const { path: segments } = await context.params;
-  // Match segments before building a URL. Encoded separators or dot segments
-  // must never turn into a different upstream route during URL normalization.
   if (segments.some(segment => !/^[\w-]+$/.test(segment))) return error(404, 'Not found');
 
   const path = segments.join('/');

@@ -1,7 +1,6 @@
 import type { DriplElement } from '@dripl/common';
 import type { CanvasSlice } from './types';
 
-/** Read-only ID view over one ordered scene snapshot. */
 class SceneElementIndex implements ReadonlyMap<string, DriplElement> {
   readonly [Symbol.toStringTag] = 'SceneElementIndex';
   readonly #positions: ReadonlyMap<string, number>;
@@ -79,10 +78,7 @@ export function initialSceneState() {
   return { elements, elementsById: new SceneElementIndex(elements) };
 }
 
-/** Publish a coherent scene and spatial revision in the caller's Zustand write. */
 export function sceneChange(state: CanvasSlice, elements: DriplElement[], changedIds?: string[]) {
-  // Only in-place element substitutions can reuse the ID positions and supply
-  // partial spatial hints. Insertions, removals and reorders rebuild the index.
   const currentIndex = state.elementsById;
   const sameOrder =
     changedIds && currentIndex instanceof SceneElementIndex ? currentIndex : undefined;

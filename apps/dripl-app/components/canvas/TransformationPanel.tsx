@@ -19,13 +19,10 @@ export function TransformationPanel({
   onDeleteElement,
   onDuplicateElement,
 }: TransformationPanelProps) {
-  // Link draft (keyed by element id so switching selection discards it).
-  // Declared before the early return to keep hook order stable.
   const [linkDraft, setLinkDraft] = useState<{ id: string; value: string } | null>(null);
 
   if (!selectedElement) return null;
 
-  // Link draft commits on blur/Enter so typing doesn't spam history.
   const committedLink = selectedElement.link ?? '';
 
   const updateProperty = <K extends keyof DriplElement>(key: K, value: DriplElement[K]) => {
@@ -206,8 +203,6 @@ export function TransformationPanel({
               <>
                 <button
                   onClick={() => {
-                    // Prefer the committed link, but fall back to a safe
-                    // draft (blur commits first, so this covers the race).
                     const candidate = linkIsSafe && linkValue !== '' ? linkValue : committedLink;
                     if (isSafeHttpUrl(candidate)) {
                       window.open(candidate, '_blank', 'noopener,noreferrer');

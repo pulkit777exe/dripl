@@ -73,11 +73,6 @@ filesRouter.get(
         cursor,
       });
 
-      // Stable pagination shape: `total` and `page` are always populated —
-      // `cursor` is the primary forward-paging mechanism and `total`/`page`
-      // are informational passthrough for the existing offset UI. (A previous
-      // revision stripped them in cursor mode, so the same endpoint answered
-      // two shapes; that is what this pins against.)
       const stableBody = {
         files: result.files,
         total: result.total,
@@ -120,8 +115,6 @@ filesRouter.get(
         cursor,
       });
 
-      // Same stable-shape rule as `GET /` above: `total`/`page` always
-      // populated, `nextCursor` null when the page is not full.
       res.json({
         files: result.files,
         total: result.total,
@@ -148,10 +141,6 @@ filesRouter.post(
     handler: async ({ userId, body, res }) => {
       const payload = body;
 
-      // Serialized once: the string both measures the payload (413 guard
-      // below) and travels to the service, which validates and stores from
-      // it directly instead of re-serializing. Same bytes measured and
-      // stored, so the guard cannot disagree with what is written.
       const contentString =
         payload.content !== undefined ? JSON.stringify(payload.content) : undefined;
 
@@ -177,9 +166,6 @@ filesRouter.post(
       });
 
       if (result && 'kind' in result && result.kind === 'quota_exceeded') {
-        // The quota message embeds the live limit from the service result —
-        // the only kind carrying a payload. Handled inline because the
-        // `errors` map is static; the remaining kinds delegate to it below.
         sendServiceError(res, result, {
           quota_exceeded: `Free plan limit reached (${result.limit} canvases). Delete one or upgrade to Premium.`,
         });
@@ -240,8 +226,6 @@ filesRouter.patch(
 
       const payload = body;
 
-      // Serialized once (see POST / above): the same string feeds the 413
-      // guard and the service, which validates and stores from it directly.
       const contentString =
         payload.content !== undefined ? JSON.stringify(payload.content) : undefined;
 
@@ -310,9 +294,6 @@ filesRouter.post(
   '/:id/share',
   defineRoute({
     auth: 'required',
-    // Parsed manually inside the handler (`req.body ?? {}`) rather than via
-    // `body:` so an absent JSON body keeps its historical 201-with-defaults
-    // instead of a 400. The 400 below replicates the invalidBody envelope.
     errors: {
       invalid_scene: 'Invalid scene content',
       conflict: 'Share changed while creating; retry',

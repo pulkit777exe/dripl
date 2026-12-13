@@ -17,7 +17,6 @@ interface Collaborator {
 interface ShareModalProps {
   isOpen: boolean;
   onClose: () => void;
-  /** An empty file ID uses the local canvas snapshot flow. */
   fileId: string;
   canRevokeShare?: boolean;
   createSnapshotLink?: () => Promise<string>;

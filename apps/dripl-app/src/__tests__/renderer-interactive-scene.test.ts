@@ -10,17 +10,6 @@ import {
 } from './helpers/canvas-recorder';
 import { bareElement, linear } from './helpers/elements';
 
-/**
- * `renderer/interactiveScene.ts` is the composer: it owns canvas clearing, the
- * world/screen transform split, viewport culling, and the draw ORDER of every
- * other renderer module. The order is the part nothing else pins, so most of
- * these tests are about sequence rather than membership.
- *
- * The recorder tags every op with the index of the last `setTransform`, which
- * is what makes "clear pass", "world pass" and "screen pass" separately
- * observable: 1 = clear, 2 = world, 3 = screen.
- */
-
 const viewport = (overrides: Partial<SceneViewport> = {}): SceneViewport => ({
   x: 0,
   y: 0,
@@ -38,13 +27,6 @@ function signature(rec: RecordingContext): string[] {
   return rec.ops.map(op => `${op.method}(${op.args.join(',')})`);
 }
 
-/**
- * A rectangle with roughness 0.
- *
- * The default roughness is 1, which makes `strokeCurrentPath` draw three offset
- * copies. Tests here care about WHICH elements were drawn, not how many passes
- * each one needed, so the extra passes are pinned away.
- */
 function solid(id: string, overrides: Record<string, unknown> = {}): DriplElement {
   return bareElement(id, { roughness: 0, ...overrides });
 }
@@ -54,7 +36,6 @@ beforeEach(() => {
   rec = createRecordingContext({ defaultCharWidth: 5 });
 });
 
-/** Render with the given options into the shared recorder. */
 function render(options: Partial<RenderSceneOptions> = {}): RecordingContext {
   renderInteractiveScene({
     ctx: rec.ctx,
@@ -67,7 +48,6 @@ function render(options: Partial<RenderSceneOptions> = {}): RecordingContext {
   return rec;
 }
 
-/** Number of committed elements drawn, by counting `ctx.rect` bodies. */
 const bodiesDrawn = (r: RecordingContext): number => r.countOf('rect');
 
 describe('clear pass', () => {
@@ -158,8 +138,6 @@ describe('draw order', () => {
       ],
     });
 
-    // Phases are assigned by setTransform, so they are monotonic in the log.
-    // Phase 0 covers the save that opens the clear pass, before its transform.
     const phases = rec.ops.map(op => op.phase);
     expect(phases).toEqual([...phases].sort((a, b) => a - b));
     expect(new Set(phases)).toEqual(new Set([0, 1, 2, 3]));
@@ -168,15 +146,10 @@ describe('draw order', () => {
     const screen = inPass(rec, 3).map(op => op.method);
     const first = (ops: string[], name: string) => ops.indexOf(name);
 
-    // World pass: grid dots before element bodies.
     expect(first(world, 'arc')).toBeLessThan(first(world, 'rect'));
-    // ...and it opens with save + world transform and closes by handing off.
-    // The save that opens the world pass is still in the clear pass's phase;
-    // phase 2 begins at the world setTransform itself.
     expect(world.slice(0, 1)).toEqual(['setTransform']);
     expect(world.slice(-2)).toEqual(['restore', 'save']);
 
-    // Screen pass: marquee fill, then the selection frame, then cursor chips.
     expect(screen.slice(0, 2)).toEqual(['setTransform', 'save']);
     expect(first(screen, 'fillRect')).toBeLessThan(first(screen, 'strokeRect'));
     expect(first(screen, 'strokeRect')).toBeLessThan(first(screen, 'roundRect'));
@@ -219,15 +192,12 @@ describe('draw order', () => {
   });
 
   it('clips a draft created inside a frame to the frame rect', () => {
-    // Full containment is the grouping rule, so the preview clips exactly
-    // when the commit would join the frame.
     render({
       elements: [solid('frame', { type: 'frame', x: 100, y: 100, width: 200, height: 200 })],
       draftElement: solid('draft', { x: 150, y: 150, width: 10, height: 10 }),
     });
     expect(rec.countOf('clip')).toBe(1);
     expect(rec.argLists('rect')).toContainEqual([100, 100, 200, 200]);
-    // The draft itself still draws (the clip rect is the other `rect` call).
     expect(rec.argLists('rect')).toContainEqual([150, 150, 10, 10]);
   });
 
@@ -258,7 +228,6 @@ describe('draw order', () => {
 });
 
 describe('viewport culling', () => {
-  // Viewport 800x600 at zoom 1 with no pan -> world 0..800 x 0..600 visible.
   const at = (x: number, y: number) => solid(`e${x}_${y}`, { x, y, width: 10, height: 10 });
 
   it('draws an element inside the visible world rect', () => {
@@ -272,8 +241,6 @@ describe('viewport culling', () => {
   });
 
   it('drops an element beyond the 20px cull margin past the right and bottom edges', () => {
-    // The padded visible window is -20..820 x -20..620, so 830/630 is outside it
-    // while 810/610 would still be drawn.
     render({ elements: [at(810, 610)] });
     expect(bodiesDrawn(rec)).toBe(1);
     rec.reset();
@@ -287,8 +254,6 @@ describe('viewport culling', () => {
   });
 
   it('follows the pan: a positive viewport.x reveals negative world coordinates', () => {
-    // The world window is [-viewport.x / zoom, -viewport.x / zoom + w / zoom],
-    // so panning right (positive x) shows the world to the LEFT of the origin.
     render({ elements: [at(-100, 100)], viewport: viewport({ x: 100, y: 0 }) });
     expect(bodiesDrawn(rec)).toBe(1);
     rec.reset();
@@ -305,12 +270,10 @@ describe('viewport culling', () => {
     expect(bodiesDrawn(rec)).toBe(1);
     rec.reset();
     render({ elements: [element], viewport: viewport({ zoom: 4 }) });
-    // At zoom 4 the visible world width is 800/4 = 200, so x=700 is off-screen.
     expect(bodiesDrawn(rec)).toBe(0);
   });
 
   it('keeps a 20px margin beyond the viewport so a shape cannot pop in at the edge', () => {
-    // Element right edge at exactly worldLeft + 20 is still drawn.
     render({ elements: [at(-30, 100)] });
     expect(bodiesDrawn(rec)).toBe(1);
     rec.reset();
@@ -324,18 +287,14 @@ describe('viewport culling', () => {
   });
 
   it('culls on element bounds, so a rotated element is judged by its hull', () => {
-    // A 10x10 square rotated a half turn about its centre still spans -5..5,
-    // well inside the viewport, so it is drawn.
     render({ elements: [solid('r', { x: 5, y: 5, width: 10, height: 10, angle: Math.PI })] });
     expect(bodiesDrawn(rec)).toBe(1);
-    // Rotated a quarter turn its hull is 14.14 wide, still inside.
     rec.reset();
     render({ elements: [solid('r', { x: 5, y: 5, width: 10, height: 10, angle: Math.PI / 4 })] });
     expect(bodiesDrawn(rec)).toBe(1);
   });
 
   it('culls an off-screen element only when its whole hull is off-screen', () => {
-    // Hull reaches x=795 after the half turn, inside the 800px viewport.
     render({
       elements: [solid('r', { x: 790, y: 300, width: 10, height: 10, angle: Math.PI / 2 })],
     });
@@ -377,8 +336,6 @@ describe('renderCommittedElements', () => {
 
 describe('overlay index contract', () => {
   it('frames a selected element that was culled out of the element pass', () => {
-    // The overlay index is built from the wanted ids, not from the visible
-    // elements, so a selection outside the viewport still gets a frame.
     const offscreen = solid('far', { x: 5000, y: 5000, width: 100, height: 100 });
     const near = solid('near', { x: 0, y: 0, width: 10, height: 10 });
     render({
@@ -439,7 +396,6 @@ describe('overlay index contract', () => {
       elements: [solid('a', { x: 0, y: 0, width: 10, height: 10 })],
       selectedIds: new Set(['a', 'ghost']),
     });
-    // One resolvable element is not enough for a multi-selection frame.
     expect(rec.countOf('strokeRect')).toBe(0);
   });
 
@@ -530,9 +486,6 @@ describe('frame-level invariants', () => {
             canvasHeight: 300,
             elements,
             selectedIds: new Set(elements.slice(0, 2).map(e => e.id)),
-            // The grid is left off here because it is O((w/zoom/gridSize)^2)
-            // drawing calls and has its own finiteness property in
-            // renderer-overlays; a second one only buys a slower suite.
             eraserPath: [
               { x: 0, y: 0 },
               { x: 10, y: 10 },
@@ -551,18 +504,6 @@ describe('frame-level invariants', () => {
     );
   });
 
-  /**
-   * The ops a single element contributes to the world pass.
-   *
-   * A frame's log has a fixed shape:
-   *   0..3  save, identity setTransform, clearRect, restore      (clear pass)
-   *   4..5  save, world setTransform                             (world pass)
-   *   6..n  one save/restore block per drawn element             <- the part
-   *   n..   restore, save, screen setTransform, restore          (screen pass)
-   * Stripping the fixed 6 ops at the front and 4 at the back leaves exactly
-   * the element's own drawing, which must be identical whether or not siblings
-   * exist.
-   */
   const FRAME_HEAD = 6;
   const FRAME_TAIL = 4;
 
@@ -598,8 +539,6 @@ describe('frame-level invariants', () => {
 
     const expected = elements.flatMap(contributionOf);
     expect(signature(whole).slice(FRAME_HEAD, FRAME_HEAD + expected.length)).toEqual(expected);
-    // ...and nothing extra: the whole frame is exactly the three contributions
-    // between the fixed prologue and epilogue.
     expect(signature(whole)).toHaveLength(FRAME_HEAD + expected.length + FRAME_TAIL);
   });
 
@@ -615,8 +554,6 @@ describe('frame-level invariants', () => {
       localUserId: 'me',
       renderCommittedElements: true,
     });
-    // Two committed bodies; the lock dim uses fillRect and the selection frame
-    // uses strokeRect, so neither can be mistaken for a body.
     expect(bodiesDrawn(rec)).toBe(2);
     expect(rec.countOf('strokeRect')).toBe(1);
   });

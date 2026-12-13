@@ -1,12 +1,3 @@
-/**
- * Pinch-zoom geometry — pure helpers extracted from `useCanvasPointerEvents`.
- *
- * Both the two-finger setup (pointerdown) and the zoom-apply step
- * (pointermove) shared the same distance/midpoint math inline; the hook
- * keeps gesture state + store writes while everything closed-form lives
- * here, unit-tested.
- */
-
 import { DEFAULT_ZOOM_SETTINGS } from '@/utils/zoomUtils';
 
 export interface PinchPoint {
@@ -14,7 +5,6 @@ export interface PinchPoint {
   y: number;
 }
 
-/** Finger separation in px, floored at 1 to keep the zoom ratio finite. */
 export function pinchDistance(a: PinchPoint, b: PinchPoint): number {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -32,12 +22,6 @@ export interface PinchStart {
   distance: number;
 }
 
-/**
- * Zoom transform that keeps the world point under the gesture midpoint
- * fixed: anchor the start midpoint in world space, scale around it, then
- * re-anchor under the current midpoint. Zoom clamps to the shared
- * DEFAULT_ZOOM_SETTINGS, like every other zoom path.
- */
 export function pinchZoomTransform(
   start: PinchStart,
   currentMid: PinchPoint,

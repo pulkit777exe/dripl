@@ -3,7 +3,6 @@
 import { useCanvasStore } from '@/lib/store';
 import { ARRANGE_BUTTON_CLASS, SectionLabel } from './PanelPrimitives';
 
-/** Multi-selection arrange grid (shown when more than one element is selected). */
 export function ArrangeSection() {
   const alignElements = useCanvasStore(s => s.alignElements);
   const distributeElements = useCanvasStore(s => s.distributeElements);

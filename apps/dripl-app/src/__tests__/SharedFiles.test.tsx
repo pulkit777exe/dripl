@@ -4,18 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SharedFiles, type SharedFilesInitialData } from '@/components/dashboard/SharedFiles';
 import type { apiClient, SharedFileSummary } from '@/lib/api';
 
-/**
- * `SharedFiles` is the Collections list. It behaves like the dashboard list —
- * seeded page one, debounced search, absorbed mutation failures — with one
- * addition that is the whole reason it is a separate component: the API scopes
- * `PATCH`/`DELETE /files/:id` to the owner and answers 404 otherwise, so the
- * ownership gate (`ownedFileIds`) is the only thing standing between the row
- * menu and a menu item that silently does nothing.
- *
- * `FileBrowser` is real here too: "the row is still there" is only observable
- * in the rendered list.
- */
-
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 const auth = vi.hoisted(() => ({
   user: { id: 'me', email: 'me@example.com', name: 'Me', image: null } as {
@@ -36,9 +24,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => router }));
 vi.mock('@/app/context/AuthContext', () => ({ useAuth: () => ({ user: auth.user }) }));
 vi.mock('@/lib/api', () => ({ apiClient: api }));
 
-/** A canvas owned by somebody else — the normal case on this page. */
 const THEIRS = 'file-theirs';
-/** The degenerate case the ownership gate has to let through: shared back to me. */
 const MINE = 'file-mine';
 
 function sharedFile(id: string, name: string, userId: string | null): SharedFileSummary {
@@ -134,11 +120,6 @@ beforeEach(() => {
 });
 
 describe('SharedFiles — seeding', () => {
-  /**
-   * Regression: the search effect used to depend on `user`, so it fired once for
-   * "the user arrived" and again for "the user typed" — two identical
-   * `/files/shared` calls per visit. `seededRef` is the deleted first one.
-   */
   it('never re-requests the page the server already rendered', async () => {
     renderShared();
 
@@ -157,13 +138,6 @@ describe('SharedFiles — seeding', () => {
 });
 
 describe('SharedFiles — ownership gate', () => {
-  /**
-   * Regression: this is the gate the whole page exists to apply. The API scopes
-   * `DELETE /files/:id` to the owner, so without `ownedFileIds.has(id)` the row
-   * menu deletes the row locally, the request 404s, and the user is told the
-   * canvas is gone while it is still on the server and still on screen for
-   * everyone else.
-   */
   it('refuses to delete somebody else’s canvas and keeps the row', async () => {
     api.deleteFile.mockResolvedValue(undefined);
     renderShared();
@@ -176,11 +150,6 @@ describe('SharedFiles — ownership gate', () => {
     expect(screen.getByText('(2)')).toBeInTheDocument();
   });
 
-  /**
-   * Regression: the same gate guards rename. Unguarded, a rename on someone
-   * else's row 404s, and without the local-write-after-await ordering the tile
-   * would keep a name the server never accepted.
-   */
   it('refuses to rename somebody else’s canvas', async () => {
     api.updateFile.mockResolvedValue({ file: fileOf(THEIRS) });
     renderShared();
@@ -193,11 +162,6 @@ describe('SharedFiles — ownership gate', () => {
     expect(row('Their canvas')).toBeInTheDocument();
   });
 
-  /**
-   * Regression: the degenerate case the gate exists to preserve — a canvas
-   * shared back to its owner. An ownership check written as "not mine" or keyed
-   * on `sharedBy.id` instead of `userId` locks the owner out of their own file.
-   */
   it('allows a canvas shared back to its owner to be deleted', async () => {
     api.deleteFile.mockResolvedValue(undefined);
     renderShared();
@@ -209,12 +173,6 @@ describe('SharedFiles — ownership gate', () => {
     expect(screen.getByText('(1)')).toBeInTheDocument();
   });
 
-  /**
-   * Regression: a row whose `userId` is `null` (a legacy/deleted owner) is not
-   * owned by anybody, so it must not be deletable. `file.userId &&` is what
-   * keeps a null id out of the owned set — `null === user.id` cannot happen, but
-   * a falsy-check-free `===` on a null id is one refactor away from trouble.
-   */
   it('treats a canvas with no owner as unowned', async () => {
     api.deleteFile.mockResolvedValue(undefined);
     renderShared({ files: [sharedFile('orphan', 'Orphan canvas', null)], total: 1 });
@@ -225,11 +183,6 @@ describe('SharedFiles — ownership gate', () => {
     expect(row('Orphan canvas')).toBeInTheDocument();
   });
 
-  /**
-   * Regression: with no signed-in user there is nothing to own, so every row is
-   * read-only and the page degrades to a browsable list instead of offering
-   * destructive actions that all 404.
-   */
   it('offers no mutations at all while signed out', async () => {
     auth.user = null;
     api.deleteFile.mockResolvedValue(undefined);
@@ -254,7 +207,6 @@ function fileOf(id: string) {
 }
 
 describe('SharedFiles — search', () => {
-  /** Regression: the query is debounced, trimmed, and scoped to page one. */
   it('sends the trimmed term against page one once the debounce elapses', async () => {
     renderShared();
 
@@ -271,10 +223,6 @@ describe('SharedFiles — search', () => {
     });
   });
 
-  /**
-   * Regression: a whitespace-only query means "no filter", not a literal
-   * whitespace filter that matches nothing.
-   */
   it('treats a whitespace-only query as no filter', async () => {
     renderShared();
 
@@ -288,13 +236,6 @@ describe('SharedFiles — search', () => {
     });
   });
 
-  /**
-   * Regression: `setActionError(null)` at the top of the search effect. Without
-   * it, a banner left over from a refused delete or rename survives every
-   * subsequent search and keeps claiming a failure the user has moved on from.
-   * This is the one behaviour where `SharedFiles` and `DashboardFiles`
-   * deliberately differ.
-   */
   it('clears a stale failure banner as soon as a search is typed', async () => {
     api.deleteFile.mockRejectedValue(new Error('Forbidden'));
     renderShared();
@@ -309,10 +250,6 @@ describe('SharedFiles — search', () => {
     ).not.toBeInTheDocument();
   });
 
-  /**
-   * Regression: `handlePageChange` forwards the live query. Forwarding `''`
-   * instead drops the user's search the moment they page.
-   */
   it('carries the active query into the next page request', async () => {
     api.listSharedFiles.mockResolvedValue(
       pageOf([sharedFile(THEIRS, 'Their canvas', 'someone')], 45, 1)
@@ -333,11 +270,6 @@ describe('SharedFiles — search', () => {
     });
   });
 
-  /**
-   * Regression: a search is scoped to page one. Requesting the page the user is
-   * currently on lands them on an out-of-range page of the filtered set, which
-   * reads as an empty Collections page.
-   */
   it('returns to page one when a search runs from a later page', async () => {
     api.listSharedFiles.mockImplementation(params =>
       Promise.resolve(
@@ -360,13 +292,6 @@ describe('SharedFiles — search', () => {
     });
   });
 
-  /**
-   * Regression: ownership is derived from the *fetched* rows, so it has to be
-   * recomputed when a page change replaces them — the `useMemo` dependency on
-   * `files` is the whole mechanism. Captured once from the seeded props, a page
-   * two of canvases that happen to be shared back to me becomes undeletable and
-   * un-renameable, while its rows are still offered the menu items.
-   */
   it('re-gates ownership against the rows a page change brings in', async () => {
     api.listSharedFiles.mockResolvedValue(
       pageOf(
@@ -395,11 +320,6 @@ describe('SharedFiles — search', () => {
 });
 
 describe('SharedFiles — create', () => {
-  /**
-   * Regression: creating a canvas on the Collections page announces it, which is
-   * what the dashboard sidebar's plan meter listens for. Dropping the dispatch
-   * leaves the meter reporting the pre-create count.
-   */
   it('announces the new file and opens it', async () => {
     api.createFile.mockResolvedValue({ id: 'fresh', name: 'Untitled canvas' });
     const onFilesChanged = vi.fn();
@@ -415,7 +335,6 @@ describe('SharedFiles — create', () => {
     window.removeEventListener('dripl:files-changed', onFilesChanged);
   });
 
-  /** Regression: the same-tick latch, i.e. two clicks inside one React batch. */
   it('creates only one file for two same-tick clicks', async () => {
     api.createFile.mockResolvedValue({ id: 'fresh', name: 'Untitled canvas' });
     renderShared();
@@ -429,7 +348,6 @@ describe('SharedFiles — create', () => {
     expect(api.createFile).toHaveBeenCalledTimes(1);
   });
 
-  /** Regression: the latch is released in `finally`, so a failure is retryable. */
   it('allows a retry after a failed create', async () => {
     api.createFile.mockRejectedValueOnce(new Error('quota exceeded'));
     api.createFile.mockResolvedValueOnce({ id: 'second', name: 'Untitled canvas' });
@@ -446,7 +364,6 @@ describe('SharedFiles — create', () => {
     expect(router.push).toHaveBeenCalledWith('/file/second');
   });
 
-  /** Regression: the non-`Error` fallback keeps the banner readable. */
   it('falls back to a readable message for a non-Error create rejection', async () => {
     api.createFile.mockRejectedValue(undefined);
     renderShared();
@@ -457,7 +374,6 @@ describe('SharedFiles — create', () => {
     expect(screen.getByText('Failed to create canvas')).toBeInTheDocument();
   });
 
-  /** Regression: the local-canvas action must not create a server-side file. */
   it('routes the local-canvas action to the local editor', () => {
     renderShared();
 
@@ -469,7 +385,6 @@ describe('SharedFiles — create', () => {
 });
 
 describe('SharedFiles — delete', () => {
-  /** Regression: a successful delete drops exactly one row and bumps the event. */
   it('removes the deleted row, decrements the count and announces the change', async () => {
     api.deleteFile.mockResolvedValue(undefined);
     const onFilesChanged = vi.fn();
@@ -485,11 +400,6 @@ describe('SharedFiles — delete', () => {
     window.removeEventListener('dripl:files-changed', onFilesChanged);
   });
 
-  /**
-   * Regression: the row is filtered out only after the server agrees. Optimistic
-   * removal on a 404 from a stale ownership check destroys the user's copy of
-   * the list without touching the server.
-   */
   it('keeps the row when the server refuses the delete', async () => {
     api.deleteFile.mockRejectedValue(new Error('Forbidden'));
     const onFilesChanged = vi.fn();
@@ -506,10 +416,6 @@ describe('SharedFiles — delete', () => {
     window.removeEventListener('dripl:files-changed', onFilesChanged);
   });
 
-  /**
-   * Regression: deleting the last shared canvas falls through to the empty
-   * state rather than leaving a blank panel where the list was.
-   */
   it('falls through to the empty state once the last row is gone', async () => {
     api.deleteFile.mockResolvedValue(undefined);
     renderShared({ files: [sharedFile(MINE, 'My canvas', 'me')], total: 1 });
@@ -520,7 +426,6 @@ describe('SharedFiles — delete', () => {
     expect(screen.queryAllByRole('link')).toHaveLength(0);
   });
 
-  /** Regression: the non-`Error` fallback for a rejected delete. */
   it('falls back to a readable message for a non-Error delete rejection', async () => {
     api.deleteFile.mockRejectedValue({ status: 500 });
     renderShared();
@@ -533,7 +438,6 @@ describe('SharedFiles — delete', () => {
 });
 
 describe('SharedFiles — rename', () => {
-  /** Regression: the rename is matched by id, so only that row changes. */
   it('renames only the targeted row', async () => {
     api.updateFile.mockResolvedValue({ file: fileOf(MINE) });
     renderShared();
@@ -546,10 +450,6 @@ describe('SharedFiles — rename', () => {
     expect(row('Their canvas')).toBeInTheDocument();
   });
 
-  /**
-   * Regression: the new name is written only after the server accepts it. Written
-   * first, a rejected rename shows a name that the next refetch silently undoes.
-   */
   it('leaves the old name in place when the rename is refused', async () => {
     api.updateFile.mockRejectedValue(new Error('Name taken'));
     renderShared();
@@ -562,7 +462,6 @@ describe('SharedFiles — rename', () => {
     expect(screen.queryByDisplayValue('My renamed canvas')).not.toBeInTheDocument();
   });
 
-  /** Regression: the non-`Error` fallback for a rejected rename. */
   it('falls back to a readable message for a non-Error rename rejection', async () => {
     api.updateFile.mockRejectedValue(false);
     renderShared();
@@ -575,11 +474,6 @@ describe('SharedFiles — rename', () => {
 });
 
 describe('SharedFiles — empty state', () => {
-  /**
-   * Regression: an empty Collections page still has to be actionable — the
-   * create CTA reaches `createFile`, i.e. `onStartNewCanvas` must survive the
-   * handoff to `FileBrowser`.
-   */
   it('offers a working create action when nothing is shared', async () => {
     api.createFile.mockResolvedValue({ id: 'first', name: 'Untitled canvas' });
     renderShared({ files: [], total: 0 });
@@ -593,11 +487,6 @@ describe('SharedFiles — empty state', () => {
     expect(api.createFile).toHaveBeenCalledTimes(1);
   });
 
-  /**
-   * Regression: a search that matches nothing writes the empty response back, so
-   * the page shows the empty state rather than the previous page's rows under a
-   * query that matches none of them.
-   */
   it('shows the empty state when a search matches nothing', async () => {
     api.listSharedFiles.mockResolvedValue(pageOf([], 0));
     renderShared();

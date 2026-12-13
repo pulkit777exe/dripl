@@ -54,10 +54,6 @@ describe('useLaserTrail', () => {
     act(() => {
       emitLaserMove(50, 50);
     });
-    // The append() call still mutates the ref, but there is no real
-    // start — the renderer would treat this as a stray move. The hook
-    // contract is: the renderer guards on isActive, not on the move
-    // listener. We document the behavior either way.
     expect(result.current.points.current).toHaveLength(0);
     expect(result.current.isActive).toBe(false);
   });
@@ -88,11 +84,9 @@ describe('useLaserTrail', () => {
     act(() => {
       vi.advanceTimersByTime(500);
     });
-    // Total elapsed: 1000ms. First point is 1000ms old.
     act(() => {
       result.current.prune(800);
     });
-    // Only the second point (500ms old) survives.
     expect(result.current.points.current).toHaveLength(1);
     expect(result.current.points.current[0]).toMatchObject({ x: 10, y: 10 });
   });
@@ -108,7 +102,6 @@ describe('useLaserTrail', () => {
       }
     });
     expect(result.current.points.current).toHaveLength(160);
-    // The oldest point should be #41 (200 - 160 + 1) because we keep the last 160.
     expect(result.current.points.current[0]).toMatchObject({ x: 41, y: 41 });
     expect(result.current.points.current.at(-1)).toMatchObject({ x: 200, y: 200 });
   });
@@ -141,10 +134,6 @@ describe('useLaserTrail', () => {
   });
 
   it('end() deactivates the trail and ignores any later laser-move', () => {
-    // Regression: `end()` is the "stop drawing" path used when the laser
-    // pointer is released or focus is lost. If it left the internal mirror
-    // active, every stray dripl:laser-move after the stop would keep appending
-    // points to a trail nobody is drawing — the state never settles.
     const { result } = renderHook(() => useLaserTrail());
     act(() => {
       emitLaserStart(0, 0);
@@ -166,10 +155,6 @@ describe('useLaserTrail', () => {
   });
 
   it('ignores a laser-start event that carries no coordinates', () => {
-    // Regression: a re-broadcast or a bare `new CustomEvent('dripl:laser-start')`
-    // has `detail === undefined`. Seeding a point from it would put
-    // `{x: undefined, y: undefined}` in the trail, which renders as a NaN blob
-    // and never expires.
     const { result } = renderHook(() => useLaserTrail());
     act(() => {
       window.dispatchEvent(new CustomEvent('dripl:laser-start'));
@@ -180,8 +165,6 @@ describe('useLaserTrail', () => {
   });
 
   it('ignores a laser-move event with no coordinates while the trail is live', () => {
-    // Regression: only the pre-start guard is defensive; a detail-less move
-    // during an active laser appends an undefined point that outlives prune().
     const { result } = renderHook(() => useLaserTrail());
     act(() => {
       emitLaserStart(1, 2);
@@ -195,9 +178,6 @@ describe('useLaserTrail', () => {
   });
 
   it('clear() on an already empty trail stays empty and inactive', () => {
-    // Regression: clear() has an empty-trail early return; if that path threw
-    // or resurrected the active flag, calling it twice (the dialog closing and
-    // then the canvas unmounting) would leave a phantom laser running.
     const { result } = renderHook(() => useLaserTrail());
     act(() => {
       emitLaserStart(0, 0);
@@ -212,9 +192,6 @@ describe('useLaserTrail', () => {
   });
 
   it('stops reacting to laser events after unmount', () => {
-    // Regression: the listener teardown is what stops the hook writing into a
-    // dead ref after unmount. Behavioural counterpart to the listener-count
-    // test above — a leaked listener keeps a stale trail alive.
     const { result, unmount } = renderHook(() => useLaserTrail());
     unmount();
 

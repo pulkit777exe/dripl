@@ -9,8 +9,6 @@ import type { DriplElement } from '@dripl/common';
 
 import * as imageTools from '@/utils/tools/image';
 
-// Only the network + decode boundary is faked; the drop → element path under
-// test is the hook's own.
 const uploadSpy = vi.spyOn(imageTools, 'uploadImageToServer');
 const loadSpy = vi.spyOn(imageTools, 'loadImage').mockResolvedValue({
   src: 'https://cdn.example/drop.png',
@@ -129,7 +127,6 @@ function buildProps(readOnly: boolean, overrides: Overrides, elements: DriplElem
   const store = useCanvasStore.getState();
   return {
     readOnly,
-    // Identity mapping keeps the assertions about gesture logic, not viewport math.
     getCanvasCoordinates: (e: { clientX: number; clientY: number }) => ({
       x: e.clientX,
       y: e.clientY,
@@ -193,9 +190,6 @@ describe('panning', () => {
     });
     expect(useCanvasStore.getState()).toMatchObject({ panX: 30, panY: -10 });
 
-    // Second move is relative to the previous client position, so cumulative
-    // pan equals total pointer travel — a from-scratch accumulation would give
-    // 60/-20 here.
     act(() => {
       result.current.handlePointerMove(pointerEvent(160, 80));
     });
@@ -205,7 +199,6 @@ describe('panning', () => {
       result.current.handlePointerUp(pointerEvent(160, 80));
     });
     expect(useCanvasStore.getState().isPanning).toBe(false);
-    // Pan survives the gesture.
     expect(useCanvasStore.getState()).toMatchObject({ panX: 60, panY: -20 });
   });
 
@@ -220,8 +213,6 @@ describe('panning', () => {
     });
     expect(useCanvasStore.getState().isPanning).toBe(true);
     expect(useCanvasStore.getState().activeTool).toBe('select');
-    // No tool is recorded: temporary pans never switch the tool, so release
-    // restores nothing.
     expect(result.current.lastToolBeforeSpaceRef.current).toBeNull();
 
     act(() => {
@@ -321,7 +312,6 @@ describe('text tool', () => {
     const textInput = useCanvasStore.getState().textInput;
     expect(textInput).toMatchObject({ x: 40, y: 60, value: '' });
     expect(typeof textInput?.id).toBe('string');
-    // No element is created until the editor commits.
     expect(useCanvasStore.getState().elements).toHaveLength(0);
   });
 
@@ -343,7 +333,6 @@ describe('resize gesture', () => {
     seed([]);
   });
 
-  /** Arms a resize the way SelectionOverlay + the interaction controller do. */
   function armResize(
     result: { current: ReturnType<typeof useCanvasPointerEvents> },
     handle: string
@@ -379,7 +368,6 @@ describe('resize gesture', () => {
     expect(moved.y).toBe(100);
     expect(moved.width).toBe(140);
     expect(moved.height).toBe(105);
-    // One history entry for the whole gesture, pushed on the first real move.
     expect(useCanvasStore.getState().past).toHaveLength(1);
   });
 
@@ -394,7 +382,6 @@ describe('resize gesture', () => {
     });
 
     const moved = useCanvasStore.getState().elementsById.get('a')!;
-    // Right edge (x + width = 200) is unchanged; the frame grows leftwards.
     expect(moved.x + moved.width).toBe(200);
     expect(moved.x).toBe(130);
     expect(moved.width).toBe(70);
@@ -498,7 +485,6 @@ describe('rotate gesture', () => {
     const elements = [rect('a', 100, 100)];
     const { result } = setup({ elements });
     armRotate(result);
-    // Centre is (150, 140); straight above it is (150, 40).
     act(() => {
       result.current.handlePointerMove(pointerEvent(150, 40));
     });
@@ -506,7 +492,6 @@ describe('rotate gesture', () => {
     const rotated = useCanvasStore.getState().elementsById.get('a')!;
     expect(rotated.angle).toBeCloseTo(0, 6);
 
-    // Directly right of the centre is a quarter turn.
     act(() => {
       result.current.handlePointerMove(pointerEvent(250, 140));
     });
@@ -564,8 +549,6 @@ describe('marquee commit', () => {
   });
 
   it('respects contained mode', () => {
-    // 'a' spans 99..201 in x with the 2px stroke padding; a box ending at 150
-    // intersects it but does not contain it.
     const elements = [rect('a', 100, 100)];
     const { result } = setup({
       elements,
@@ -597,8 +580,6 @@ describe('marquee commit', () => {
       getElementsAtPosition: () => [],
     });
 
-    // Shift is held through the whole drag, as a user would: shift-on-down
-    // keeps the prior selection and shift-on-release merges the marquee into it.
     act(() => {
       useCanvasStore.getState().setSelectedIds(new Set(['b']));
     });
@@ -690,9 +671,6 @@ describe('drag cleanup', () => {
       result.current.handlePointerDown(pointerEvent(110, 110));
     });
     act(() => {
-      // snapPointToGrid is the identity here, so drag the grid-enabled
-      // assertion onto the pointer move handler instead: the raw delta must
-      // still be applied from the gesture-start point, not accumulated.
       result.current.handlePointerMove(pointerEvent(135, 137));
     });
 
@@ -712,7 +690,6 @@ describe('touch pinch', () => {
       useCanvasStore.setState({ zoom: 1, panX: 0, panY: 0 });
     });
 
-    // Two fingers 100px apart, centred at (200, 150).
     act(() => {
       result.current.handlePointerDown(
         pointerEvent(150, 150, { pointerId: 1, pointerType: 'touch' })
@@ -724,7 +701,6 @@ describe('touch pinch', () => {
       );
     });
 
-    // Spread to 200px → zoom 2.
     act(() => {
       result.current.handlePointerMove(
         pointerEvent(100, 150, { pointerId: 1, pointerType: 'touch' })
@@ -738,8 +714,6 @@ describe('touch pinch', () => {
 
     const state = useCanvasStore.getState();
     expect(state.zoom).toBeCloseTo(2, 6);
-    // Midpoint is unchanged at (200, 150), so the world point under it
-    // (200, 150) must still map back to (200, 150) on screen.
     const worldX = 200;
     const worldY = 150;
     expect(worldX * state.zoom + state.panX).toBeCloseTo(200, 6);
@@ -913,7 +887,6 @@ describe('drag and drop', () => {
 
     const elements = useCanvasStore.getState().elements;
     expect(elements).toHaveLength(1);
-    // displayWidth 200 / displayHeight 100 centred on (200, 100).
     expect(elements[0]).toMatchObject({
       type: 'image',
       src: 'https://cdn.example/drop.png',

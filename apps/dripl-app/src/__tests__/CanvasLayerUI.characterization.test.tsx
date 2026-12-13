@@ -11,13 +11,6 @@ import type {
   CanvasLayerUIView,
 } from '@/components/canvas/CanvasLayerUI';
 
-/**
- * Characterization seam: CanvasLayerUI presentation/visibility contract.
- *
- * Pins which overlays/panels render under which conditions and what key props
- * are forwarded. Children are stubbed so the tests describe the seam, not
- * child implementation details.
- */
 
 const stubs = vi.hoisted(() => ({
   dualProps: null as Record<string, unknown> | null,

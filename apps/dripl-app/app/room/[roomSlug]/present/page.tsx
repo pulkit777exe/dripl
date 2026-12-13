@@ -37,7 +37,7 @@ export default function RoomPresentPage({ params }: PageProps) {
   try {
     initialData = JSON.parse(content);
   } catch {
-    // Keep malformed persisted content from crashing the presentation route.
+    /* keep empty scene */
   }
 
   return (

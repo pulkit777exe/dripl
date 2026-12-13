@@ -8,12 +8,6 @@ import {
   TextInputOverlay,
 } from '@/components/canvas/CanvasOverlays';
 
-/**
- * Characterization: CanvasOverlays rendering conditions.
- *
- * These pin the presentational guard conditions that RoughCanvas/CanvasLayerUI
- * rely on. They are intentionally small and focused on the seam contract.
- */
 
 vi.mock('@/components/canvas/ContextMenu', () => ({
   ContextMenu: (props: Record<string, unknown>) => (

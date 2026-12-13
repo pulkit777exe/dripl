@@ -4,17 +4,6 @@ import { renderElement } from '@/renderer/elements';
 import { createRecordingContext, type RecordingContext } from './helpers/canvas-recorder';
 import { bareElement, linear } from './helpers/elements';
 
-/**
- * Draft-layer delegation (Excalidraw `renderNewElementScene` parity).
- *
- * When the context belongs to a real canvas, shape previews must go through
- * the shared Rough.js draft path — same generator, options and seed as the
- * committed bitmap — so committing changes nothing visually. The shared
- * module is mocked here so the test pins the *dispatch contract* (which types
- * delegate, what happens without a canvas or when Rough.js fails) while the
- * real Rough.js mapping stays covered in `@dripl/element`.
- */
-
 const draftState = vi.hoisted(() => ({
   draftCalls: [] as DriplElement[],
   canvasToReturn: 'stub' as 'stub' | null,
@@ -36,7 +25,6 @@ vi.mock('@dripl/element/rough-renderer', () => ({
   },
 }));
 
-/** Recording context WITH a canvas, i.e. the production configuration. */
 function ctxWithCanvas(): RecordingContext {
   const rec = createRecordingContext();
   (rec.ctx as unknown as { canvas: object }).canvas = {};
@@ -65,7 +53,6 @@ describe('draft delegation with a real canvas', () => {
       renderElement(rec.ctx, element, 1);
       expect(draftState.draftCalls).toHaveLength(1);
       expect(draftState.draftCalls[0]).toBe(element);
-      // Legacy canvas geometry must not be emitted alongside the Rough.js draw.
       expect(rec.countOf('rect')).toBe(0);
       expect(rec.countOf('ellipse')).toBe(0);
     }

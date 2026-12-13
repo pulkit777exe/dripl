@@ -3,30 +3,6 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import type { FileInitialData } from '@/components/canvas/FileCanvasRoute';
 
-/**
- * `app/file/[id]/page.tsx` is the server half of opening a saved canvas: it
- * authenticates the request, fetches the file, and hands the scene to
- * `FileCanvasRoute` inside the HTML. All 28 of its statements were uncovered, so
- * the questions that matter — *what happens when the response is bad* — had never
- * been asked.
- *
- * They are the interesting ones, because this page replaced a client fetch, and
- * the two failure shapes are easy to confuse:
- *
- *   - a **refusal** (401/403) is "not you", and the user belongs back at
- *     `/login?next=…` — the same detour the client produced;
- *   - anything else, 404 included, is "could not load", and must render the
- *     *unavailable* panel. A catch that fell through to `FileCanvasRoute` with
- *     `elements: []` would render a real canvas UI over an empty scene, which
- *     is indistinguishable from "your canvas is empty" — and the first thing
- *     anyone does about an empty canvas is start drawing on it.
- *
- * `serverApiError` is the real one, because it is what tells those two cases
- * apart; only the transport is mocked. `FileCanvasRoute` is replaced by a spy so
- * the assertions are about the props the server decided to send, not about the
- * canvas it renders.
- */
-
 const redirect = vi.hoisted(() =>
   vi.fn((url: string): never => {
     throw new Error(`NEXT_REDIRECT:${url}`);
@@ -58,7 +34,6 @@ vi.mock('@/components/canvas/FileCanvasRoute', () => ({
   },
 }));
 
-/** `logError` is console-backed; silenced so a refusal does not spam the run. */
 vi.mock('@dripl/common', async importOriginal => {
   const actual = await importOriginal<typeof import('@dripl/common')>();
   return { ...actual, logError: vi.fn() };
@@ -74,7 +49,6 @@ const USER_ID = 'user-1';
 
 type SentInitialData = FileInitialData;
 
-/** The props the page handed to `FileCanvasRoute` on its last render. */
 function sentRoute(): {
   fileId: string;
   fileName: string;
@@ -110,14 +84,12 @@ function fileResponse(overrides: Record<string, unknown> = {}) {
   };
 }
 
-/** Renders whatever the server component returned, or fails loudly. */
 async function renderPage(id = FILE_ID) {
   const node = await FilePage({ params: Promise.resolve({ id }) });
   if (!React.isValidElement(node)) throw new Error('the page returned no element');
   return render(node);
 }
 
-/** Runs the page expecting a `redirect`, and returns where it sent the user. */
 async function redirectTargetFor(id = FILE_ID): Promise<string> {
   try {
     await FilePage({ params: Promise.resolve({ id }) });
@@ -138,12 +110,6 @@ beforeEach(() => {
 });
 
 describe('/file/[id] — who is asking', () => {
-  /**
-   * Regression: no session means no canvas, and the user has to be sent to the
-   * sign-in page carrying the file they were trying to open. The upstream call
-   * must not even be attempted — a 401 from it would be a second, weaker
-   * version of the same refusal.
-   */
   it('sends an anonymous visitor to sign in without calling the API', async () => {
     vi.mocked(readSessionUserId).mockResolvedValue(null);
 
@@ -153,12 +119,6 @@ describe('/file/[id] — who is asking', () => {
     expect(serverApiGet).not.toHaveBeenCalled();
   });
 
-  /**
-   * Regression: `readSessionBearer()` returning null is a *different* stop from
-   * a missing `userId` — a verified session with no usable token — and it must
-   * stop before the fetch too, or the page makes an anonymous upstream call and
-   * renders whatever it gets back.
-   */
   it('sends a caller with no verified token to sign in', async () => {
     vi.mocked(readSessionBearer).mockResolvedValue(null);
 
@@ -168,11 +128,6 @@ describe('/file/[id] — who is asking', () => {
     expect(serverApiGet).not.toHaveBeenCalled();
   });
 
-  /**
-   * Regression: the `next` value is URL-supplied and goes straight into a
-   * redirect. An unencoded id containing `&` or `#` would truncate the path and
-   * bounce the user to a file that does not exist — or to a different one.
-   */
   it('encodes the file id into the sign-in detour', async () => {
     vi.mocked(readSessionUserId).mockResolvedValue(null);
 
@@ -181,11 +136,6 @@ describe('/file/[id] — who is asking', () => {
     expect(target).toBe(`/login?next=${encodeURIComponent('/file/a/b c')}`);
   });
 
-  /**
-   * Regression: the same encoding applies to the upstream path. `id` comes from
-   * the route, so `/files/${id}` without `encodeURIComponent` lets an id
-   * containing `/` address a different resource than the one being rendered.
-   */
   it('encodes the file id into the upstream path', async () => {
     await renderPage('a/b c');
 
@@ -194,34 +144,18 @@ describe('/file/[id] — who is asking', () => {
 });
 
 describe('/file/[id] — the fetch', () => {
-  /**
-   * Regression: the Next data cache is shared across visitors, so a cached
-   * personalized body would be served to the *next* requester — one person's
-   * canvas to another. `no-store` is the platform enforcing that rather than a
-   * comment promising it.
-   */
   it('asks for an uncached response', async () => {
     await renderPage();
 
     expect(serverApiGet.mock.calls[0]![1].cache).toBe('no-store');
   });
 
-  /**
-   * Regression: a server-side fetch has no ambient cookie jar for another
-   * origin, so the verified token has to be forwarded explicitly as an option.
-   * Drop it and every server render is an anonymous request that 401s.
-   */
   it('forwards the verified session token', async () => {
     await renderPage();
 
     expect(serverApiGet.mock.calls[0]![1].token).toBe(TOKEN);
   });
 
-  /**
-   * Regression: what the server hands over is the file's own metadata. The route
-   * parameter is what was *requested*; if the two ever disagree, the rendered
-   * chrome (the title bar, the autosave target) must follow the response.
-   */
   it('renders the response metadata, not the requested id', async () => {
     serverApiGet.mockResolvedValue(
       fileResponse({ id: 'renamed-id', name: 'Renamed', updatedAt: '2026-03-03T00:00:00.000Z' })
@@ -238,30 +172,15 @@ describe('/file/[id] — the fetch', () => {
 });
 
 describe('/file/[id] — a refused request', () => {
-  it.each([401, 403])(
-    /**
-     * Regression: a refusal is "not you", not "could not load". Rendering the
-     * unavailable panel for a 401 tells the signed-in user their file is broken
-     * when in fact they are simply not allowed to see it — and gives them a
-     * "Back to dashboard" button where the sign-in they actually need was.
-     */
-    'redirects to sign in on a %i',
-    async status => {
-      serverApiGet.mockRejectedValue(new ServerApiError(status, 'Not yours'));
+  it.each([401, 403])('redirects to sign in on a %i', async status => {
+    serverApiGet.mockRejectedValue(new ServerApiError(status, 'Not yours'));
 
-      const target = await redirectTargetFor();
+    const target = await redirectTargetFor();
 
-      expect(target).toBe(`/login?next=${encodeURIComponent(`/file/${FILE_ID}`)}`);
-      expect(routeProps).not.toHaveBeenCalled();
-    }
-  );
+    expect(target).toBe(`/login?next=${encodeURIComponent(`/file/${FILE_ID}`)}`);
+    expect(routeProps).not.toHaveBeenCalled();
+  });
 
-  /**
-   * Regression: a 401 on the upstream call must not be reported as a load
-   * failure, but the *token* is also never forwarded anywhere the user can see
-   * it. Asserting the canvas never rendered is what distinguishes the two: the
-   * panel and a canvas are both "something rendered".
-   */
   it('does not render a canvas on a refusal', async () => {
     serverApiGet.mockRejectedValue(new ServerApiError(403, 'Not yours'));
 
@@ -278,14 +197,6 @@ describe('/file/[id] — a response that is not the file', () => {
     ['a 500', () => new ServerApiError(500, 'Internal error')],
     ['a transport failure', () => new TypeError('fetch failed')],
   ])(
-    /**
-     * Regression: everything that is not a refusal is "could not load", and has
-     * to render the unavailable panel. The failure this guards is the catch
-     * falling through to `<FileCanvasRoute elements: []>`: an empty canvas with
-     * working toolbar, autosave and thumbnail buttons, which reads as a
-     * deliberately blank canvas — and invites the user to draw on a file that
-     * was never loaded.
-     */
     'renders the unavailable panel for %s instead of an empty canvas',
     async (_label, makeError) => {
       serverApiGet.mockRejectedValue(makeError());
@@ -297,11 +208,6 @@ describe('/file/[id] — a response that is not the file', () => {
     }
   );
 
-  /**
-   * Regression: the panel is the user's only way out. A `Link` that lost its
-   * `href`, or pointed at the file itself, leaves them on a dead page with no
-   * navigation at all.
-   */
   it('offers a way back to the dashboard from the unavailable panel', async () => {
     serverApiGet.mockRejectedValue(new ServerApiError(404, 'File not found'));
 
@@ -313,12 +219,6 @@ describe('/file/[id] — a response that is not the file', () => {
     );
   });
 
-  /**
-   * Regression: a load failure must not be presented as the document. The panel
-   * names no file, so nothing on screen claims the canvas loaded — asserted on
-   * the file's own name, which a fallback that rendered the file chrome (a
-   * titled, autosaving, empty canvas) would put on the page.
-   */
   it('does not present the file name on a load failure', async () => {
     serverApiGet.mockRejectedValue(new ServerApiError(404, 'File not found'));
 
@@ -330,12 +230,6 @@ describe('/file/[id] — a response that is not the file', () => {
 });
 
 describe('/file/[id] — the stored content', () => {
-  /**
-   * Regression: the `content` column is `unknown` and has been written in two
-   * shapes over the product's life (ADR-004: a JSON string, no schema). A reader
-   * that only understood the current shape shows an older canvas as empty — and
-   * an empty canvas is indistinguishable from a blank one, so it gets drawn on.
-   */
   it('reads a bare element array, the pre-appState shape', async () => {
     const elements = [{ id: 'e1', type: 'rectangle' }];
     serverApiGet.mockResolvedValue(fileResponse({ content: elements }));
@@ -346,13 +240,6 @@ describe('/file/[id] — the stored content', () => {
     expect(sentRoute().initialData.appState).toBeNull();
   });
 
-  /**
-   * Regression: the current shape carries `appState` alongside `elements`, and it
-   * is the user's viewport (zoom/pan/theme). Reading `elements` and dropping
-   * `appState` opens every old canvas at the default zoom with the default
-   * theme, discarding how the owner had it set up. Asserted by reference, so a
-   * copy-with-changes would also fail.
-   */
   it('uses the persisted viewport when the file API returns its usual bare content array', async () => {
     const content = [{ id: 'e1', type: 'rectangle' }];
     const appState = { zoom: 2.5, panX: 28, panY: -13 };
@@ -380,36 +267,20 @@ describe('/file/[id] — the stored content', () => {
     ['the payload is a number', 7],
     ['the payload is null', null],
     ['the payload is undefined', undefined],
-  ])(
-    /**
-     * Regression: a `content` that is not an object at all must degrade to an
-     * empty scene rather than propagate. Passing `content.elements` straight
-     * through would hand a string to the renderer as an element list, and the
-     * failure shows up as a canvas that throws on its first draw instead of a
-     * page that says it could not load.
-     */
-    'degrades to an empty scene when %s',
-    async (_label, content) => {
-      serverApiGet.mockResolvedValue(fileResponse({ content }));
+  ])('degrades to an empty scene when %s', async (_label, content) => {
+    serverApiGet.mockResolvedValue(fileResponse({ content }));
 
-      await renderPage();
+    await renderPage();
 
-      expect(sentRoute().initialData.elements).toEqual([]);
-      expect(sentRoute().initialData.appState).toBeNull();
-    }
-  );
+    expect(sentRoute().initialData.elements).toEqual([]);
+    expect(sentRoute().initialData.appState).toBeNull();
+  });
 
   it.each([
     ['elements is a string', { elements: 'nope', appState: { zoom: 3 } }],
     ['elements is an object', { elements: { id: 'e1' }, appState: null }],
     ['elements is missing', { appState: { zoom: 3 } }],
   ])(
-    /**
-     * Regression: `elements` and `appState` are validated independently, and an
-     * unreadable element list must not cost the user their viewport. A reader
-     * that bailed out of the whole payload on the first bad field would open
-     * every such canvas at the default zoom.
-     */
     'drops an unreadable element list when %s but keeps a usable appState',
     async (_label, content) => {
       serverApiGet.mockResolvedValue(fileResponse({ content }));
@@ -426,31 +297,17 @@ describe('/file/[id] — the stored content', () => {
     ['appState is a string', 'nope'],
     ['appState is a number', 7],
     ['appState is null', null],
-  ])(
-    /**
-     * Regression: the mirror image. An unreadable `appState` must not take the
-     * elements with it — the shapes are the user's scene and their viewport, and
-     * losing the scene is the expensive half of that trade.
-     */
-    'keeps the elements but drops the appState when %s',
-    async (_label, appState) => {
-      serverApiGet.mockResolvedValue(
-        fileResponse({ content: { elements: [{ id: 'e1' }], appState } })
-      );
+  ])('keeps the elements but drops the appState when %s', async (_label, appState) => {
+    serverApiGet.mockResolvedValue(
+      fileResponse({ content: { elements: [{ id: 'e1' }], appState } })
+    );
 
-      await renderPage();
+    await renderPage();
 
-      expect(sentRoute().initialData.elements).toEqual([{ id: 'e1' }]);
-      expect(sentRoute().initialData.appState).toBeNull();
-    }
-  );
+    expect(sentRoute().initialData.elements).toEqual([{ id: 'e1' }]);
+    expect(sentRoute().initialData.appState).toBeNull();
+  });
 
-  /**
-   * Regression: the elements list is handed over by reference, not copied or
-   * reshaped. A `.map()` that added a key, or a `JSON.parse(JSON.stringify())`
-   * round trip, would silently rewrite a stored scene — and the autosave that
-   * follows would write the rewritten version back over the original.
-   */
   it('hands the stored elements over untouched', async () => {
     const elements = [{ id: 'e1', type: 'rectangle', x: 1 }];
     serverApiGet.mockResolvedValue(fileResponse({ content: { elements, appState: null } }));

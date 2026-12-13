@@ -21,8 +21,6 @@ import type { Drawable as _Drawable } from 'roughjs/bin/core';
 export type { RoughCanvas } from 'roughjs/bin/canvas';
 export type { Drawable } from 'roughjs/bin/core';
 
-// Arrow routing functions (inline to avoid circular deps)
-
 function calculateCurvedPath(
   start: { x: number; y: number },
   end: { x: number; y: number },
@@ -156,28 +154,12 @@ function getGenerator() {
   return generator;
 }
 
-/**
- * Deterministic fallback seed for elements that carry none.
- *
- * `seed` is optional in the element schema, so imported, legacy, or
- * hand-authored scenes can reach the renderer without one. Rough.js then picks a
- * random seed on every generation, which means an element's sketch visibly
- * changes each time its cached bitmap is regenerated (theme change, cache
- * eviction). Deriving the seed from the element id keeps those shapes stable
- * across renders and makes the rendered output deterministic.
- *
- * Deliberately not memoized: hashing a short id costs less than the string
- * hashing a Map lookup needs, and a cache here would retain every id ever
- * rendered for the life of the page.
- */
 function stableSeedFor(elementId: string): number {
-  // FNV-1a: small, fast, and stable across runs and platforms.
   let hash = 0x811c9dc5;
   for (let index = 0; index < elementId.length; index += 1) {
     hash ^= elementId.charCodeAt(index);
     hash = Math.imul(hash, 0x01000193);
   }
-  // Keep it inside Rough.js's positive 32-bit seed range.
   return (hash >>> 0) % 2_147_483_647;
 }
 
@@ -185,12 +167,6 @@ export function resolveElementSeed(element: DriplElement): number {
   return typeof element.seed === 'number' ? element.seed : stableSeedFor(element.id);
 }
 
-/**
- * Small-element roughness compensation, mirroring Excalidraw's
- * `adjustRoughness`: full roughness on a <20px shape distorts it beyond
- * recognition, so scale it down with size. Tuned to the same break-points
- * (20px / 50px) the upstream uses for its cartoonist/artist switch.
- */
 export function adjustRoughnessForSize(element: DriplElement): number {
   const roughness = element.roughness ?? 1;
   const size = Math.max(Math.abs(element.width), Math.abs(element.height));
@@ -199,19 +175,6 @@ export function adjustRoughnessForSize(element: DriplElement): number {
   return roughness;
 }
 
-/**
- * Rough.js options with Excalidraw parity (`generateRoughOptions` in
- * `packages/element/src/shape.ts`):
- *
- * - one seed per element (stable across regenerations),
- * - non-solid strokes disable multi-stroke and gain +0.5 width so dashes
- *   read at the same weight as solid strokes,
- * - `fillWeight = strokeWidth / 2`, `hachureGap = strokeWidth * 4` so fills
- *   do not change when only the stroke weight changes,
- * - dashed `[8, 8 + w]` / dotted `[1.5, 6 + w]` dash arrays,
- * - `preserveVertices` for low-roughness shapes so straight edges stay
- *   straight, `curveFitting` for ellipses.
- */
 export function getRoughOptionsForElement(
   element: DriplElement,
   theme: 'light' | 'dark' = 'dark',
@@ -278,9 +241,6 @@ function generateShape(
   const width = element.width;
   const height = element.height;
   const options = getRoughOptionsForElement(element, theme);
-  // The legacy 'path' schema variant carries line-like points but is not part
-  // of the `DriplElement` union; render it as a straight polyline so stored
-  // scenes never produce an empty drawable.
   const kind = (element.type as string) === 'path' ? 'line' : element.type;
 
   switch (kind) {
@@ -321,7 +281,6 @@ function generateShape(
         const firstPt = pts[0];
         const secondPt = pts[1];
 
-        // For curved arrows, use quadratic bezier with control point
         if (
           element.type === 'arrow' &&
           arrowStyle === 'curved' &&
@@ -332,14 +291,12 @@ function generateShape(
           const start = { x: firstPt[0], y: firstPt[1] };
           const end = { x: secondPt[0], y: secondPt[1] };
           const curvedPoints = calculateCurvedPath(start, end, 0.5);
-          // Convert to roughjs curve format
           return getGenerator().curve(
             curvedPoints.map(p => [p.x, p.y] as [number, number]),
             options
           );
         }
 
-        // For elbow arrows, generate rounded corner path
         if (
           element.type === 'arrow' &&
           arrowStyle === 'elbow' &&
@@ -350,34 +307,25 @@ function generateShape(
           const start = { x: firstPt[0], y: firstPt[1] };
           const end = { x: secondPt[0], y: secondPt[1] };
           const elbowPoints = calculateElbowPath(start, end);
-          // For now, render as linear path through elbow points
-          // TODO: Add rounded corners with quadratic bezier curves
           return getGenerator().linearPath(
             elbowPoints.map(p => [p.x, p.y] as [number, number]),
             options
           );
         }
 
-        // Default: straight line
         return getGenerator().linearPath(pts, options);
       }
       return [];
     }
     case 'freedraw': {
-      // Freedraw bypasses Rough.js entirely (Excalidraw parity): the stroke
-      // is a filled perfect-freehand outline, drawn in `renderRoughElement`
-      // and cached as pixels like any other bitmap. Returning `[]` here keeps
-      // the shape cache valid without generating a meaningless Drawable.
       return [];
     }
 
     case 'frame': {
-      // Frame renders as a rectangle with title
       return getGenerator().rectangle(0, 0, width, height, options);
     }
 
     case 'embed': {
-      // Embed renders as a rectangle placeholder
       return getGenerator().rectangle(0, 0, width, height, options);
     }
 
@@ -396,27 +344,16 @@ export function renderRoughElement(
 ): void {
   if (element.isDeleted) return;
 
-  // Compositing state is owned by whoever places this draw on a surface, not
-  // by the generator: `drawElement` applies opacity and rotates the finished
-  // bitmap at blit time, and `renderDraftElement` applies both around a direct
-  // draw. Baking either here multiplied them twice on the cached path (alpha²,
-  // angle·2 for freedraw), and left the draft path's own application as the
-  // only correct one.
   ctx.save();
 
   const { x, y, width, height } = element;
 
-  // Handle text elements specially (they don't use Rough.js)
   if (element.type === 'text') {
     const textEl = element as TextElement;
     ctx.translate(x, y);
     const explicit = element.strokeColor || undefined;
     ctx.fillStyle =
       applyDarkModeFilter(explicit, theme) ?? (theme === 'dark' ? '#ffffff' : '#000000');
-    // Unified with the interactive draft renderer (schema default): 20px /
-    // 1.25 line-height, one shared family fallback (`./text`). The previous
-    // 16px/1.2 here vs 20px/1.25 there made every text element reflow on
-    // commit.
     const fontSize = textEl.fontSize || 20;
     ctx.font = canvasFont(fontSize, textEl.fontFamily);
     ctx.textBaseline = 'top';
@@ -444,9 +381,6 @@ export function renderRoughElement(
     return;
   }
 
-  // Handle image elements specially. The static bitmap path draws images
-  // directly (`drawImageElement`); this branch serves direct-render callers
-  // (draft preview, export) through the same live `imageCache`.
   if (element.type === 'image') {
     const src = element.src;
     const cached = typeof src === 'string' && src ? imageCache.get(src) : undefined;
@@ -458,24 +392,20 @@ export function renderRoughElement(
     return;
   }
 
-  // Handle frame elements specially - draw border, padding, and title
   if (element.type === 'frame') {
     const frameEl = element as FrameElement;
     ctx.translate(x, y);
     const strokeColor = applyDarkModeFilter(element.strokeColor || '#000000', theme) ?? '#000000';
 
-    // Draw outer rectangle
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = element.strokeWidth || 2;
     ctx.strokeRect(0, 0, width, height);
 
-    // Draw inner padding rectangle (dashed)
     const padding = frameEl.padding || 20;
     ctx.setLineDash([5, 5]);
     ctx.strokeRect(padding, padding, width - 2 * padding, height - 2 * padding);
     ctx.setLineDash([]);
 
-    // Draw title above frame (same font as the interactive layer).
     if (frameEl.title) {
       ctx.fillStyle = strokeColor;
       ctx.font = canvasFont(14, undefined);
@@ -486,7 +416,6 @@ export function renderRoughElement(
     return;
   }
 
-  // Handle embed elements specially - render placeholder with URL
   if (element.type === 'embed') {
     const embedEl = element as EmbedElement;
     ctx.translate(x, y);
@@ -495,20 +424,15 @@ export function renderRoughElement(
       applyDarkModeFilter(element.backgroundColor || '#FAFAF7', theme) ?? '#FAFAF7';
     const mutedColor = applyDarkModeFilter('#6B6860', theme) ?? '#6B6860';
 
-    // Draw outer rectangle
     ctx.strokeStyle = strokeColor;
     ctx.lineWidth = element.strokeWidth || 1;
     ctx.strokeRect(0, 0, width, height);
 
-    // Fill background
     ctx.fillStyle = backgroundColor;
     ctx.fillRect(0, 0, width, height);
 
-    // Draw the vector globe glyph (identical in both layers; never an emoji,
-    // which varies by platform and is absent headless).
     drawGlobeGlyph(ctx, width / 2, height / 2 - 15, 12, mutedColor);
 
-    // Draw URL or title
     ctx.font = '12px sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -525,10 +449,6 @@ export function renderRoughElement(
     return;
   }
 
-  // Freedraw bypasses Rough.js: filled perfect-freehand outline, in world
-  // coordinates (the bitmap context is already translated by the caller into
-  // the element's frame). Generated unrotated like every other type — the
-  // rotation of the result belongs to the compositor, not the generator.
   if (element.type === 'freedraw') {
     const outline = getFreedrawOutline(element);
     if (outline.length > 0) {
@@ -549,7 +469,6 @@ export function renderRoughElement(
     return;
   }
 
-  // Export bypasses the cache so the latest committed state is rendered.
   let shape: ReturnType<typeof generateShape> | undefined = isExporting
     ? undefined
     : getShapeFromCache(element, theme);
@@ -570,7 +489,6 @@ export function renderRoughElement(
     rc.draw(shape);
   }
 
-  // Render arrowheads for arrow elements
   if (
     element.type === 'arrow' &&
     (element as LinearElement).points &&
@@ -582,14 +500,6 @@ export function renderRoughElement(
   ctx.restore();
 }
 
-/**
- * Unit direction of an arrowhead at each endpoint, in the caller's point
- * space. Straight and multi-point shafts use the last/first segment; curved
- * shafts use the bezier tangent at the endpoint (control point from
- * `calculateCurvedPath`); elbow shafts use the axis-aligned final/first
- * segment. A zero-length shaft falls back to +x, matching the historical
- * `atan2(0, 0) === 0` behavior so degenerate arrows keep their head.
- */
 export interface ArrowEndpointGeometry {
   endTip: { x: number; y: number };
   endDir: { x: number; y: number };
@@ -647,11 +557,6 @@ export function arrowEndpointGeometry(
   };
 }
 
-/**
- * Shared arrowhead paint options: seeded like the body so the head never
- * twitches independently across bitmap regenerations (theme change, cache
- * eviction, cold load).
- */
 function arrowHeadOptionsFor(
   element: DriplElement,
   theme: 'light' | 'dark'
@@ -670,11 +575,6 @@ function arrowHeadOptionsFor(
   return options;
 }
 
-/**
- * Punch the bound label's box out of an arrow shaft. Under
- * `destination-out` the fill color is irrelevant — it erases to transparent
- * on the per-element bitmap — so no theme branch belongs here.
- */
 function drawArrowLabelCutout(
   ctx: CanvasRenderingContext2D,
   element: DriplElement,
@@ -689,10 +589,6 @@ function drawArrowLabelCutout(
   ctx.restore();
 }
 
-/**
- * Paint both arrowheads from endpoint geometry. Shared by the cached bitmap
- * path and the draft path so heads agree everywhere.
- */
 function drawArrowheads(
   rc: _RoughCanvas,
   element: DriplElement,
@@ -714,15 +610,6 @@ function drawArrowheads(
   }
 }
 
-/**
- * Draw a single in-progress (draft) element directly onto a scene-context
- * `ctx` — the `renderNewElementScene` equivalent. Handles rotation,
- * opacity, freedraw outlines (perfect-freehand fill) and arrowheads, using
- * the same options and seed as the static bitmap path.
- *
- * The caller owns the world transform; this function only applies the
- * element-local rotation around its center.
- */
 export function renderDraftElement(
   rc: _RoughCanvas,
   ctx: CanvasRenderingContext2D,
@@ -732,12 +619,6 @@ export function renderDraftElement(
 ): void {
   if (element.isDeleted) return;
 
-  // Opacity and rotation are the compositor's job — `renderRoughElement`
-  // bakes neither into its output any more, so a direct draw has to apply
-  // both itself, around the element's centre exactly like `drawElement` does
-  // at blit time. Applying them before the delegation branches also brings
-  // rotated/transparent text, image and freedraw drafts in line with what the
-  // static path paints.
   ctx.save();
   ctx.globalAlpha = element.opacity ?? 1;
   const angle = element.angle ?? 0;
@@ -775,10 +656,6 @@ export function renderDraftElement(
       ctx.rotate(angle);
       ctx.translate(-cx, -cy);
     }
-    // The caller owns the world transform, so heads use the same element-local
-    // points and origin translation as the shaft above (and as the static
-    // bitmap path). Drawing world points after `translate(-x, -y)` put every
-    // head at its local coordinate, far from the arrow tip.
     const points = (element as LinearElement).points ?? [];
     ctx.translate(element.x, element.y);
     drawArrowheads(rc, element, points, theme);

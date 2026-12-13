@@ -2,10 +2,6 @@ import type { DriplElement, LinearElement, NormalizedBinding, Point } from '@dri
 import { isBindableElement } from '@dripl/common/arrow-binding';
 import { getDistanceToBounds } from '@dripl/math/intersection';
 
-/**
- * Find the nearest bindable element to a point.
- * Prefers smaller shapes on overlap.
- */
 export function findBindableElementAtPoint(
   point: Point,
   elements: DriplElement[],
@@ -32,11 +28,6 @@ export function findBindableElementAtPoint(
   return best;
 }
 
-/**
- * Bind an arrow endpoint to a target element.
- * Sets binding on arrow AND appends to target's boundElements.
- * Pure function: returns new array.
- */
 export function bindArrowToElement(
   arrow: LinearElement,
   targetId: string,
@@ -70,11 +61,6 @@ export function bindArrowToElement(
   });
 }
 
-/**
- * Unbind an arrow endpoint from its target.
- * Clears binding on arrow AND removes from target's boundElements.
- * Pure function: returns new array.
- */
 export function unbindArrowFromElement(
   arrow: LinearElement,
   startOrEnd: 'start' | 'end',
@@ -86,7 +72,6 @@ export function unbindArrowFromElement(
 
   const updatedArrow = { ...arrow, [bindingKey]: undefined };
 
-  // Only remove from boundElements if other end isn't bound to same element
   const otherKey = startOrEnd === 'start' ? 'endBinding' : 'startBinding';
   const otherBinding = arrow[otherKey];
   const shouldRemoveFromTarget = !otherBinding || otherBinding.elementId !== binding.elementId;
@@ -113,10 +98,6 @@ export function unbindArrowFromElement(
   });
 }
 
-/**
- * Unbind all arrows that reference deleted elements.
- * Arrows survive without those bindings.
- */
 export function unbindAffectedByDeletion(
   deletedIds: string[],
   elements: DriplElement[]
@@ -131,7 +112,6 @@ export function unbindAffectedByDeletion(
     if (arrow.startBinding && deletedSet.has(arrow.startBinding.elementId)) {
       result = unbindArrowFromElement(arrow, 'start', result);
     }
-    // Re-fetch arrow from result since unbindArrowFromElement returns new array
     const updatedArrow = result.find(e => e.id === arrow.id) as LinearElement | undefined;
     if (updatedArrow?.endBinding && deletedSet.has(updatedArrow.endBinding.elementId)) {
       result = unbindArrowFromElement(updatedArrow, 'end', result);

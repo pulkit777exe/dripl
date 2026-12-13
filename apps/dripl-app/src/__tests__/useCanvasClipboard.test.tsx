@@ -75,8 +75,6 @@ describe('useCanvasClipboard.duplicateSelection', () => {
       [400, 500],
     ]);
 
-    // The copies are matched by position rather than by scene order: z-order is
-    // decided by fractional index, not by the order they were handed over.
     const copies = elements.filter(el => el.id !== 'a' && el.id !== 'b');
     expect(copies).toHaveLength(2);
     expect(copies.map(el => [el.x, el.y]).sort((l, r) => l[0]! - r[0]!)).toEqual([
@@ -270,7 +268,6 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
     stubRead([
       {
         types: ['text/plain'],
-        // jsdom's Blob has no .text(), so hand back the shape the hook reads.
         getType: async () => ({ text: async () => JSON.stringify(source) }) as unknown as Blob,
       },
     ]);

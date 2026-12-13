@@ -9,23 +9,6 @@ import { createFrameElement } from '@/utils/tools/frame';
 import { createEmbedElement } from '@/utils/tools/webEmbed';
 import { baseProps } from './helpers/elements';
 
-/**
- * The four drag-to-draw shape tools.
- *
- * Every one of them answers the same question: given a drag from `startPoint`
- * to `currentPoint`, what box does the user get? The contract that matters is
- * that the answer is the drag rectangle — Shift constrains it to a square,
- * Alt draws from the centre. This suite pins that for each tool, and pins the
- * properties that must hold whatever the drag: schema-valid output, non-negative
- * extents, and the base props preserved.
- */
-
-/**
- * Coordinates inside the element schema's own bounds, at millimetre resolution.
- *
- * Raw `fc.double` happily generates subnormals like 5e-324, where an absolute
- * comparison tolerance is meaningless. A pointer coordinate is never that small.
- */
 const coord = fc.integer({ min: -5_000_000, max: 5_000_000 }).map(n => n / 1000);
 const drag = fc.record({
   startPoint: fc.record({ x: coord, y: coord }),
@@ -33,7 +16,6 @@ const drag = fc.record({
 });
 const modifiers = fc.record({ shiftKey: fc.boolean(), altKey: fc.boolean() });
 
-/** The box the user actually dragged: normalised, positive extents. */
 function dragRect(start: Point, end: Point) {
   return {
     x: Math.min(start.x, end.x),
@@ -43,14 +25,6 @@ function dragRect(start: Point, end: Point) {
   };
 }
 
-/**
- * The box `rectangle`/`ellipse`/`diamond` produce for a drag.
- *
- * Unshifted, it is the drag rectangle. Shifted, it is a square of `size` on the
- * larger side, anchored on the corner so that the SIGN of the drag is preserved:
- * dragging up-and-left puts the square up-and-left of the press point, which
- * necessarily overshoots the (smaller) drag rect on the leading edge.
- */
 function expectedBox(start: Point, current: Point, shiftKey: boolean): Box {
   const signedWidth = current.x - start.x;
   const signedHeight = current.y - start.y;
@@ -64,13 +38,6 @@ function expectedBox(start: Point, current: Point, shiftKey: boolean): Box {
   };
 }
 
-/**
- * The corner the drag actually started from.
- *
- * Under Alt the pointer is the CENTRE, so the effective corner is its
- * reflection through the cursor. Getting this wrong is what makes an Alt drag
- * look like a one-pixel drag, so the property tests derive it explicitly.
- */
 function effectiveStart(startPoint: Point, currentPoint: Point, altKey: boolean): Point {
   return altKey
     ? { x: startPoint.x * 2 - currentPoint.x, y: startPoint.y * 2 - currentPoint.y }
@@ -133,8 +100,6 @@ describe('createRectangleElement', () => {
   });
 
   it('draws from the centre under alt, doubling both spans around the cursor', () => {
-    // Alt makes `startPoint` the reflection of the cursor, so the box is
-    // symmetric about `currentPoint`.
     const element = createRectangleElement(
       { startPoint: { x: 0, y: 0 }, currentPoint: { x: 50, y: 40 }, shiftKey: false, altKey: true },
       baseProps('r') as never
@@ -143,11 +108,6 @@ describe('createRectangleElement', () => {
   });
 
   it('combines alt and shift: a square anchored at the reflected corner, not centred', () => {
-    // Shift squares the drag rect, and the square keeps the drag rect's
-    // top-left corner. Under Alt that corner is the REFLECTED pointer-down
-    // point (-50, -40), so the square's far corner is the cursor rather than
-    // its centre. Pinned because it is the shared behaviour of rectangle,
-    // ellipse and frame -- not something the diamond tool ever did.
     const element = createRectangleElement(
       { startPoint: { x: 0, y: 0 }, currentPoint: { x: 50, y: 40 }, shiftKey: true, altKey: true },
       baseProps('r') as never
@@ -305,15 +265,6 @@ describe('createDiamondElement', () => {
     );
   });
 
-  /**
-   * The invariant every sibling shape tool holds and the diamond tool did not.
-   *
-   * `renderDiamond` draws a rhombus whose vertices are the midpoints of this
-   * box, and `getElementBounds` computes the hit/overlay hull from it, so the
-   * box IS the element as far as every consumer is concerned. It must
-   * therefore be the drag rectangle: Shift squares it, exactly as it does for
-   * the rectangle tool.
-   */
   it('produces the drag rectangle, agreeing with the rectangle tool for every drag', () => {
     fc.assert(
       fc.property(drag, fc.boolean(), ({ startPoint, currentPoint }, shiftKey) => {
@@ -378,10 +329,6 @@ describe('createFrameElement', () => {
   });
 
   it('owns the title and padding outright, so baseProps cannot override them', () => {
-    // The tool spreads baseProps first and then writes its own title/padding, so
-    // a caller-supplied title is discarded. Pinned as current behaviour:
-    // `useDrawingTools` never passes one, so nothing is broken today, but a
-    // caller that assumes otherwise gets silently ignored.
     const element = createFrameElement(
       { startPoint: { x: 0, y: 0 }, currentPoint: { x: 10, y: 10 }, shiftKey: false },
       { ...baseProps('f'), title: 'Custom', padding: 4 } as never
@@ -410,7 +357,6 @@ describe('createFrameElement', () => {
           baseProps('f') as never
         );
         const expected = expectedBox(startPoint, currentPoint, shiftKey);
-        // Same extents on every drag; only the anchor differs on an exact tie.
         expect(element.width).toBeCloseTo(expected.width, 8);
         expect(element.height).toBeCloseTo(expected.height, 8);
         if (startPoint.x !== currentPoint.x) expect(element.x).toBeCloseTo(expected.x, 8);
@@ -419,19 +365,6 @@ describe('createFrameElement', () => {
     );
   });
 
-  /**
-   * The one place frame and rectangle disagree, and it is a documented
-   * divergence rather than an intended one.
-   *
-   * `frame`/`embed` pick the anchored corner with `current > start ? start :
-   * start - size`; `rectangle`/`ellipse` pick it with `width < 0`. On an exact
-   * axis-aligned tie the two predicates disagree about which quadrant the
-   * square belongs in. A Shift-drag straight down from (0,0) to (0,100) puts a
-   * rectangle at x 0..100 and a frame at x -100..0.
-   *
-   * Reachable, but only on an exact tie, and nothing in the repo says which
-   * quadrant is right, so this is reported rather than "fixed".
-   */
   it('anchors a shift-constrained square in the opposite quadrant from the rectangle tool on an exact axis tie', () => {
     const dragDown = { startPoint: { x: 0, y: 0 }, currentPoint: { x: 0, y: 100 }, shiftKey: true };
     expect(boxOf(createFrameElement(dragDown, baseProps('f') as never))).toEqual({
@@ -478,8 +411,6 @@ describe('createFrameElement', () => {
         const rectangle = boxOf(
           createRectangleElement({ ...state, altKey: false }, baseProps('r') as never)
         );
-        // The two tie predicates only disagree when the drag is exactly
-        // axis-aligned, so compare extents always and the anchor off ties.
         expect(frame.width).toBeCloseTo(rectangle.width, 8);
         expect(frame.height).toBeCloseTo(rectangle.height, 8);
         if (startPoint.x !== currentPoint.x) expect(frame.x).toBeCloseTo(rectangle.x, 8);
@@ -562,8 +493,6 @@ describe('createEmbedElement', () => {
 
 describe('shape tools agree with each other', () => {
   it('all five produce the same box for the same drag, with and without shift', () => {
-    // Exact axis ties are excluded: frame/embed break the tie in the opposite
-    // direction to rectangle/ellipse, which is pinned separately above.
     fc.assert(
       fc.property(drag, fc.boolean(), ({ startPoint, currentPoint }, shiftKey) => {
         if (startPoint.x === currentPoint.x || startPoint.y === currentPoint.y) return;

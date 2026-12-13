@@ -1,36 +1,3 @@
-/**
- * Hot-path measurement for the ADR-002 room-ownership change.
- *
- * THE QUESTION: room ownership must not cost anything per scene mutation. This
- * measures that rather than asserting it, across three configurations run
- * through the identical harness:
- *
- *   baseline   the pre-change ws-server from git HEAD, no Redis. The reference.
- *   no-redis   the current ws-server with no Redis configured. This is the
- *              production configuration, and it must be indistinguishable from
- *              `baseline` — that is the "single-instance path keeps working
- *              exactly as it does today" claim.
- *   ownership  the current ws-server with Redis configured and ownership on,
- *              holding a real lease. Must match `baseline` too, because the
- *              lease must not appear on the mutation path at all.
- *
- * WHAT IS MEASURED: per-message latency from "client 1 sends a scene-delta" to
- * "client 2 receives the relayed scene-delta". Two clients on the same instance
- * means that span is the server's admission work plus its local fan-out and
- * nothing else — no network, no other instance. `client 1` is excluded from the
- * broadcast, so the relay is a real server-side emit rather than an echo.
- *
- * WHAT ELSE IS COUNTED: how many commands reach Redis per mutation. The shim
- * logs every forwarded command, so "commands per mutation" is a count, not an
- * estimate. The number to watch is the *difference* between the `baseline` and
- * `ownership` runs.
- *
- * Rate limiting is respected rather than defeated: the burst size stays under
- * the 30 msgs/s budget and each burst is followed by a pause, so the server is
- * never the reason a measurement is fast or slow.
- *
- * Usage: node scripts/measure-mutation-latency.mjs
- */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -49,20 +16,6 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const CURRENT_APP = path.resolve(HERE, '..');
-/**
- * Where the pre-change tree lives. It is materialised out of git rather than
- * run in place because three other agents are editing the same working tree, so
- * checking anything out here would be destructive to their work.
- *
- *   mkdir -p "$PROOF_BASELINE_DIR"
- *   cd "$REPO" && git archive HEAD apps/ws-server \
- *     | tar -x -C "$PROOF_BASELINE_DIR" --strip-components=2
- *   ln -sfn "$REPO/apps/ws-server/node_modules" "$PROOF_BASELINE_DIR/node_modules"
- *
- * Verified below rather than assumed: a missing or wrong baseline would
- * silently turn the `baseline` row into a second run of the current code and
- * make every delta meaningless.
- */
 const BASELINE_APP = process.env.PROOF_BASELINE_DIR ?? '/tmp/opencode/baseline-ws';
 
 const SHIM_PORT = 18099;
@@ -70,34 +23,14 @@ const TICKET_PORT = 13999;
 const OWNER_ID = 'proof-owner';
 const TEAM_ID = 'proof-team';
 
-/**
- * Two clients must share one room to measure the relay, but the server rejects
- * a second live connection for the same user as a duplicate tab. Team
- * membership is the only multi-user edit path `authorizeRoomAccess` grants
- * (`canEdit = isOwner || isTeamMember`), so both proof users join one team and
- * the latency room is a team file.
- */
 const USERS = [`${OWNER_ID}-1`, `${OWNER_ID}-2`];
 
-// Keep the two clients on distinct users: the server rejects a second live
-// connection for the same user in one room as a duplicate tab, which would end
-// the measurement early.
-// One `scene-delta` message carries a burst of elements, so there are two
-// different denominators in play and conflating them would be misleading:
-// message latency (what the table reports) and per-element element counts.
-// BURST_PAUSE_MS keeps the burst under the 30 msgs/s rate-limit budget.
 const ELEMENTS = 480;
 const BURST = 20;
 const BURST_PAUSE_MS = 700;
 const MESSAGES = ELEMENTS / BURST;
 const ROOM_PREFIX = 'latency-room';
 
-/**
- * Interleaved repetitions per scenario. One measurement of a sub-millisecond
- * effect on a shared machine is not a measurement; the reported figure is the
- * median across rounds and the per-round p50s are printed so the noise floor is
- * visible next to the delta being claimed.
- */
 const REPEATS = Number(process.env.PROOF_REPEATS ?? 3);
 
 function waitForPort(port, timeoutMs = 25_000) {
@@ -175,8 +108,6 @@ async function startTicketStub() {
     req.resume();
     req.on('end', () => {
       counter += 1;
-      // Two distinct users, both team members, so the duplicate-tab guard does
-      // not end the measurement and neither client is read-only.
       const userId = USERS[(counter - 1) % USERS.length];
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(
@@ -234,8 +165,6 @@ async function runScenario({ label, appDir, port, useRedis, ownershipOff, shim, 
     WS_ROOM_OWNERSHIP: ownershipOff ? 'off' : '',
     WS_ROOM_LEASE_TTL_MS: '30000',
     WS_ROOM_LEASE_RENEW_MS: '2000',
-    // Long enough that neither the debounce nor the periodic tick runs during
-    // the measurement: this is about the mutation path, not the save path.
     PERIODIC_SAVE_INTERVAL_MS: '600000',
     ACCESS_RECHECK_THROTTLE_MS: '600000',
   });
@@ -288,7 +217,6 @@ async function runScenario({ label, appDir, port, useRedis, ownershipOff, shim, 
       for (const el of payload) sentAt.set(el.id, at);
       await new Promise(resolve => setTimeout(resolve, BURST_PAUSE_MS));
     }
-    // Let the last burst drain.
     await new Promise(resolve => setTimeout(resolve, 1500));
 
     const samples = [];
@@ -328,9 +256,6 @@ async function runScenario({ label, appDir, port, useRedis, ownershipOff, shim, 
 }
 
 async function main() {
-  // A stale or missing baseline is the one failure mode that would make every
-  // number below wrong without looking wrong, so it is checked explicitly:
-  // the pre-change tree must not contain room ownership at all.
   const { existsSync, readFileSync } = await import('node:fs');
   if (!existsSync(path.join(BASELINE_APP, 'src/index.ts'))) {
     throw new Error(
@@ -371,19 +296,10 @@ async function main() {
   const scenarios = [
     { label: 'baseline', appDir: BASELINE_APP, port: 13201, useRedis: false },
     { label: 'no-redis', appDir: CURRENT_APP, port: 13202, useRedis: false },
-    // The isolating scenario. Turning Redis on also switches `rateLimiter.ts`
-    // from its in-memory bucket to the Upstash limiter, which costs one HTTP
-    // round-trip per message — a pre-existing cost, not this change's. So the
-    // only fair way to price the lease is to compare Redis-on/ownership-on
-    // against Redis-on/ownership-off.
     { label: 'redis-no-own', appDir: CURRENT_APP, port: 13204, useRedis: true, ownershipOff: true },
     { label: 'ownership', appDir: CURRENT_APP, port: 13203, useRedis: true },
   ];
 
-  // Interleave the repetitions. Running each scenario once in sequence let a
-  // slow patch on the machine land entirely on one configuration and show up as
-  // a several-millisecond "effect"; alternating order makes that drift hit both
-  // sides of every comparison, so a real per-mutation cost has to survive it.
   const runs = [];
   try {
     for (let round = 0; round < REPEATS; round += 1) {
@@ -403,7 +319,6 @@ async function main() {
   report(runs);
 }
 
-/** Median across rounds, so one slow round cannot carry a conclusion. */
 function median(values) {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);

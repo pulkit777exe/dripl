@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { computeElementCanvasSize } from './staticScene';
 
-// Mirrors ELEMENT_CANVAS_AREA_LIMIT / ELEMENT_CANVAS_AXIS_LIMIT. Keep these
-// in sync with the constants they shadow.
 const AREA_LIMIT = 16_777_216;
 const AXIS_LIMIT = 32_767;
 const PADDING = 10;
@@ -34,7 +32,6 @@ describe('computeElementCanvasSize', () => {
   });
 
   it('caps a single axis beyond the browser per-axis limit', () => {
-    // 40,000 world px at dpr 1 would ask for a 40,020 px surface.
     const size = computeElementCanvasSize(40_000, 100, 1, PADDING);
     expect(size.width).toBeLessThanOrEqual(AXIS_LIMIT);
     expect(size.height).toBeLessThanOrEqual(AXIS_LIMIT);
@@ -42,7 +39,6 @@ describe('computeElementCanvasSize', () => {
   });
 
   it('caps total area for a large square element', () => {
-    // 8,000 x 8,000 is 64M pixels without a cap: over 4x the area limit.
     const size = computeElementCanvasSize(8_000, 8_000, 1, PADDING);
     expect(size.width * size.height).toBeLessThanOrEqual(AREA_LIMIT);
     expect(size.width).toBeLessThanOrEqual(AXIS_LIMIT);
@@ -50,8 +46,6 @@ describe('computeElementCanvasSize', () => {
   });
 
   it('keeps a pathologically large element inside both limits', () => {
-    // ~1.6 billion pixels if uncapped. This must not throw and must stay
-    // allocatable.
     const size = computeElementCanvasSize(40_000, 40_000, 1, PADDING);
     expect(size.width * size.height).toBeLessThanOrEqual(AREA_LIMIT);
     expect(Number.isFinite(size.scale)).toBe(true);
@@ -66,8 +60,6 @@ describe('computeElementCanvasSize', () => {
   });
 
   it('does not cap an element that is large only because of a high dpr', () => {
-    // 2,000 world px at dpr 2 is 4,040 px per axis: legal, and under the area
-    // limit, so it must pass through untouched.
     const size = computeElementCanvasSize(2_000, 2_000, 2, PADDING);
     expect(size.scale).toBe(1);
     expect(size.width).toBe(4_040);

@@ -74,7 +74,7 @@ export function DashboardSidebar() {
       const response = await apiClient.listFiles({ page: 1, limit: 1 });
       setUsedCanvases(response.total);
     } catch {
-      // Keep previous count on transient failures.
+      /* keep usage unknown */
     } finally {
       setUsageLoading(false);
     }
@@ -100,7 +100,6 @@ export function DashboardSidebar() {
 
   return (
     <aside className="relative z-10 flex shrink-0 items-center border-b border-[#E4E0D9] bg-[#F0EDE6] md:h-full md:w-60 md:flex-col md:items-stretch md:border-r md:border-b-0">
-      {/* Workspace header */}
       <div className="hidden px-4 pt-4 pb-3 md:block">
         <div className="flex items-center gap-3 p-2 mb-3 bg-[#FAFAF7] border border-[#E4E0D9] rounded-xl shadow-sm">
           <div className="relative h-8 w-8 rounded-lg overflow-hidden bg-white border border-[#E4E0D9] flex items-center justify-center">
@@ -118,8 +117,6 @@ export function DashboardSidebar() {
                 alt="Workspace icon"
                 fill
                 sizes="32px"
-                // Pre-optimized local asset; avoids a /_next/image round-trip for
-                // the sidebar icon. `fill` needs no width/height here.
                 unoptimized
                 className="object-contain p-1"
               />
@@ -133,7 +130,6 @@ export function DashboardSidebar() {
           </div>
         </div>
 
-        {/* New canvas button */}
         <button
           onClick={() => router.push('/canvas')}
           className="w-full flex items-center justify-center gap-1.5 rounded-lg border border-[#E4E0D9] bg-[#FAFAF7] px-3 py-2 text-[13px] font-medium text-[#1A1917] transition-colors hover:bg-[#E8E5DE] shadow-sm"
@@ -163,7 +159,6 @@ export function DashboardSidebar() {
         </div>
       </div>
 
-      {/* Navigation */}
       <div className="min-w-0 flex-1 p-2 md:mt-2 md:px-3">
         <nav aria-label="Dashboard" className="flex flex-wrap gap-1 md:flex-col">
           {navItems.map(item => {
@@ -191,13 +186,11 @@ export function DashboardSidebar() {
         </nav>
       </div>
 
-      {/* User Card */}
       {user && (
         <div className="shrink-0 p-2 md:mt-auto md:px-3 md:pb-4">
           <div
             className={`p-1.5 flex flex-col gap-1 rounded-xl border border-[#E4E0D9] bg-[#FAFAF7] shadow-sm t-theme`}
           >
-            {/* Expanded Menu */}
             {(userMenuOpen || closing) && (
               <div
                 className={`t-dropdown absolute top-full right-2 w-52 space-y-0.5 rounded-lg border border-[#E4E0D9] bg-[#FAFAF7] px-1.5 pt-1.5 pb-1 shadow-sm md:static md:w-auto md:border-0 md:shadow-none ${userMenuOpen ? 'is-open' : closing ? 'is-closing' : ''}`}
@@ -236,7 +229,6 @@ export function DashboardSidebar() {
               </div>
             )}
 
-            {/* Toggle Button */}
             <button
               type="button"
               aria-label="Account menu"

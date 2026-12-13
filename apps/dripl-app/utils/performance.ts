@@ -32,14 +32,6 @@ export function throttle<TArgs extends unknown[], TReturn>(
   };
 }
 
-// Keep user timing instrumentation opt-in outside development. The canvas
-// render path can run on every pointer frame; accumulating measures in a
-// production build adds work without a consumer.
-//
-// The one exception is an explicit `?perf=1` in the URL: the Playwright
-// performance spec runs against production builds through exactly that flag,
-// because the collector it reads would otherwise not exist there. Default
-// traffic never carries it, so users pay nothing.
 let cachedMeasurementEnabled: boolean | null = null;
 
 function hasPerfFlag(): boolean {
@@ -61,8 +53,6 @@ export function isPerfMeasurementEnabled(): boolean {
   return cachedMeasurementEnabled;
 }
 
-/** Test-only escape hatch: `vi.resetModules` gives a fresh module (and a fresh
- * cache), but tests that toggle the URL within one import need this. */
 export function resetPerfMeasurementCache(): void {
   cachedMeasurementEnabled = null;
 }

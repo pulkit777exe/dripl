@@ -32,13 +32,6 @@ function moveSelection(state: CanvasStoreState, ids: string[], direction: 1 | -1
   return next === ordered ? state : commitOrder(state, next);
 }
 
-/**
- * Arrange actions — extracted from `canvasSlice.ts`.
- *
- * Z-order (fractional-index), alignment, distribution, and grouping. All
- * mutations go through history and rebuild the id map, matching the CRUD
- * conventions in `elementActions.ts`.
- */
 export const createArrangeActions: StateCreator<
   CanvasStoreState,
   [],
@@ -187,7 +180,6 @@ export const createArrangeActions: StateCreator<
 
       const nextElements = state.elements.map(element => {
         if (idSet.has(element.id) && !element.locked) {
-          // Use mutateElement to bump version and invalidate caches
           return mutateElement(element, { groupId });
         }
         return element;
@@ -213,7 +205,6 @@ export const createArrangeActions: StateCreator<
 
       const nextElements = state.elements.map(element => {
         if (ids.includes(element.id) && !element.locked && element.groupId) {
-          // Omit groupId to ungroup the element (rest siblings are ignored by the unused-vars rule).
           const { groupId: _omittedGroupId, ...rest } = element;
           void _omittedGroupId;
           const updated = {
@@ -222,7 +213,6 @@ export const createArrangeActions: StateCreator<
             versionNonce: Math.floor(Math.random() * 2000000000),
             updated: Date.now(),
           } as DriplElement;
-          // Invalidate caches for the updated element
           invalidateElementCache(element.id);
           clearShapeFromCache(element);
           return updated;

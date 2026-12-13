@@ -57,12 +57,9 @@ describe('tombstones', () => {
     room.elements.set('a', el('a', 2, 9));
     deleteWithTombstone(room, 'a');
 
-    // Edit made against the pre-delete state (same version the deleted
-    // element had) must lose to the tombstone.
     expect(acceptElement(room, el('a', 2, 10))).toBeNull();
     expect(room.elements.has('a')).toBe(false);
     expect(isSupersededByTombstone(room, el('a', 2, 10))).toBe(true);
-    // The marker itself survives the rejected write.
     expect(getLiveTombstone(room, 'a')).toBeDefined();
   });
 
@@ -84,7 +81,6 @@ describe('tombstones', () => {
 
     expect(getLiveTombstone(room, 'a', TOMBSTONE_TTL_MS)).toBeUndefined();
     expect(room.tombstones.has('a')).toBe(false);
-    // A stale edit is admissible again once the marker is gone.
     expect(acceptElement(room, el('a', 1, 2))).not.toBeNull();
   });
 
@@ -108,8 +104,8 @@ describe('mergeMemoryWithStored', () => {
 
   it('lets the fresher version win per id and keeps stored-only ids', () => {
     const room = getOrCreateRoom('m1');
-    room.elements.set('a', el('a', 2, 1)); // beats stored a@v1
-    room.elements.set('c', el('c', 1, 1)); // beats stored c@v3? no — loses
+    room.elements.set('a', el('a', 2, 1));
+    room.elements.set('c', el('c', 1, 1));
 
     const { merged, resurrected } = mergeMemoryWithStored(room, [
       el('a', 1, 1),
@@ -119,23 +115,16 @@ describe('mergeMemoryWithStored', () => {
     expect(merged.get('a')).toMatchObject({ version: 2 });
     expect(merged.get('c')).toMatchObject({ version: 3 });
     expect(merged.get('b')).toMatchObject({ version: 1 });
-    // Only b is stored-only; c is already in memory (stored v3 won).
     expect(resurrected.map(e => e.id).sort()).toEqual(['b']);
   });
 
   it('keeps the stored copy on an exact version tie (pin-and-freeze)', () => {
-    // Q3 decision: the three tie treatments (live strict, merge
-    // stored-wins-tie, adoption existence-check) are pinned, not unified.
-    // Same version AND nonce means the same edit, so either side is
-    // identical — but the choice must be stable or replicas flip-flop.
     const room = getOrCreateRoom('m-tie');
     const memoryEl = { ...el('a', 2, 5), x: 999 };
     room.elements.set('a', memoryEl);
 
     const { merged, resurrected } = mergeMemoryWithStored(room, [el('a', 2, 5)]);
-    // compareElementFreshness is 0, not > 0: stored wins the merged map.
     expect(merged.get('a')).toMatchObject({ x: 0 });
-    // Memory already holds the id, so nothing is resurrected into it.
     expect(resurrected).toEqual([]);
     expect(room.elements.get('a')).toMatchObject({ x: 999 });
   });
@@ -143,7 +132,7 @@ describe('mergeMemoryWithStored', () => {
   it('drops stored elements beaten by a live tombstone', () => {
     const room = getOrCreateRoom('m2');
     room.elements.set('a', el('a', 2, 1));
-    deleteWithTombstone(room, 'a'); // tombstone v3 beats stored a@v2
+    deleteWithTombstone(room, 'a');
 
     const { merged, resurrected } = mergeMemoryWithStored(room, [el('a', 2, 5)]);
     expect(merged.has('a')).toBe(false);

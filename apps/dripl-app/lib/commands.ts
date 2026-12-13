@@ -26,16 +26,6 @@ import {
 } from 'lucide-react';
 import type { ActiveTool } from '@/lib/store';
 
-/**
- * Command palette model — extracted from `CommandPalette`.
- *
- * Command definitions (labels, keywords, icons, actions) plus the fuzzy
- * matcher and the query filter. The component keeps palette chrome:
- * open/close, grouping, keyboard navigation, and rendering. `perform`
- * closures run against the context passed in, so the table is testable
- * with mock functions.
- */
-
 export type CommandCategory = 'view' | 'tools' | 'actions';
 
 export interface Command {
@@ -81,7 +71,6 @@ export function fuzzyMatch(query: string, text: string): number {
   return queryIndex === normalizedQuery.length ? score : 0;
 }
 
-/** Score-filter a command list against a raw query (highest first). */
 export function filterCommands(commands: Command[], query: string): Command[] {
   const normalizedQuery = query.trim().toLowerCase();
   if (!normalizedQuery) {

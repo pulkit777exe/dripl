@@ -170,7 +170,6 @@ describe('useCanvasPointerEvents select flow', () => {
     act(() => {
       result.current.handlePointerDown(pointerEvent(250, 200));
     });
-    // Clicking empty space clears the selection and pends (not starts) the marquee.
     expect(useCanvasStore.getState().selectedIds.size).toBe(0);
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
     expect(result.current.interactionRef.current.pendingMarqueeStart).toEqual({
@@ -185,11 +184,8 @@ describe('useCanvasPointerEvents select flow', () => {
     act(() => {
       result.current.handlePointerUp(pointerEvent(450, 200));
     });
-    // Marquee (250,200)-(450,200)... zero-height span covers nothing vertically
-    // at y=200 (elements live at y 0..80): selection stays empty.
     expect(useCanvasStore.getState().selectedIds.size).toBe(0);
 
-    // A marquee covering element b selects exactly b.
     act(() => {
       result.current.handlePointerDown(pointerEvent(250, -10));
     });

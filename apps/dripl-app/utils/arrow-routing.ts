@@ -1,17 +1,12 @@
 import type { Point, DriplElement } from '@dripl/common';
 import { getElementBounds } from '@dripl/math/intersection';
 
-/**
- * Advanced Arrow Routing System
- * Per TDD Section 7: Advanced Arrow System
- */
-
 export type ArrowStyle = 'straight' | 'curved' | 'elbow';
 export type ArrowheadType = 'triangle' | 'dot' | 'bar' | 'diamond' | 'none';
 
 export interface ArrowRoutingOptions {
   style: ArrowStyle;
-  curvature?: number; // For curved arrows (0-1)
+  curvature?: number;
   startArrowhead?: ArrowheadType;
   endArrowhead?: ArrowheadType;
   snapToShape?: boolean;
@@ -19,34 +14,18 @@ export interface ArrowRoutingOptions {
   targetElement?: DriplElement;
 }
 
-/**
- * Calculate points for a straight arrow
- */
 export function calculateStraightPath(start: Point, end: Point): Point[] {
   return [start, end];
 }
 
-/**
- * Calculate points for a curved (bezier) arrow
- */
 export function calculateCurvedPath(start: Point, end: Point, curvature: number = 0.5): Point[] {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
 
-  // Calculate control points for quadratic bezier
   const midX = (start.x + end.x) / 2;
   const midY = (start.y + end.y) / 2;
 
-  // Offset perpendicular to the line
   const length = Math.sqrt(dx * dx + dy * dy);
-  // A zero-length segment has no direction, so the perpendicular offset is 0/0.
-  // The control point then comes out `{x: NaN, y: NaN}`, and because it is the
-  // middle point of the path, every consumer downstream inherits the NaN: the
-  // renderer silently drops the element, and a serialised arrow round-trips with
-  // `"NaN"` in it. The identical function in
-  // `packages/element/src/rough-renderer.ts` carries this guard; this copy had
-  // drifted from it. A degenerate arrow is a straight line, so [start, end] is
-  // both correct and finite.
   if (length === 0) return [start, end];
   const offsetX = (-dy / length) * length * curvature * 0.25;
   const offsetY = (dx / length) * length * curvature * 0.25;
@@ -59,38 +38,19 @@ export function calculateCurvedPath(start: Point, end: Point, curvature: number 
   return [start, controlPoint, end];
 }
 
-/**
- * Calculate points for an elbow (orthogonal) arrow
- * Uses Manhattan distance routing
- */
 export function calculateElbowPath(start: Point, end: Point): Point[] {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
 
-  // Determine whether to go horizontal first or vertical first
-  // based on which distance is longer
   const goHorizontalFirst = Math.abs(dx) > Math.abs(dy);
 
   if (goHorizontalFirst) {
-    // Horizontal then vertical
-    return [
-      start,
-      { x: end.x, y: start.y }, // Corner point
-      end,
-    ];
+    return [start, { x: end.x, y: start.y }, end];
   } else {
-    // Vertical then horizontal
-    return [
-      start,
-      { x: start.x, y: end.y }, // Corner point
-      end,
-    ];
+    return [start, { x: start.x, y: end.y }, end];
   }
 }
 
-/**
- * Calculate arrow path based on style
- */
 export function calculateArrowPath(
   start: Point,
   end: Point,
@@ -108,18 +68,14 @@ export function calculateArrowPath(
   }
 }
 
-/**
- * Get arrowhead points for different arrowhead types
- */
 export function getArrowheadPoints(
   tip: Point,
-  direction: Point, // Unit vector pointing toward tip
+  direction: Point,
   type: ArrowheadType,
   size: number = 10
 ): Point[] {
   switch (type) {
     case 'triangle': {
-      // Standard triangle arrowhead
       const base = {
         x: tip.x - direction.x * size,
         y: tip.y - direction.y * size,
@@ -140,12 +96,10 @@ export function getArrowheadPoints(
     }
 
     case 'dot': {
-      // Dot - return center point (render as circle)
       return [tip];
     }
 
     case 'bar': {
-      // Bar - perpendicular line at tip
       const perpX = -direction.y;
       const perpY = direction.x;
       return [
@@ -161,7 +115,6 @@ export function getArrowheadPoints(
     }
 
     case 'diamond': {
-      // Diamond shape
       const base = {
         x: tip.x - direction.x * size * 0.5,
         y: tip.y - direction.y * size * 0.5,
@@ -191,9 +144,6 @@ export function getArrowheadPoints(
   }
 }
 
-/**
- * Calculate direction vector from line segment
- */
 export function getDirectionVector(start: Point, end: Point): Point {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
@@ -209,10 +159,6 @@ export function getDirectionVector(start: Point, end: Point): Point {
   };
 }
 
-/**
- * Snap arrow endpoint to shape binding
- * Per TDD Section 7.3: Binding System
- */
 export function snapToShapeBinding(
   point: Point,
   element: DriplElement,
@@ -220,12 +166,11 @@ export function snapToShapeBinding(
 ): Point {
   const bounds = getElementBounds(element);
 
-  // Calculate anchor points on shape edges
   const anchorPoints: Point[] = [
-    { x: bounds.x, y: bounds.y + bounds.height / 2 }, // Left center
-    { x: bounds.x + bounds.width, y: bounds.y + bounds.height / 2 }, // Right center
-    { x: bounds.x + bounds.width / 2, y: bounds.y }, // Top center
-    { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height }, // Bottom center
+    { x: bounds.x, y: bounds.y + bounds.height / 2 },
+    { x: bounds.x + bounds.width, y: bounds.y + bounds.height / 2 },
+    { x: bounds.x + bounds.width / 2, y: bounds.y },
+    { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height },
   ];
 
   let closestPoint: Point = point;
@@ -243,13 +188,9 @@ export function snapToShapeBinding(
   return closestPoint;
 }
 
-/**
- * Calculate binding information for arrow
- * Per TDD Section 7.3
- */
 export interface ArrowBinding {
   elementId: string;
-  focus: number; // 0-1, position on element edge
+  focus: number;
 }
 
 export function calculateArrowBinding(
@@ -258,35 +199,27 @@ export function calculateArrowBinding(
 ): ArrowBinding | null {
   const bounds = getElementBounds(targetElement);
 
-  // Calculate focus (position on edge as 0-1 value)
   const centerX = bounds.x + bounds.width / 2;
   const centerY = bounds.y + bounds.height / 2;
 
   const dx = arrowEnd.x - centerX;
   const dy = arrowEnd.y - centerY;
 
-  // Determine which edge the arrow is pointing to
   const absDx = Math.abs(dx);
   const absDy = Math.abs(dy);
 
   let focus: number;
 
   if (absDx > absDy) {
-    // Pointing to left or right edge
     if (dx > 0) {
-      // Right edge
       focus = bounds.height > 0 ? 0.5 + (dy / bounds.height) * 0.5 : 0.5;
     } else {
-      // Left edge
       focus = bounds.height > 0 ? 0.5 - (dy / bounds.height) * 0.5 : 0.5;
     }
   } else {
-    // Pointing to top or bottom edge
     if (dy > 0) {
-      // Bottom edge
       focus = bounds.width > 0 ? 0.5 + (dx / bounds.width) * 0.5 : 0.5;
     } else {
-      // Top edge
       focus = bounds.width > 0 ? 0.5 - (dx / bounds.width) * 0.5 : 0.5;
     }
   }
@@ -297,34 +230,25 @@ export function calculateArrowBinding(
   };
 }
 
-/**
- * Recalculate arrow anchor based on binding when shape moves
- * Per TDD Section 7.3
- */
 export function recalculateBinding(binding: ArrowBinding, element: DriplElement): Point {
   const bounds = getElementBounds(element);
 
-  // Calculate point on edge based on focus value
   if (binding.focus < 0.25) {
-    // Top edge
     return {
       x: bounds.x + binding.focus * 4 * bounds.width,
       y: bounds.y,
     };
   } else if (binding.focus < 0.5) {
-    // Right edge
     return {
       x: bounds.x + bounds.width,
       y: bounds.y + (binding.focus - 0.25) * 4 * bounds.height,
     };
   } else if (binding.focus < 0.75) {
-    // Bottom edge
     return {
       x: bounds.x + (binding.focus - 0.5) * 4 * bounds.width,
       y: bounds.y + bounds.height,
     };
   } else {
-    // Left edge
     return {
       x: bounds.x,
       y: bounds.y + (binding.focus - 0.75) * 4 * bounds.height,

@@ -2,23 +2,6 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import type { ArrowStyle, DriplElement } from '@dripl/common';
 
-/**
- * The one-line setters and the draft lifecycle in `lib/store/canvasSlice.ts`.
- *
- * `canvasSlice.ts` is the composition root: it holds the initial state, delegates element
- * and arrange work to sibling slices, and keeps only the setters, the draft lifecycle and
- * the selection wrappers itself. The setters look trivial enough to be untested, and that
- * is exactly the risk — a setter that writes the wrong state key, or the wrong default,
- * is invisible in review and produces a UI that ignores the click. So each is asserted on
- * the store value it names, and the two that can be *swapped* with a neighbour
- * (`selectElement`'s replace-vs-add argument, `commitDraft`'s two early returns) are
- * asserted on their side effects, since those are what a wrong implementation changes.
- *
- * `commitDraft`'s duplicate-id refusal is the load-bearing one: it returns `null` and drops
- * the draft instead of writing a second element with an id the scene already holds, which
- * would corrupt the id-to-element index that the whole renderer keys on.
- */
-
 const rect = (id: string, extra: Partial<DriplElement> = {}): DriplElement =>
   ({
     id,
@@ -78,8 +61,6 @@ describe('selectElement — replace by default, extend on request', () => {
   it('replaces the selection when addToSelection is omitted', () => {
     state().selectElement('a');
     state().selectElement('b');
-    // Not a union: a plain click on the canvas is a replace, and a leaked previous
-    // selection here would drag every selected shape.
     expect([...state().selectedIds]).toEqual(['b']);
   });
 
@@ -102,8 +83,6 @@ describe('selectElement — replace by default, extend on request', () => {
   });
 
   it('installs a fresh Set rather than mutating the previous one', () => {
-    // Pointer handlers read `selectedIds` before dispatching; mutating in place would let
-    // an in-flight handler see a selection the user never made.
     state().selectElement('a');
     const first = state().selectedIds;
     state().selectElement('b', true);
@@ -141,8 +120,6 @@ describe('one-line state setters', () => {
   });
 
   it('setPendingEmbed with no title stores an absent title, not an empty string', () => {
-    // The modal reads `pendingEmbed.title` to decide whether to show a heading; an empty
-    // string would render a blank one where a titleless embed should render none.
     state().setPendingEmbed('https://example.com');
     expect(state().pendingEmbed).toEqual({ url: 'https://example.com' });
     expect(state().pendingEmbed?.title).toBeUndefined();
@@ -155,8 +132,6 @@ describe('one-line state setters', () => {
   });
 
   it('clearClipboard empties the array rather than nulling it', () => {
-    // The type is `DriplElement[]`, not nullable: a paste path reads `.length` directly,
-    // so null would turn a cleared clipboard into a crash on the next copy/paste.
     state().setClipboard([rect('a'), rect('b')]);
     expect(state().clipboard).toHaveLength(2);
     state().clearClipboard();
@@ -182,17 +157,12 @@ describe('commitDraft — refusals', () => {
     const committed = state().commitDraft();
 
     expect(committed).toBeNull();
-    // The scene still holds the original at its original position: not a second `a`, and
-    // not the draft's geometry overwriting the committed element.
     const after = state();
     expect(after.elements).toHaveLength(1);
     expect(after.elements[0]?.x).toBe(0);
     expect(after.elements[0]?.version).toBe(5);
-    // The draft is dropped and the lifecycle rewound, so the canvas does not sit in
-    // `drawing` with nothing to draw.
     expect(after.draftElement).toBeNull();
     expect(after.drawingLifecycle).toBe('idle');
-    // A refused commit is not a mutation, so it must not appear in history.
     expect(after.past).toHaveLength(0);
   });
 

@@ -14,17 +14,7 @@ import {
 import { ImageStoreError } from '../../storage/imageStore';
 import { logger } from '../../logger';
 
-/**
- * Firebase through the env contract: which variable switches it on, what it
- * refuses, and what `describeImageStoreConfig` is allowed to say.
- *
- * No credentials and no network. The private key is a real RSA key generated
- * in-process — the driver parses it at construction, so a fake one would make
- * the "accepts a real PEM" case pass for the wrong reason — and every store
- * built here gets a stub signer, so nothing reaches `oauth2.googleapis.com`.
- */
 const { privateKey: generatedKeyObject } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-/** Trimmed, because `normalizeFirebasePrivateKey` trims — see the sibling test. */
 const PRIVATE_KEY_PEM = generatedKeyObject
   .export({ type: 'pkcs8', format: 'pem' })
   .toString()
@@ -47,7 +37,6 @@ function expectNotConfigured(fn: () => unknown, variable: string): ImageStoreErr
     expect(error).toBeInstanceOf(ImageStoreError);
     const storeError = error as ImageStoreError;
     expect(storeError.code).toBe('not_configured');
-    // The message names the variable. It must never contain its value.
     expect(storeError.message).toContain(variable);
     return storeError;
   }
@@ -75,8 +64,6 @@ describe('resolveImageStoreConfig — firebase is selected by its bucket', () =>
   });
 
   it('is ignored when the bucket is unset, so the filesystem default is untouched', () => {
-    // The regression a third driver could have introduced: a deployment that
-    // has never heard of Firebase must configure nothing and change nothing.
     const config = resolveImageStoreConfig({
       IMAGE_FIREBASE_CLIENT_EMAIL: CLIENT_EMAIL,
       IMAGE_FIREBASE_PRIVATE_KEY: PRIVATE_KEY_PEM,
@@ -102,7 +89,6 @@ describe('resolveImageStoreConfig — firebase is selected by its bucket', () =>
 
     expect(config).toMatchObject({
       prefix: 'tenants/acme',
-      // The Firebase Storage emulator runs on http, so http must be accepted.
       endpoint: 'http://127.0.0.1:9199',
       requestTimeoutMs: 3000,
     });
@@ -130,10 +116,6 @@ describe('resolveImageStoreConfig — firebase is selected by its bucket', () =>
 
 describe('resolveImageStoreConfig — exactly one object store, or none', () => {
   it('refuses a configuration with both buckets set', () => {
-    // A deployment migrating sets the new bucket first and clears the old one
-    // second. A silent precedence rule would spend that window writing images
-    // to the bucket the operator is leaving, and the only symptom would be a
-    // 404 on an object a PUT reported success for.
     const error = expectNotConfigured(
       () =>
         resolveImageStoreConfig({
@@ -176,8 +158,6 @@ describe('resolveImageStoreConfig — misconfiguration is refused, loudly and sa
   });
 
   it('tags a firebase misconfiguration as firebase, not s3', () => {
-    // Getting this wrong sends an operator to the wrong half of `.env.example`
-    // while holding the problem.
     const error = expectNotConfigured(
       () => resolveImageStoreConfig({ IMAGE_FIREBASE_BUCKET: 'dripl-images.appspot.com' }),
       'IMAGE_FIREBASE_CLIENT_EMAIL'
@@ -239,9 +219,6 @@ describe('resolveImageStoreConfig — misconfiguration is refused, loudly and sa
   });
 
   it('refuses a prefix that could write outside the namespace', () => {
-    // Not a traversal — the whole object name is percent-encoded — but a
-    // `..` segment would be faithfully written, putting images outside the
-    // prefix the operator believed they had confined them to.
     for (const prefix of [
       '../admin',
       'images/../admin',
@@ -295,8 +272,6 @@ describe('describeImageStoreConfig — the loggable view', () => {
       bucket: 'dripl-images.appspot.com',
       endpoint: DEFAULT_FIREBASE_ENDPOINT,
       prefix: 'images',
-      // The identifier is a deliberate inclusion: it answers whose credentials
-      // are in use, which is the first question during a storage outage.
       clientEmail: CLIENT_EMAIL,
     });
     expect(JSON.stringify(described)).not.toContain(PRIVATE_KEY_PEM);
@@ -304,8 +279,6 @@ describe('describeImageStoreConfig — the loggable view', () => {
   });
 
   it('has no field a private key could be put into', () => {
-    // A structural assertion: adding one is an excess-property compile error,
-    // so this fails to compile rather than passing quietly.
     expect(
       Object.keys(describeImageStoreConfig(resolveImageStoreConfig(FULL_FIREBASE_ENV)))
     ).not.toContain('privateKey');
@@ -403,9 +376,6 @@ describe('createImageStore', () => {
   });
 
   it('re-checks the bucket name at construction, for a hand-built config', () => {
-    // `createImageStore` is exported and callable with a config that did not
-    // come from `resolveImageStoreConfig`, so the URL-safety check has to be at
-    // the point of construction too.
     const config = {
       kind: 'firebase',
       bucket: 'bucket@evil.example.com',

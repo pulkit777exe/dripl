@@ -6,18 +6,6 @@ import type { SharedFileSummary } from '@/lib/api';
 
 const PAGE_SIZE = 20;
 
-/**
- * Collections, rendered on the server.
- *
- * Same conversion and same reasons as `app/dashboard/page.tsx`: the list used to
- * be fetched from `useEffect` behind a full-page `PageSkeleton`, twice on mount.
- * The rows are one person's, so this route is dynamic and `no-store` — a
- * prerender of somebody else's shares would be a disclosure, not a cache.
- *
- * Authentication is gated in `layout.tsx`, which is the segment's layout and so
- * covers this route too; the checks here are the same belt-and-braces the
- * dashboard keeps, and the reason is written in `app/dashboard/layout.tsx`.
- */
 export default async function CollectionsPage(): Promise<React.ReactNode> {
   const userId = await readSessionUserId();
   if (!userId) redirect('/login');

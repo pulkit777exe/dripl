@@ -55,9 +55,6 @@ describe('matchMarqueeElements', () => {
   });
 
   it('does not select a hollow shape from a marquee inside its interior', () => {
-    // Regression: bounds-only selection selected a transparent rectangle when
-    // the marquee never touched its outline. Excalidraw treats the outline as
-    // the hit target when there is no fill.
     const hollow = [
       rect('hollow', 0, 0, { width: 100, height: 100, backgroundColor: 'transparent' }),
     ];

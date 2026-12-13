@@ -33,9 +33,7 @@ interface InteractiveCanvasProps {
   localUserId?: string | null;
   hoveredBindingId?: string | null;
   startPointBindingId?: string | null;
-  /** Preserve intermediate samples for freehand/eraser gestures. */
   preservePointerSamples?: boolean;
-  /** CSS cursor for the interactive surface, derived from the active tool. */
   cursor?: string;
 }
 
@@ -222,9 +220,6 @@ const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
 
   const handlePointerDown = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
-      // Keep keyboard navigation attached to the editor when a pointer starts
-      // on either canvas layer. Pointer capture below still lets the gesture
-      // continue outside the visible canvas bounds.
       event.currentTarget.focus();
       flushPointerMove();
       onPointerDown?.(event);
@@ -234,24 +229,16 @@ const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
 
   const handlePointerUp = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
-      // Apply the final coalesced move before finalizing a drag/drawing so the
-      // committed element includes the release position.
       flushPointerMove();
       onPointerUp?.(event);
     },
     [flushPointerMove, onPointerUp]
   );
 
-  // Middle-button autoscroll is governed by mousedown/auxclick, not
-  // pointerdown (whose preventDefault the pan path already calls), so without
-  // these the browser starts autoscrolling on middle-drag.
   const suppressMiddleButton = useCallback((event: React.MouseEvent<HTMLCanvasElement>) => {
     if (event.button === 1) event.preventDefault();
   }, []);
 
-  // An interrupted gesture (touch cancel, alert, drag-and-drop) rolls back
-  // instead of committing: queued moves are dropped so nothing re-arms after
-  // the rollback.
   const handlePointerCancel = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
       dropPointerMove();
@@ -262,9 +249,6 @@ const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
 
   const handlePointerLeave = useCallback(
     (event: React.PointerEvent<HTMLCanvasElement>) => {
-      // Pointer capture is the normal path. Only use leave as a cleanup
-      // fallback for browsers that do not implement it; otherwise leaving the
-      // canvas would prematurely finish a drag or freehand stroke.
       if (
         typeof event.currentTarget.hasPointerCapture === 'function' &&
         event.currentTarget.hasPointerCapture(event.pointerId)

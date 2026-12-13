@@ -22,7 +22,6 @@ export interface CanvasSlice {
   panY: number;
   gridEnabled: boolean;
   gridSize: number;
-  /** Scene background override; null follows the theme default. */
   canvasBackground: string | null;
   marqueeSelectionMode: 'intersecting' | 'contained';
   currentStrokeColor: string;
@@ -39,11 +38,9 @@ export interface CanvasSlice {
   shouldCacheIgnoreZoom: boolean;
   pendingEmbed: { url: string; title?: string } | null;
   spatialVersion: number;
-  /** IDs changed by the most recent transient batch, if the version matches. */
   spatialChangedIds: string[];
   spatialChangedIdsVersion: number;
 
-  // Drawing state (moved from RoughCanvas local state)
   isDrawing: boolean;
   marqueeSelection: {
     start: { x: number; y: number };
@@ -60,9 +57,7 @@ export interface CanvasSlice {
   updateElementTransient: (id: string, updates: Partial<DriplElement>) => void;
   updateElementsTransient: (updates: ReadonlyMap<string, Partial<DriplElement>>) => void;
   deleteElements: (ids: string[], options?: { skipHistory?: boolean }) => void;
-  /** Bulk move with one history entry; locked elements and bindings follow the drag rules. */
   translateElements: (ids: string[], dx: number, dy: number) => void;
-  /** Bulk style apply (paste styles) with one history entry; locked elements keep their style. */
   applyStyleToElements: (ids: string[], style: ElementStyleSnapshot) => void;
   bringForward: (ids: string[]) => void;
   sendBackward: (ids: string[]) => void;
@@ -102,7 +97,6 @@ export interface CanvasSlice {
   setClipboard: (elements: DriplElement[]) => void;
   clearClipboard: () => void;
 
-  // Drawing state setters
   setIsDrawing: (isDrawing: boolean) => void;
   setMarqueeSelection: (
     selection: {
@@ -118,7 +112,6 @@ export interface CanvasSlice {
   ) => void;
   setCursorPosition: (position: { x: number; y: number } | null) => void;
 
-  // Helper functions (moved from RoughCanvas)
   expandSelectionWithGroups: (ids: Set<string>, sceneElements: DriplElement[]) => Set<string>;
   getSelectionBounds: (
     selected: Set<string>,
@@ -172,7 +165,6 @@ export interface UiSlice {
   lastSaved: number | null;
   aiGenerating: boolean;
 
-  // UI state (moved from RoughCanvas local state)
   isDragging: boolean;
   isPanning: boolean;
   isResizing: boolean;
@@ -185,7 +177,6 @@ export interface UiSlice {
   markSaved: () => void;
   setAiGenerating: (aiGenerating: boolean) => void;
 
-  // UI state setters
   setIsDragging: (isDragging: boolean) => void;
   setIsPanning: (isPanning: boolean) => void;
   setIsResizing: (isResizing: boolean) => void;

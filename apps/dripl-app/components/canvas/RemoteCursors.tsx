@@ -11,10 +11,8 @@ export function RemoteCursors() {
   const panX = useCanvasStore(state => state.panX);
   const panY = useCanvasStore(state => state.panY);
 
-  // Use interpolated cursors for smooth movement
   const interpolatedCursors = useInterpolatedCursors(remoteCursors);
 
-  // Filter out our own cursor to avoid duplicate display
   const cursorsToRender = userId
     ? Array.from(interpolatedCursors.entries()).filter(([uid]) => uid !== userId)
     : Array.from(interpolatedCursors.entries());
@@ -29,10 +27,8 @@ export function RemoteCursors() {
             left: `${cursor.x * zoom + panX}px`,
             top: `${cursor.y * zoom + panY}px`,
             transform: 'translate(-50%, -50%)',
-            // No CSS transition - using requestAnimationFrame interpolation
           }}
         >
-          {/* Cursor pointer */}
           <svg
             width="24"
             height="24"
@@ -48,7 +44,6 @@ export function RemoteCursors() {
             />
           </svg>
 
-          {/* User name label */}
           <div
             className="absolute top-6 left-0 px-2 py-1 rounded text-xs text-white whitespace-nowrap shadow-lg"
             style={{ backgroundColor: cursor.color }}

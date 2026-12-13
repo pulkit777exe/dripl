@@ -4,20 +4,6 @@ import type { RefObject } from 'react';
 import { useCanvasCoordinates } from '@/hooks/canvas/useCanvasCoordinates';
 import type { Viewport } from '@/utils/canvas-coordinates';
 
-/**
- * Per-frame coordinate hygiene.
- *
- * `getCanvasCoordinates` sits on the hottest path in the app: every queued
- * pointer sample calls it, and a freehand stroke replays every coalesced
- * sample in a single frame. Two properties keep that path flat, and both are
- * pinned here rather than left as comments on the implementation:
- *
- * - the canvas origin (`getBoundingClientRect`, a forced layout) is read once
- *   per frame, not once per sample;
- * - the callback identity survives viewport commits, so pan/zoom traffic does
- *   not mint a new pointer-move handler (and a new InteractiveCanvas prop) on
- *   every frame.
- */
 describe('useCanvasCoordinates frame hygiene', () => {
   let frameQueue: Map<number, FrameRequestCallback>;
   let nextFrameId: number;
@@ -91,9 +77,6 @@ describe('useCanvasCoordinates frame hygiene', () => {
     const viewport: Viewport = { x: 100, y: 50, width: 800, height: 600, zoom: 2 };
     const { result } = setup(viewport, containerWith(canvas));
 
-    // One frame's worth of coalesced samples: three conversions, one layout.
-    // client → pixel subtracts the origin (40, 25); pixel → world subtracts
-    // the pan (100, 50) and divides by the zoom (2).
     const cases = [
       [140, 125, 0, 25],
       [142, 127, 1, 26],
@@ -118,7 +101,6 @@ describe('useCanvasCoordinates frame hygiene', () => {
     });
     expect(reads.count).toBe(1);
 
-    // A resize/reflow between frames moves the box; the next frame must see it.
     origin.left = 30;
     origin.top = 50;
     runFrames();
@@ -141,7 +123,6 @@ describe('useCanvasCoordinates frame hygiene', () => {
       x: 10,
       y: 20,
     });
-    // Same frame, but a different box — the cache is keyed by element.
     expect(result.current.getCanvasCoordinates(pointerEvent(second, 510, 520))).toEqual({
       x: 10,
       y: 20,
@@ -170,13 +151,11 @@ describe('useCanvasCoordinates frame hygiene', () => {
       containerRef
     );
 
-    // client (140, 125) is pixel (100, 100) inside the canvas at zoom 1.
     expect(result.current.getCanvasCoordinates(pointerEvent(canvas, 140, 125))).toEqual({
       x: 100,
       y: 100,
     });
 
-    // Same client point under pan (100, 50) at zoom 2 → world (0, 25).
     rerender({ viewport: { x: 100, y: 50, width: 800, height: 600, zoom: 2 } });
     expect(result.current.getCanvasCoordinates(pointerEvent(canvas, 140, 125))).toEqual({
       x: 0,

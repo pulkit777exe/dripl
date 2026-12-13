@@ -51,11 +51,8 @@ describe('getFreedrawOutline', () => {
         { x: 60, y: 0 },
       ])
     );
-    // perfect-freehand returns a closed ring around the stroke.
     expect(outline.length).toBeGreaterThan(4);
     const ys = outline.map(p => p.y);
-    // strokeWidth 2 * SIZE_FACTOR 4.25 = 8.5 nominal width: the outline must
-    // extend several px either side of the y=0 centreline.
     expect(Math.min(...ys)).toBeLessThan(-2);
     expect(Math.max(...ys)).toBeGreaterThan(2);
   });

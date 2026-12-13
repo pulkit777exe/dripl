@@ -11,10 +11,6 @@ interface AnalyticsEvent {
   value?: number;
   timestamp: number;
   userAgent?: string;
-  /**
-   * Origin plus a redacted pathname. Deliberately **not** `location.href`:
-   * see `safeLocation`.
-   */
   path?: string;
 }
 
@@ -31,40 +27,12 @@ function isAnalyticsEnabled(): boolean {
   }
 }
 
-/**
- * The one place a location is turned into something sendable.
- *
- * `location.href` is the wrong value and was a real leak, not a theoretical one:
- * this repository carries the E2EE decryption key in the URL **fragment**
- * (`#key=...`, see `appendKeyToUrl` in `@dripl/utils/encryption`), and fragments
- * are not sent to servers by ordinary navigation — but they *are* part of the
- * href string, so posting `location.href` to an analytics endpoint would have
- * handed over the key material for every encrypted shared canvas. The query
- * string is dropped for the same reason.
- *
- * So: origin and pathname only, with the identifying segment of the routes above
- * replaced by `:token`.
- */
 function safeLocation(): string | undefined {
   if (typeof window === 'undefined') return undefined;
   const { origin, pathname } = window.location;
   return `${origin}${redactTelemetryPath(pathname)}`;
 }
 
-/**
- * Deliver the event.
- *
- * The transport is a plain HTTP POST to `NEXT_PUBLIC_ANALYTICS_ENDPOINT`, so the
- * vendor stays the maintainer's choice: point it at whatever ingest URL they use
- * and the payload shape above is the contract. With the variable unset the
- * event is still logged for local debugging and nothing leaves the browser.
- *
- * `sendBeacon` is preferred because it survives page unload, which is exactly
- * when the events most worth having (export completed, share created) tend to
- * fire; it returns `false` when the browser's queue is full, in which case this
- * falls back to a `keepalive` fetch. Both paths are wrapped because an analytics
- * failure must never surface as an error in whatever feature emitted the event.
- */
 function deliver(event: AnalyticsEvent): void {
   logInfo(JSON.stringify({ type: 'analytics', ...event }));
 
@@ -84,8 +52,7 @@ function deliver(event: AnalyticsEvent): void {
       keepalive: true,
     }).catch(() => undefined);
   } catch {
-    // A blocked endpoint, a CSP rejection, a serialization failure. Swallowed on
-    // purpose: the caller's feature succeeded and must not be made to look broken.
+    /* ignore */
   }
 }
 

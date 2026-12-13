@@ -2,21 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { buildCommands, type Command, type CommandContext } from '@/lib/commands';
 import type { ActiveTool } from '@/lib/store';
 
-/**
- * Every `perform` closure in the command table.
- *
- * `commands.test.ts` exercises a sample of the table (rectangle, undo, copy-style,
- * toggle-grid) so the wiring is known to work in general. What it cannot show is
- * whether *each* row points at the action its own id and label advertise: fourteen
- * `perform` bodies are one call long each, so a row that sets the wrong tool, or the
- * wrong zoom, is invisible unless that exact row is invoked.
- *
- * Expectations are derived from the row id rather than typed per row, so a mutation
- * that swaps two rows' arguments is still caught: `tool-diamond` -> `ellipse` moves a
- * call away from the id that authorised it.
- */
-
-/** A context whose callables are all distinguishable, so an argument mix-up shows. */
 function context(over: Partial<CommandContext> = {}): CommandContext {
   return {
     theme: 'light',
@@ -37,14 +22,12 @@ function context(over: Partial<CommandContext> = {}): CommandContext {
 const byId = (ctx: CommandContext): Map<string, Command> =>
   new Map(buildCommands(ctx).map(command => [command.id, command] as const));
 
-/** Run a row by id and fail loudly if the id is absent, so a rename cannot pass silently. */
 function perform(ctx: CommandContext, id: string): void {
   const command = byId(ctx).get(id);
   if (!command) throw new Error(`no command with id ${id}`);
   command.perform();
 }
 
-/** The tool each `tool-*` row is expected to activate, taken from its own id. */
 const toolRows = [
   ['tool-select', 'select'],
   ['tool-hand', 'hand'],
@@ -65,14 +48,11 @@ describe('buildCommands — tool rows activate their own tool', () => {
   it.each(toolRows)('%s -> setActiveTool(%s)', (id, tool) => {
     const ctx = context();
     perform(ctx, id);
-    // Exactly one call, with the tool the row's id names and nothing else.
     expect(ctx.setActiveTool).toHaveBeenCalledTimes(1);
     expect(ctx.setActiveTool).toHaveBeenCalledWith(tool);
   });
 
   it('covers every tool the store can hold, so no row is left untested', () => {
-    // Every `ActiveTool` except `laser`, which the table has no row for. Asserting the
-    // row set against the id list keeps this from becoming a tautology if a row is added.
     const tools = new Set(toolRows.map(([, tool]) => tool));
     expect(tools.size).toBe(toolRows.length);
     expect(
@@ -94,8 +74,6 @@ describe('buildCommands — zoom rows', () => {
   it('zoom-in clamps instead of exceeding the ceiling', () => {
     const ctx = context({ zoom: 19 });
     perform(ctx, 'zoom-in');
-    // 19 * 1.2 = 22.8, above the cap. If the clamp were dropped the call would be 22.8,
-    // which is what makes this an assertion about the cap and not about the multiply.
     expect(ctx.setZoom).toHaveBeenCalledWith(20);
   });
 
@@ -109,7 +87,6 @@ describe('buildCommands — zoom rows', () => {
   it('zoom-out clamps instead of falling below the floor', () => {
     const ctx = context({ zoom: 0.11 });
     perform(ctx, 'zoom-out');
-    // 0.11 / 1.2 is below 0.1, so without the clamp the call would be ~0.0917.
     expect(ctx.setZoom).toHaveBeenCalledWith(0.1);
   });
 
@@ -137,9 +114,6 @@ describe('buildCommands — history and style rows', () => {
   });
 
   it('copy-style forwards its boolean result to nothing and still calls copy', () => {
-    // The row deliberately discards the return: the palette closes regardless, and the
-    // toast comes from the clipboard hook. What matters here is that copy ran once and
-    // paste did not.
     const ctx = context();
     perform(ctx, 'copy-style');
     expect(ctx.copyElementStyle).toHaveBeenCalledTimes(1);
@@ -181,10 +155,6 @@ describe('buildCommands — theme and grid rows read their own context value', (
   });
 
   it('performing a toggle twice sends the same argument, because ctx is captured', () => {
-    // The rows close over the ctx object as it was when the table was built, and the
-    // ctx setters here are inert. So the second call cannot observe the first one's
-    // effect: if `perform` instead re-read a live value and toggled, the two calls would
-    // differ. Asserted on the full call list so the count cannot hide an extra call.
     const setTheme = vi.fn<(theme: 'light' | 'dark') => void>();
     const setGridEnabled = vi.fn<(enabled: boolean) => void>();
     const ctx = context({ theme: 'light', gridEnabled: false, setTheme, setGridEnabled });

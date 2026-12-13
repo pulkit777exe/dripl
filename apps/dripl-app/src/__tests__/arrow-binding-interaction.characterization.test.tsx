@@ -6,13 +6,6 @@ import { getElementBounds } from '@dripl/math/intersection';
 import { useCanvasPointerEvents } from '@/hooks/canvas/useCanvasPointerEvents';
 import { useCanvasStore } from '@/lib/store';
 
-/**
- * Characterization for arrow-binding interaction and orchestration.
- *
- * Pins the observable controller/hook behavior when bound shapes move, resize,
- * or rotate. These are the cross-module invariants the coordinator refactor must
- * preserve.
- */
 
 interface Fixture {
   [key: string]: unknown;
@@ -229,7 +222,6 @@ describe('bound shape move updates arrow endpoints (characterization)', () => {
       useCanvasStore.getState().setSelectedIds(new Set(['box']));
     });
 
-    // Pointer down on shape, then move enough to start drag.
     act(() => {
       result.current.handlePointerDown(pointerEvent(250, 0));
     });
@@ -239,10 +231,7 @@ describe('bound shape move updates arrow endpoints (characterization)', () => {
 
     const arrowAfter = useCanvasStore.getState().elementsById.get('ar') as LinearElement;
     expect(arrowAfter.points).toHaveLength(2);
-    // End point should have moved with the shape (not remain at original relative position).
     const end = arrowAfter.points![arrowAfter.points!.length - 1]!;
-    // Original end was at (200,0) relative to arrow origin (0,0). Shape moved by (20,10).
-    // Recalculated binding should track the moved shape.
     expect(end.x).not.toBe(200);
   });
 });
@@ -264,7 +253,6 @@ describe('bound shape resize updates arrow endpoints (characterization)', () => 
 
     const arrowAfter = useCanvasStore.getState().elementsById.get('ar') as LinearElement;
     const end = arrowAfter.points![arrowAfter.points!.length - 1]!;
-    // Shape resized; binding recalculation should move endpoint.
     expect(end.x).not.toBe(200);
   });
 });
@@ -285,7 +273,6 @@ describe('rotation binding coordination (characterization)', () => {
 
     armRotate(result, 'box');
     act(() => {
-      // Rotate by moving pointer; angle computation depends on shape center.
       result.current.handlePointerMove(pointerEvent(300, 100));
     });
 

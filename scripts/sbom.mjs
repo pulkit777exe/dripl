@@ -1,24 +1,4 @@
 #!/usr/bin/env node
-/**
- * Generate a CycloneDX-ish software bill of materials (SBOM), stdlib only.
- *
- * Usage:
- *   pnpm list --prod --json | node scripts/sbom.mjs --output sbom.json
- *   node scripts/sbom.mjs --output sbom.json [--input <file>]
- *
- * The preferred pipe is `pnpm list --prod --json`, which enumerates the
- * production tree once dependencies are installed. That command only lists
- * workspace roots when node_modules is absent, so when the piped input yields
- * zero components this script falls back to `pnpm licenses list --prod --json`
- * (lockfile-based, works without an install — it is also the source behind the
- * inventory snapshot in docs/dependencies.md). Both input shapes are accepted
- * on stdin or via --input.
- *
- * Output shape (deliberately minimal):
- *   { bomFormat: 'CycloneDX', specVersion: '1.5', version: 1,
- *     metadata: { timestamp, component: { name, version } },
- *     components: [{ name, version, purl }] }
- */
 import { execSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -49,7 +29,6 @@ const outputPath = flagValue('--output');
 const inputPath = flagValue('--input');
 
 function readStdin() {
-  // No pipe: stdin is a TTY (or closed). Treat as "no input", not a block.
   if (process.stdin.isTTY) return '';
   try {
     return readFileSync(0, 'utf8');
@@ -59,8 +38,6 @@ function readStdin() {
 }
 
 function collectFromPnpmListTree(node, into) {
-  // `pnpm list --json`: array of projects, each with nested
-  // { dependencies: { <name>: { version, dependencies? } } } maps.
   if (Array.isArray(node)) {
     for (const entry of node) collectFromPnpmListTree(entry, into);
     return;
@@ -88,7 +65,6 @@ function collectFromPnpmListTree(node, into) {
 }
 
 function collectFromLicensesMap(node, into) {
-  // `pnpm licenses list --json`: { <license>: [{ name, versions: [] }] }.
   if (!node || typeof node !== 'object' || Array.isArray(node)) return false;
   let seen = false;
   for (const entries of Object.values(node)) {
@@ -141,9 +117,6 @@ if (rawInput) {
     try {
       found = collectComponents(JSON.parse(rawInput));
     } catch {
-      // A truncated pipe (e.g. `pnpm list` dying mid-write) is not a
-      // well-formed inventory; fall through to the lockfile fallback below
-      // instead of crashing on a partial document.
       console.error(
         'sbom: piped input is not valid JSON, falling back to `pnpm licenses list --prod --json`'
       );
@@ -153,9 +126,6 @@ if (rawInput) {
 }
 
 if (found.length === 0 && !inputPath) {
-  // `pnpm list` without an install only yields workspace roots (no versions
-  // to record). Fall back to the lockfile-based license inventory instead of
-  // emitting an empty SBOM.
   console.error(
     'sbom: piped input yielded no components, falling back to `pnpm licenses list --prod --json`'
   );
@@ -182,9 +152,7 @@ try {
   const rootPkg = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
   if (rootPkg.name) rootName = String(rootPkg.name);
   if (rootPkg.version) rootVersion = String(rootPkg.version);
-} catch {
-  // Keep defaults; the SBOM must not fail because the manifest is unreadable.
-}
+} catch {}
 
 const bom = {
   bomFormat: 'CycloneDX',

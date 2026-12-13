@@ -6,11 +6,6 @@ import { authMiddleware } from '../middlewares/authMiddleware';
 import { sendError } from '../lib/response';
 import { defineRoute } from '../lib/route';
 
-// Scene size is measured in UTF-8 bytes — the unit MAX_FILE_CONTENT_BYTES
-// names and the unit files.ts enforces. z.string().max() counts UTF-16
-// code units instead, so multibyte scenes passed here while failing there.
-// The schema refine stays as defense in depth; the routes answer 413 via
-// rejectOversizedContent so both paths report oversize the same way.
 export const roomContentSchema = z
   .string()
   .refine(
@@ -34,10 +29,6 @@ const updateRoomSchema = z.object({
 
 const addMemberSchema = z.object({
   userId: z.string().min(1).max(100),
-  // Wire vocabulary is lowercase view/edit (product decision 2026-10-01:
-  // one casing on the wire, DB keeps its EDITOR/VIEWER enum — mapping
-  // happens here at the route boundary). Default stays the old EDITOR
-  // grant, expressed in wire terms.
   role: z.enum(['view', 'edit']).default('edit'),
 });
 
@@ -56,8 +47,6 @@ function toWireMember(member: unknown): unknown {
   return 'role' in record ? { ...record, role: toWireRole(record.role) } : member;
 }
 
-// Only getRoom embeds members[].role today (listRooms/getShareLink select
-// no members); apply this to any future room response that does.
 function toWireRoom(room: unknown): unknown {
   if (!room || typeof room !== 'object') return room;
   const record = room as Record<string, unknown>;
@@ -81,9 +70,6 @@ function invalidPayload(res: Response, message: string, details: unknown): void 
   });
 }
 
-// Size-before-semantics, same order and status as files.ts: an oversized
-// payload is 413 PAYLOAD_TOO_LARGE, not a 400 schema violation. Runs before
-// parsing so a 2MB+ string is never walked by Zod.
 function rejectOversizedContent(res: Response, body: unknown): boolean {
   const content = (body as { content?: unknown } | null | undefined)?.content;
   if (typeof content !== 'string') return false;
@@ -98,9 +84,6 @@ function rejectOversizedContent(res: Response, body: unknown): boolean {
   return true;
 }
 
-// Public capability-link resolution must be mounted before authentication.
-// The token is the authorization credential; do not make shared rooms
-// inaccessible merely because the viewer has no Dripl account.
 router.get(
   '/share/:token',
   defineRoute({
@@ -113,9 +96,6 @@ router.get(
     handler: async ({ req, res }) => {
       res.set('Cache-Control', 'no-store');
       const { token } = req.params as { token: string };
-      // Length guard before the DB, same contract as the file-share routes:
-      // issued tokens are short, so an overlong value answers the same 404 a
-      // miss gets — wire-identical, no huge string reaches Prisma.
       if (typeof token !== 'string' || token.length > 512) {
         sendError(res, 404, 'NOT_FOUND', 'Share link not found');
         return;
@@ -152,9 +132,6 @@ router.post(
   '/',
   defineRoute({
     auth: 'required',
-    // Parsed manually inside the handler (after rejectOversizedContent) rather
-    // than via `body:` so an oversized scene answers 413 before Zod walks it.
-    // The 400 below replicates the invalidBody envelope.
     errors: {
       rate_limited: 'Room creation limit reached. You can create up to 10 rooms per day.',
     },
@@ -219,8 +196,6 @@ router.put(
   '/:slug',
   defineRoute({
     auth: 'required',
-    // Same size-before-semantics ordering as POST /: manual parse after the
-    // 413 guard so oversize answers 413, not a 400 schema violation.
     errors: {
       not_found: 'Room not found or you do not have permission',
       forbidden: 'Only the owner can update this room',
@@ -279,7 +254,6 @@ router.delete(
   })
 );
 
-// management
 router.post(
   '/:slug/members',
   defineRoute({
@@ -334,7 +308,6 @@ router.delete(
   })
 );
 
-// sharing (requires auth)
 router.post(
   '/:slug/share',
   defineRoute({

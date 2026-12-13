@@ -2,13 +2,6 @@ import type { DriplElement } from '@dripl/common';
 import { compareFractionalIndex } from '@dripl/common/reconciliation';
 import { generateKeyBetween, generateNKeysBetween } from 'fractional-indexing';
 
-/**
- * Total deterministic z-order comparison.
- *
- * Equal fractional indices break by element ID so every replica canonicalizes
- * identically instead of depending
- * on input/Map insertion order.
- */
 export function compareZOrder(a: DriplElement, b: DriplElement): number {
   const order = compareFractionalIndex(a.fractionalIndex, b.fractionalIndex);
   if (order !== 0) return order;
@@ -16,15 +9,10 @@ export function compareZOrder(a: DriplElement, b: DriplElement): number {
   return a.id < b.id ? -1 : 1;
 }
 
-/**
- * Sort elements by fractional index (ascending = back-to-front).
- * Equal indices fall back to element ID for a deterministic total order.
- */
 export function sortElementsByZIndex(elements: DriplElement[]): DriplElement[] {
   return [...elements].sort(compareZOrder);
 }
 
-/** Preserve the visible order while filling missing, invalid, and repeated keys. */
 export function repairFractionalIndexes(elements: DriplElement[]): DriplElement[] {
   const sorted = sortElementsByZIndex(elements);
   const repaired: DriplElement[] = [];
@@ -63,9 +51,6 @@ export function isValidFractionalIndex(key: string): boolean {
   }
 }
 
-/**
- * Bring an element to the front (highest fractional index)
- */
 export function bringToFront(element: DriplElement, elements: DriplElement[]): DriplElement {
   const sorted = sortElementsByZIndex(elements);
   const last = sorted[sorted.length - 1];
@@ -73,9 +58,6 @@ export function bringToFront(element: DriplElement, elements: DriplElement[]): D
   return { ...element, fractionalIndex: newIdx };
 }
 
-/**
- * Send an element to the back (lowest fractional index)
- */
 export function sendToBack(element: DriplElement, elements: DriplElement[]): DriplElement {
   const sorted = sortElementsByZIndex(elements);
   const first = sorted[0];
@@ -83,9 +65,6 @@ export function sendToBack(element: DriplElement, elements: DriplElement[]): Dri
   return { ...element, fractionalIndex: newIdx };
 }
 
-/**
- * Bring an element forward by one position
- */
 export function bringForward(element: DriplElement, elements: DriplElement[]): DriplElement {
   const sorted = sortElementsByZIndex(elements);
   const currentIndex = sorted.findIndex(el => el.id === element.id);
@@ -105,9 +84,6 @@ export function bringForward(element: DriplElement, elements: DriplElement[]): D
   return { ...element, fractionalIndex: newIdx };
 }
 
-/**
- * Send an element backward by one position
- */
 export function sendBackward(element: DriplElement, elements: DriplElement[]): DriplElement {
   const sorted = sortElementsByZIndex(elements);
   const currentIndex = sorted.findIndex(el => el.id === element.id);

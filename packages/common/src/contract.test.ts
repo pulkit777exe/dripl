@@ -11,8 +11,6 @@ import {
   type FileListPage,
   type FileSummary,
 } from './contract';
-// Barrel precedence: './schemas' and './contract' both provide these names;
-// the explicit re-export block in index.ts must win so they stay importable.
 import { CreateFileSchema, FileSchema } from './index';
 
 describe('paginatedQuery', () => {
@@ -108,11 +106,6 @@ describe('Page', () => {
 });
 
 describe('FileListPage — the stable shape the list endpoints send', () => {
-  // DECISION PIN: `GET /files` and `GET /files/shared` keep `{ files, total,
-  // page, limit, nextCursor }` (inside the `{ data }` envelope) rather than
-  // migrating to `Page<T>`'s `items`. Every key is always present — `total`
-  // and `page` are NOT dropped in cursor mode — and `nextCursor` is
-  // `string | null`, null when the page is not full.
   it('has every key always present, with nextCursor null when the page is not full', () => {
     const full: FileListPage<FileSummary> = {
       files: [],
@@ -146,11 +139,7 @@ describe('FileListPage — the stable shape the list endpoints send', () => {
 });
 
 describe('ErrorCode', () => {
-  // Every code in the KIND_TO_HTTP table
-  // (apps/http-server/src/lib/serviceResult.ts) plus the literal codes sent
-  // inline by routes/middleware must be covered.
   const requiredCodes = [
-    // KIND_TO_HTTP mapped codes
     'NOT_FOUND',
     'FORBIDDEN',
     'CONFLICT',
@@ -160,7 +149,6 @@ describe('ErrorCode', () => {
     'CANNOT_RE_PARENT',
     'FOLDER_HIERARCHY_TOO_DEEP',
     'INVALID_PAYLOAD',
-    // Inline route/middleware codes
     'UNAUTHORIZED',
     'INVALID_QUERY',
     'PAYLOAD_TOO_LARGE',
@@ -218,7 +206,6 @@ describe('summary DTO schemas', () => {
       updatedAt: '2026-01-02T00:00:00.000Z',
     };
     expect(RoomSummarySchema.safeParse(base).success).toBe(true);
-    // The wire also selects ownerId, which frontend lists omit.
     expect(RoomSummarySchema.safeParse({ ...base, ownerId: 'u1' }).success).toBe(true);
     expect(RoomSummarySchema.safeParse({ ...base, slug: undefined }).success).toBe(false);
   });

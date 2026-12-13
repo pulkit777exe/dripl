@@ -10,13 +10,6 @@ import {
 } from '@/hooks/canvas/useCanvasPointerEvents';
 import type { DriplElement, LinearElement } from '@dripl/common';
 
-/**
- * Phase 1 characterization tests (Candidate 1 PR1).
- *
- * These pin current public behavior of the pointer/transform interaction hooks
- * as a safety net before refactor. They intentionally describe behavior as it
- * exists today, including legacy quirks called out in comments.
- */
 
 interface Fixture {
   [key: string]: unknown;
@@ -272,7 +265,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(state.isDragging).toBe(false);
     expect(state.isEditingElementId).toBeNull();
     expect(state.past.length).toBe(pastBeforeCancel - 1);
-    expect(pushHistory).toHaveBeenCalledTimes(1); // from the gesture move, not from cancel
+    expect(pushHistory).toHaveBeenCalledTimes(1);
     expect(unlockElement).toHaveBeenCalledWith('a');
     expect(unlockGestureElements).toHaveBeenCalled();
     expect(result.current.interactionRef.current.dragging).toBe(false);
@@ -311,7 +304,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(state.isResizing).toBe(false);
     expect(state.isEditingElementId).toBeNull();
     expect(state.past.length).toBe(pastBeforeCancel - 1);
-    expect(pushHistory).toHaveBeenCalledTimes(1); // from the resize move, not from cancel
+    expect(pushHistory).toHaveBeenCalledTimes(1);
     expect(unlockElement).toHaveBeenCalledWith('a');
     expect(unlockGestureElements).toHaveBeenCalled();
     expect(result.current.interactionRef.current.resizing).toBe(false);
@@ -329,7 +322,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     armRotate(result);
 
     act(() => {
-      result.current.handlePointerMove(pointerEvent(250, 140)); // quarter turn
+      result.current.handlePointerMove(pointerEvent(250, 140));
     });
     expect(useCanvasStore.getState().elementsById.get('a')!.angle).toBeCloseTo(Math.PI / 2, 6);
     const pastBeforeCancel = useCanvasStore.getState().past.length;
@@ -396,7 +389,6 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
       cancelled = result.current.cancelActiveGesture();
     });
 
-    // Current behavior: pending press evaporates but does not count as armed.
     expect(cancelled).toBe(false);
     expect(result.current.interactionRef.current.pendingDrag).toBeNull();
     expect(useCanvasStore.getState().isDragging).toBe(false);
@@ -425,8 +417,6 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
   });
 
   it('cancels an active eraser stroke without deleting hit elements (Escape semantics)', () => {
-    // Eraser deletes on contact during the stroke; cancelActiveGesture is the
-    // Escape/pointer-cancel rollback path and must drop the stroke, not erase.
     const frameQueue = new Map<number, FrameRequestCallback>();
     let nextFrameId = 1;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
@@ -471,7 +461,6 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     expect(state.past).toHaveLength(0);
     expect(result.current.eraserHitIdsRef.current.size).toBe(0);
 
-    // A late frame must not resurrect or delete anything.
     runFrames();
     expect(useCanvasStore.getState().elementsById.has('a')).toBe(true);
   });
@@ -510,14 +499,10 @@ describe('space pan backstop / isSpacePressed (characterization)', () => {
 
     expect(useCanvasStore.getState().isPanning).toBe(true);
     expect(useCanvasStore.getState().activeTool).toBe('select');
-    // Temporary pan does not record a restore target (current behavior).
     expect(result.current.lastToolBeforeSpaceRef.current).toBeNull();
   });
 
   it('pointer-up backstop: restores last tool when hand tool active, space released, and legacy restore target set', () => {
-    // This pins the legacy backstop path in handlePointerUp. Current normal
-    // space-pan flow does not set lastToolBeforeSpaceRef, but the backstop
-    // remains for pans armed before that change / defensive consistency.
     const { result } = setup();
     act(() => {
       useCanvasStore.setState({ activeTool: 'hand' });
@@ -548,7 +533,6 @@ describe('space pan backstop / isSpacePressed (characterization)', () => {
     act(() => {
       result.current.handlePointerDown(pointerEvent(10, 10));
     });
-    // Even if a legacy restore target exists, space-still-pressed blocks restore.
     act(() => {
       result.current.lastToolBeforeSpaceRef.current = 'rectangle';
       result.current.interactionRef.current.isSpacePressed = true;
@@ -582,12 +566,12 @@ describe('binding hover state (characterization)', () => {
     });
 
     act(() => {
-      result.current.handlePointerMove(pointerEvent(110, 0)); // endpoint into box
+      result.current.handlePointerMove(pointerEvent(110, 0));
     });
     expect(result.current.hoveredBindingId).toBe('box');
 
     act(() => {
-      result.current.handlePointerMove(pointerEvent(-90, 0)); // endpoint away
+      result.current.handlePointerMove(pointerEvent(-90, 0));
     });
     expect(result.current.hoveredBindingId).toBeNull();
   });
@@ -630,7 +614,6 @@ describe('binding hover state (characterization)', () => {
     });
 
     expect(result.current.startPointBindingId).toBe('origin');
-    // Endpoint is far from origin box; hoveredBindingId should be null.
     expect(result.current.hoveredBindingId).toBeNull();
   });
 });
@@ -778,7 +761,6 @@ describe('click-drag threshold / no lock+history before threshold (characterizat
     expect(clickDragThresholdWorld(1)).toBe(4);
     expect(clickDragThresholdWorld(2)).toBe(2);
     expect(clickDragThresholdWorld(0.5)).toBe(8);
-    // Current behavior: zoom is clamped to 0.1 minimum in denominator.
     expect(clickDragThresholdWorld(0)).toBe(40);
   });
 
@@ -794,14 +776,14 @@ describe('click-drag threshold / no lock+history before threshold (characterizat
       getElementsAtPosition: () => elements,
     });
     act(() => {
-      useCanvasStore.setState({ zoom: 2 }); // world threshold = 2px
+      useCanvasStore.setState({ zoom: 2 });
     });
 
     act(() => {
       result.current.handlePointerDown(pointerEvent(150, 140));
     });
     act(() => {
-      result.current.handlePointerMove(pointerEvent(151.5, 140)); // below 2
+      result.current.handlePointerMove(pointerEvent(151.5, 140));
     });
 
     expect(result.current.interactionRef.current.dragging).toBe(false);
@@ -811,7 +793,7 @@ describe('click-drag threshold / no lock+history before threshold (characterizat
     expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 100, y: 100 });
 
     act(() => {
-      result.current.handlePointerMove(pointerEvent(153, 140)); // >= 2
+      result.current.handlePointerMove(pointerEvent(153, 140));
     });
 
     expect(result.current.interactionRef.current.dragging).toBe(true);
@@ -824,9 +806,6 @@ describe('arrow endpoint live-binding regression (L893-962 characterization)', (
   beforeEach(() => seed([]));
 
   it('reads current binding from live store (not gesture snapshot) so a same-gesture bind can be dropped', () => {
-    // Regression characterization: geometry is derived from resizeInitialEl
-    // snapshot, but binding state must be read from live elements so unbind can
-    // fire after a bind created in the same gesture.
     const elements = [arrow('ar', 0, 0, 100), rect('box', 200, -50)];
     const { result } = setup({ elements });
 
@@ -840,17 +819,14 @@ describe('arrow endpoint live-binding regression (L893-962 characterization)', (
       useCanvasStore.getState().setIsResizing(true);
     });
 
-    // Move 1: binds endpoint to box.
     act(() => {
       result.current.handlePointerMove(pointerEvent(110, 0));
     });
     expect((useCanvasStore.getState().elementsById.get('ar') as LinearElement).endBinding).toMatchObject({
       elementId: 'box',
     });
-    // Snapshot still has no binding - this is the precondition for the bug.
     expect((result.current.interactionRef.current.resizeInitialEl as LinearElement).endBinding).toBeFalsy();
 
-    // Move 2: drags away in same gesture; must unbind.
     act(() => {
       result.current.handlePointerMove(pointerEvent(-90, 0));
     });

@@ -19,19 +19,11 @@ export default function SignupPage(): React.ReactNode {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<ReactNode>('');
   const [loading, setLoading] = useState(false);
-  // A ref, not the `loading` state, closes the double-submit window. `disabled` is
-  // not in the DOM until React re-renders, and inside one batch the second
-  // `handleSubmit` still closes over `loading === false` -- so a state guard is
-  // inert by construction and two submits in the same tick fire two requests.
-  // `DashboardFiles` already uses this shape. Released in the `finally` so one
-  // failure does not wedge the form.
   const inFlightRef = useRef(false);
   const router = useRouter();
   const { signup } = useAuth();
 
   const handleSubmit = async (event?: React.FormEvent) => {
-    // Latched before the first await, so a second submit in the same tick
-    // returns instead of racing a duplicate registration or sign-in.
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     if (event) event.preventDefault();
@@ -39,10 +31,6 @@ export default function SignupPage(): React.ReactNode {
     setLoading(true);
 
     try {
-      // Non-enumerating register: the server always answers 201 with
-      // pendingVerification:true (new, pending, or already-registered), so every
-      // success lands on verify-pending. There is no dashboard branch and no
-      // already-registered error branch (the pre-change 409 CONFLICT is gone).
       await signup(email, password, name);
       router.push('/verify-pending?email=' + encodeURIComponent(email));
     } catch (err: unknown) {
@@ -62,10 +50,6 @@ export default function SignupPage(): React.ReactNode {
     >
       {error && (
         <InlineError
-          // Passed through as-is. This collapsed to
-          // `typeof error === 'string' ? error : 'An error occurred'`, throwing away
-          // any node built above. `InlineError`'s prop is `ReactNode` and renders
-          // it, and `/login` had the identical defect with the identical fix.
           message={error}
           onRetry={async () => {
             setError('');

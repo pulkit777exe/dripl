@@ -1,8 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LeaseAcquireResult, LeaseRenewResult, LeaseReleaseResult } from '../redis';
 
-// Typed so `mock.calls[0]` is a tuple rather than `any[]`; untyped `vi.fn()`
-// makes every argument access an unchecked index.
 const acquireRoomLease =
   vi.fn<(key: string, token: string, ttlMs: number) => Promise<LeaseAcquireResult>>();
 const renewRoomLease =
@@ -24,12 +22,6 @@ async function loadModule(): Promise<OwnershipModule> {
   return import('../roomOwnership');
 }
 
-/**
- * The lease token the module actually wrote. Asserted rather than indexed so a
- * missing acquire fails with a readable message instead of an index error, and
- * so the test states what it depends on: the token is per-acquisition and is
- * the compare-and-set precondition.
- */
 function acquiredToken(): string {
   const call = acquireRoomLease.mock.calls[0];
   if (!call) throw new Error('acquireRoomLease was never called');
@@ -75,9 +67,6 @@ describe('room ownership (ADR-002 single-writer lease)', () => {
     const call = acquireRoomLease.mock.calls[0];
     if (!call) throw new Error('acquireRoomLease was never called');
     expect(call[0]).toBe('dripl:room-owner:room-a');
-    // A fresh random token per acquisition is what makes the renew CAS
-    // ownership-checked: a lapsed owner cannot present a token a new owner
-    // would ever have written.
     expect(call[1]).toMatch(/^[0-9a-f-]{36}$/);
     expect(call[2]).toBe(ownership.ROOM_LEASE_TTL_MS);
     expect(ownership.ownsRoom('room-a')).toBe(true);
@@ -97,9 +86,6 @@ describe('room ownership (ADR-002 single-writer lease)', () => {
 
   it('fails open, but distinctly, when Redis is unreachable', async () => {
     acquireRoomLease.mockResolvedValue('unavailable');
-    // Fail-open is what keeps a Redis outage from becoming a product outage;
-    // the distinct verdict is what stops it being mistaken for a peer holding
-    // the room, which must fail closed.
     await expect(ownership.acquireRoom('room-a')).resolves.toBe('unavailable');
     expect(ownership.ownsRoom('room-a')).toBe(false);
   });
@@ -125,8 +111,6 @@ describe('room ownership (ADR-002 single-writer lease)', () => {
     expect(lost).toHaveBeenCalledExactlyOnceWith('room-a');
     expect(ownership.ownsRoom('room-a')).toBe(false);
 
-    // The lease is gone, so a later renewal tick must not re-notify: the
-    // caller's quiesce path is not idempotent-safe to run twice.
     await ownership.renewAllLeases();
     expect(lost).toHaveBeenCalledTimes(1);
   });
@@ -146,8 +130,6 @@ describe('room ownership (ADR-002 single-writer lease)', () => {
     ownership.onRoomOwnershipLost(lost);
     await ownership.acquireRoom('room-a');
     renewRoomLease.mockResolvedValue('unavailable');
-    // The key expires on its own TTL; once we are older than that, another
-    // instance may already own the room and we are editing it blind.
     await ownership.renewAllLeases(Date.now() + ownership.ROOM_LEASE_TTL_MS);
     expect(lost).toHaveBeenCalledExactlyOnceWith('room-a');
     expect(ownership.ownsRoom('room-a')).toBe(false);

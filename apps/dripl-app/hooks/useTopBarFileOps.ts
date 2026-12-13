@@ -8,19 +8,6 @@ import { applyRestoredAppState, restoreAppState } from '@/lib/scene';
 import { buildRasterExportOptions, exportFileName } from '@/lib/export-options';
 import { resolveCanvasBackground, resolveDisplayTheme } from '@/lib/canvas/background';
 
-/**
- * TopBar file operations — extracted from `TopBar`.
- *
- * Scene download/upload, quick PNG export, and canvas reset. Scene save
- * writes through the shared `exportToDripl` writer — the same one the export
- * modal's Dripl format calls — so the saved and exported documents cannot
- * drift. File import funnels through the shared restore pipeline
- * (`restoreAppState` + `applyRestoredAppState`) instead of a third copy of the
- * apply logic, and quick export reuses the modal's raster options so the canvas
- * background matches. `onActionDone` closes the menu after menu-initiated
- * actions (harmless no-op for keyboard-initiated ones). The TopBar keeps
- * share/collab/menu state and rendering.
- */
 export function useTopBarFileOps({ onActionDone }: { onActionDone: () => void }) {
   const fileId = useCanvasStore(state => state.fileId);
   const fileName = useCanvasStore(state => state.fileName);
@@ -79,9 +66,6 @@ export function useTopBarFileOps({ onActionDone }: { onActionDone: () => void })
         const current = useCanvasStore.getState();
         if (current.readOnly || current.fileId !== fileId) return;
         const document = parseDriplDocument(raw);
-        // Opening replaces the canvas wholesale, so a file we could only
-        // partly understand must not be loaded as if it were whole. The
-        // modal's merge path is the one allowed to salvage, and it reports it.
         if (document.partial) {
           throw new Error(
             `${document.dropped} element(s) in this file could not be read.`

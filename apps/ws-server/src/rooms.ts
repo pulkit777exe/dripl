@@ -137,17 +137,6 @@ function readStoredSceneMetadata(raw: string | null | undefined): StoredSceneMet
   }
 }
 
-/**
- * Merge in-memory scene with freshly re-read stored scene after a fenced-
- * write conflict (the Excalidraw-Firebase-transaction equivalent for a
- * whole-blob Postgres row). Per id, the fresher version wins; ties keep the
- * stored copy (same version+nonce means same edit, so either side is
- * identical, and a stable choice avoids flip-flopping between replicas).
- * Stored-only ids survive unless a live memory tombstone beats them — that
- * is how a delete made here is not undone by someone else's concurrent
- * save. Returns the merged map plus stored-only survivors the room has not
- * seen, so the caller can adopt and relay them.
- */
 export function mergeMemoryWithStored(
   room: RoomState,
   stored: DriplElement[]
@@ -217,18 +206,6 @@ export async function loadRoomElements(roomId: string): Promise<Map<string, Drip
   return new Map();
 }
 
-/**
- * Conflict recovery for a fenced write that matched zero rows: someone else
- * wrote first. Re-reads the winning row, merges (see mergeMemoryWithStored),
- * and retries the write against the fresh fence — the Postgres equivalent
- * of Excalidraw's Firestore read-reconcile-write transaction. On success the
- * merged scene is adopted into memory (stored-only additions and ids where
- * the stored copy beat memory; memory's own fresher edits are never removed,
- * so an in-flight mutation cannot be wiped) and relayed to connected clients
- * so they converge. Returns false when the row is gone
- * or the retry loses again; the room stays dirty and a later tick retries.
- * Conflict-only cost (1 read + 1 write); the happy path is still 1 write.
- */
 async function mergeAndSaveOnConflict(
   roomId: string,
   room: RoomState,
@@ -257,9 +234,6 @@ async function mergeAndSaveOnConflict(
   }
 
   const { merged, resurrected } = mergeMemoryWithStored(room, parseStoredElements(stored.content));
-  // Capacity is enforced on admission everywhere; the union of two capped
-  // scenes can still overflow, so shed the stalest stored-only survivors
-  // rather than persisting an over-cap scene no client could have built.
   if (merged.size > MAX_ELEMENTS_PER_SCENE) {
     const memoryIds = new Set(room.elements.keys());
     const shed = resurrected
@@ -272,10 +246,6 @@ async function mergeAndSaveOnConflict(
   }
   const freshMetadata = readStoredSceneMetadata(stored.content);
   const serialized = serializeElements(merged, freshMetadata);
-  // Ids where the re-read copy beat memory: mergeMemoryWithStored already
-  // put the winner into `merged` (persisted below), but room.elements still
-  // holds the loser. Collected before adoption so a later save cannot write
-  // the stale copy back over the winner.
   const storedWins: DriplElement[] = [];
   for (const [id, el] of merged) {
     const memoryEl = room.elements.get(id);
@@ -306,10 +276,6 @@ async function mergeAndSaveOnConflict(
 
     const added: DriplElement[] = [];
     const replaced: DriplElement[] = [];
-    // Stored-wins: swap the stale memory copy for the winner just persisted.
-    // Freshness and tombstone re-checks under the latest state, because a
-    // mutation or delete may have landed while the merge was in flight —
-    // those always beat the re-read copy.
     for (const el of storedWins) {
       const current = room.elements.get(el.id);
       if (
@@ -323,8 +289,6 @@ async function mergeAndSaveOnConflict(
       }
     }
     for (const el of resurrected) {
-      // Re-check under the latest state: a delete may have landed while the
-      // merge was in flight, and an in-flight mutation always wins ties.
       if (!room.elements.has(el.id) && merged.has(el.id) && !getLiveTombstone(room, el.id)) {
         room.elements.set(el.id, el);
         added.push(el);
@@ -336,11 +300,6 @@ async function mergeAndSaveOnConflict(
         ...(added.length > 0 ? { added } : {}),
         ...(replaced.length > 0 ? { updated: replaced } : {}),
       });
-      // Adoption changes the scene every client sees, so the room version
-      // must advance like any other mutation. This also marks the room dirty,
-      // costing one redundant fenced save later — accepted to keep the single
-      // invariant "scene change ⇒ dirty + version bump" instead of a second
-      // bump-without-dirty path. Conflicts are rare; the write is idempotent.
       markRoomDirty(roomId);
     }
     logger.info({
@@ -366,13 +325,6 @@ async function mergeAndSaveOnConflict(
   }
 }
 
-/**
- * Identify the database row behind a room whose record type is unknown
- * (never loaded, or loaded when no row existed). Probes in load order —
- * file by id first, then canvas room by slug — and returns the identity a
- * fenced write needs, or null when no row exists. Read-only: the caller
- * decides whether to adopt and retry.
- */
 async function probeRoomRecord(roomId: string): Promise<{
   recordType: 'file' | 'canvasRoom';
   updatedAt: Date;
@@ -410,11 +362,6 @@ export async function saveRoomElements(
   const startTime = Date.now();
   const room = rooms.get(roomId);
   const recordType = room?.recordType;
-  // Metadata (encrypted share envelope, app state) was captured at load and is
-  // preserved from memory: a debounced save must not pay a read before its
-  // write. Share revoke/rotate only touches share columns, never content, so
-  // the load-time envelope cannot go stale from sharing actions; concurrent
-  // scene writes are fenced by the optimistic updatedAt check below.
   const storedMetadata: StoredSceneMetadata = room?.storedMetadata ?? {};
   if (!room) {
     logger.error({ event: 'save_room_no_state', roomId });
@@ -425,15 +372,6 @@ export async function saveRoomElements(
   let byteSize = Buffer.byteLength(serialized, 'utf-8');
 
   try {
-    // A room with no record type never completed a load, or its row vanished
-    // mid-session. Probing first closes two unfenced-write holes at once:
-    // the file branch below would otherwise write with no updatedAt fence,
-    // and the old canvasRoom fallback wrote with no fence at all — either
-    // silently clobbers a row created concurrently (e.g. same slug
-    // re-created over HTTP while this room lived on). If a row exists,
-    // adopt its identity and continue fenced; if not, stay dirty for a
-    // later tick, exactly like a lost conflict retry. Probe-only cost, and
-    // only on this rare path — the happy path still pays a single write.
     let effectiveRecordType = recordType;
     if (!effectiveRecordType) {
       const probed = await probeRoomRecord(roomId);
@@ -445,10 +383,6 @@ export async function saveRoomElements(
         room.recordType = probed.recordType;
         room.lastPersistedUpdatedAt = probed.updatedAt;
         room.storedMetadata = probed.metadata;
-        // The probe just refreshed the envelope from the row; re-serialize so
-        // the fenced write carries the probed metadata instead of the
-        // pre-probe one (usually an empty envelope), which would otherwise
-        // clobber the row's share/appState envelope we just discovered.
         serialized = serializeElements(elements, room.storedMetadata);
         byteSize = Buffer.byteLength(serialized, 'utf-8');
       }
@@ -513,10 +447,6 @@ export async function saveRoomElements(
       return mergeAndSaveOnConflict(roomId, room, 'file', startTime);
     }
 
-    // Unreachable: unknown types probe-and-adopt (or bail) above, so the
-    // effective type is always known here. Kept as a defensive false rather
-    // than a write, so a future record type can never fall through to an
-    // unfenced whole-blob update.
     logger.warn({ event: 'save_room_unknown_record_type', roomId });
     return false;
   } catch (error) {
@@ -532,19 +462,8 @@ export async function saveRoomElements(
   }
 }
 
-/** Outcome of a guarded persistence attempt. */
 export type PersistOutcome = 'saved' | 'clean' | 'busy' | 'failed' | 'gone';
 
-/**
- * The single guarded entry point for persisting a room. Owns the
- * dirty/saving/mutationVersion dance that five call sites (debounce,
- * periodic tick ×2, leave, shutdown, reconciliation) used to restate with
- * drift: leave skipped the version check, shutdown bypassed dirty-clearing,
- * reconciliation set saving with no coordination. Callers keep their own
- * retry policy (debounce reschedules; periodic relies on the next tick;
- * shutdown/leave fire once) but the guard → write → version-checked clear
- * lives here exactly once.
- */
 export async function persistRoom(roomId: string): Promise<PersistOutcome> {
   const room = rooms.get(roomId);
   if (!room) return 'gone';
@@ -561,15 +480,6 @@ export async function persistRoom(roomId: string): Promise<PersistOutcome> {
   }
 }
 
-/**
- * persistRoom that waits out an in-flight write first (shutdown only).
- * Intervals are cleared before the final save pass, but an async database
- * write started by the periodic tick can still be pending with saving=true;
- * firing a second write alongside it was the old double-write. Polls
- * boundedly, then runs the normal guard — so a settled-but-dirty room
- * (mutation landed mid-write) still gets saved, and a hung database still
- * resolves instead of stalling shutdown. Timings injectable for tests.
- */
 export async function awaitSettledPersist(
   roomId: string,
   pollMs = 25,
@@ -615,10 +525,6 @@ export function scheduleSave(roomId: string): void {
         saveTimeouts.delete(roomId);
         return;
       }
-      // Saved-but-dirty (a mutation landed mid-write) or failed with work
-      // still pending: schedule another pass rather than losing the work.
-      // A persistently failing database re-arms every SAVE_DEBOUNCE_MS;
-      // the room stays dirty and visible in logs until it recovers.
       if (outcome === 'failed') {
         logger.error({ event: 'save_debounced_failure', roomId });
       }

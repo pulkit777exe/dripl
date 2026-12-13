@@ -37,10 +37,6 @@ async function initRedis() {
   }
 }
 
-// Try to init Redis at module load (non-blocking). The entire body of
-// `initRedis` is inside its own try/catch and only ever sets the two module
-// flags, so it cannot reject — nothing here can produce an unhandled
-// rejection, and the module must stay usable before any handler runs.
 void initRedis();
 
 const MAX_LOCAL_BUCKETS = 10_000;
@@ -77,8 +73,6 @@ export function setRateLimitIdentity(ws: WebSocket, userId: string): void {
 }
 
 export function removeRateLimitIdentity(ws: WebSocket): void {
-  // Keep the bucket until its short window expires. Deleting it as soon as one
-  // of several tabs disconnects would let that tab reset the user's limit.
   wsToUserMap.delete(ws);
 }
 
@@ -90,7 +84,6 @@ export async function checkRateLimit(ws: WebSocket): Promise<boolean> {
       const { success } = await ratelimit.limit(identity);
       return success;
     } catch {
-      // Redis failed, fall back to in-memory
       return checkInMemoryRateLimit(identity);
     }
   }

@@ -95,9 +95,6 @@ export async function POST(request: NextRequest) {
       room?: { slug?: string };
       data?: { room?: { slug?: string } };
     };
-    // `POST /rooms` answers through `defineRoute`, so the room lives inside
-    // the uniform `{ data }` envelope; the raw shape is still accepted so an
-    // older http-server keeps working against this proxy.
     const room = payload.room ?? payload.data?.room;
     if (!room?.slug) {
       return NextResponse.json({ error: 'Invalid room response.' }, { status: 500 });

@@ -25,7 +25,6 @@ describe('pinchZoomTransform', () => {
   it('zooms around the gesture midpoint, keeping the world anchor fixed', () => {
     const out = pinchZoomTransform(start, { x: 100, y: 100 }, 200);
     expect(out.zoom).toBe(2);
-    // World point under the start mid was (100, 100); it stays put.
     expect(out.panX + 100 * out.zoom).toBeCloseTo(100, 9);
     expect(out.panY + 100 * out.zoom).toBeCloseTo(100, 9);
   });

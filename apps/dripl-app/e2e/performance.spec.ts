@@ -1,9 +1,5 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
-/**
- * Benchmark reporting goes to the runner's stdout rather than the app logging
- * boundary: this file is a CLI reporter, not application code.
- */
 const writeStdout = (message: string): void => {
   process.stdout.write(`${message}\n`);
 };
@@ -84,16 +80,6 @@ async function clearStaticFrames(page: Page): Promise<void> {
   });
 }
 
-/**
- * Cache-invalidation calls since the last reset. This used to include an
- * O(scene) scan per call, so the count is the direct measure of the work removed.
- */
-/**
- * Attribute the worst frame in a phase by its internal time buckets. This is
- * how a slow frame becomes a specific thing to fix rather than a guess: a frame
- * that spent its time in `generateMs` is a bitmap-allocation problem, one that
- * spent it in `blitMs` is a draw-call problem.
- */
 async function describeWorstFrame(page: Page): Promise<string> {
   const worst = await page.evaluate(() => {
     const frames = (window as StatsWindow).__driplStaticFrames ?? [];
@@ -134,19 +120,12 @@ async function readInvalidateCalls(page: Page): Promise<number> {
   return page.evaluate(() => (window as StatsWindow).__driplInvalidateCalls ?? 0);
 }
 
-/** Entries and bytes currently held by the element bitmap cache. */
 async function readBitmapCache(page: Page): Promise<{ entries: number; trackedBytes: number }> {
   return page.evaluate(
     () => (window as StatsWindow).__driplBitmapCache ?? { entries: 0, trackedBytes: 0 }
   );
 }
 
-/**
- * Summarize the per-frame render counters. `maxDrawn` versus the expected
- * visible count is what would reveal viewport culling dropping elements;
- * `maxBitmapsNew` distinguishes bitmap allocation from bitmap blitting as the
- * dominant cost.
- */
 async function summarizeStaticFrames(page: Page): Promise<StaticFrameSummary | null> {
   return page.evaluate(() => {
     const frames = (window as StatsWindow).__driplStaticFrames ?? [];
@@ -171,12 +150,6 @@ function describeStaticFrames(summary: StaticFrameSummary | null): string {
   );
 }
 
-/**
- * Ink on each canvas layer, by DOM order. A static frame that draws zero
- * elements clears its canvas, so a zero-`drawn` counter is only safe if the
- * layer still holds content. This checks the end state rather than trusting the
- * counter.
- */
 async function layerInk(page: Page): Promise<Array<{ index: number; ink: number }>> {
   return page.evaluate(() =>
     Array.from(document.querySelectorAll('canvas')).map((canvas, index) => {
@@ -197,30 +170,12 @@ const SCENE_SIZES = (process.env.PERF_SCENE_SIZES ?? '1000,5000')
   .map(value => Number(value.trim()))
   .filter(value => Number.isInteger(value) && value > 0);
 
-// Mirrors DEFAULT_MAX_NEW_BITMAPS_PER_FRAME in
-// packages/element/src/staticScene.ts, which the app does not override.
 const MAX_NEW_BITMAPS_PER_FRAME = 100;
 
-// Mirrors DEFAULT_ZOOM_SETTINGS in apps/dripl-app/utils/zoomUtils.ts.
 const MIN_ZOOM = 0.1;
 const ZOOM_FACTOR = 1.1;
 const ZOOM_OUT_FACTOR = 1 / ZOOM_FACTOR;
 
-/**
- * Build a persisted local scene. Rectangles are laid out on a predictable grid
- * so a scene size maps to a known on-screen area, which keeps the
- * zoom-to-fit phase comparable between runs.
- */
-/**
- * Preferences-only localStorage payload.
- *
- * The scene itself is seeded into IndexedDB. This used to embed the full
- * element array in localStorage as well, which quietly capped the harness at
- * whatever fits the ~5 MB localStorage quota: a 50,000-element run died inside
- * `page.evaluate` with QuotaExceededError before the canvas ever mounted, and
- * the failure looked like an application bug. Seeding only preferences here
- * matches what the function's own comment claimed and removes the ceiling.
- */
 function buildScene(): string {
   return JSON.stringify({
     userPreferences: {
@@ -240,7 +195,6 @@ function buildScene(): string {
   });
 }
 
-/** The element list, as the app stores it. */
 function buildElements(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     id: `perf-element-${index}`,
@@ -261,7 +215,6 @@ function buildElements(count: number) {
   }));
 }
 
-/** How many elements the app currently has persisted for the local room. */
 async function persistedElementCount(page: Page): Promise<number> {
   return page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -280,12 +233,6 @@ async function persistedElementCount(page: Page): Promise<number> {
   });
 }
 
-/**
- * Seed the scene on a page that does not mount the canvas, then open the
- * canvas. The scene goes into IndexedDB, which is the app's primary local store
- * and is not bound by the localStorage byte budget, so scene sizes above what
- * localStorage can hold are still measurable.
- */
 async function openSeededCanvas(page: Page, count: number): Promise<void> {
   await page.goto('/login');
   await page.evaluate(
@@ -326,8 +273,6 @@ async function openSeededCanvas(page: Page, count: number): Promise<void> {
     undefined,
     { timeout: 60_000 }
   );
-  // The bootstrap re-saves what it loaded, so this asserts both that the full
-  // scene was restored and that it round-trips through local persistence.
   await expect.poll(() => persistedElementCount(page), { timeout: 30_000 }).toBe(count);
 }
 
@@ -381,7 +326,6 @@ function describeSnapshot(snapshot: BrowserPerformanceSnapshot): string {
   ].join('\n');
 }
 
-/** Zoom out until the scene is small enough that most elements are visible. */
 async function zoomToFit(page: Page, centerX: number, centerY: number): Promise<void> {
   await page.mouse.move(centerX, centerY);
   await page.keyboard.down('Control');
@@ -389,20 +333,12 @@ async function zoomToFit(page: Page, centerX: number, centerY: number): Promise<
   while (zoom > MIN_ZOOM) {
     await page.mouse.wheel(0, 120);
     zoom *= ZOOM_OUT_FACTOR;
-    // Wheel zoom applies synchronously per event (no animation to settle);
-    // the pause keeps each step's frame work attributable instead of piling
-    // events into one frame.
     await page.waitForTimeout(40);
   }
   await page.keyboard.up('Control');
   await page.waitForTimeout(250);
 }
 
-/**
- * Sample requestAnimationFrame cadence while a phase runs. Headless Chromium
- * uses a virtual frame source, so this is evidence about main-thread cadence,
- * not a real display's refresh rate.
- */
 async function startFrameSampler(page: Page): Promise<void> {
   await page.evaluate(() => {
     const frameWindow = window as FrameWindow;
@@ -485,9 +421,6 @@ test.describe('canvas performance evidence', () => {
       const result: Record<string, unknown> = { sceneElements: count };
       writeStdout(`scene=${count} elements (headless Chromium, dev build)`);
 
-      // The load phase is measured first and without clearing: these are the
-      // very first static frames after a fresh scene, with an empty bitmap
-      // cache. That cold redraw is the cost that used to scale with scene size.
       const loadSnapshot = await page.evaluate(() =>
         (window as PerformanceWindow).__driplPerformance?.snapshot()
       );
@@ -536,18 +469,12 @@ test.describe('canvas performance evidence', () => {
             `\n    layer ink: ${ink.map(l => `#${l.index}=${l.ink}`).join(' ')}`
         );
 
-        // The static layer must never end a phase blank while the scene has
-        // elements, so this guards the zero-`drawn` frames seen during gestures.
         if (frameStats && frameStats.maxDrawn > 0) {
           expect(ink[0]?.ink ?? -1, 'static layer blanked with a non-empty scene').toBeGreaterThan(
             0
           );
         }
 
-        // The per-frame allocation budget must actually bound per-frame work.
-        // This is a structural guarantee, not a timing claim: whatever the
-        // machine is doing, no single frame may allocate more bitmaps than the
-        // configured budget.
         if (frameStats) {
           expect(
             frameStats.maxBitmapsNew,
@@ -555,8 +482,6 @@ test.describe('canvas performance evidence', () => {
           ).toBeLessThanOrEqual(MAX_NEW_BITMAPS_PER_FRAME);
         }
 
-        // Deferred elements are drawn directly, so a phase that deferred work
-        // must still have drawn a comparable number of elements.
         if (frameStats && frameStats.totalBitmapsDeferred > 0) {
           expect(frameStats.maxDrawn).toBeGreaterThan(frameStats.totalBitmapsDeferred / 10);
         }

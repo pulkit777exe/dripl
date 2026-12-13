@@ -27,8 +27,6 @@ import {
 } from './geometry';
 import type { Point } from '@dripl/common';
 
-// Property seeds are pinned so any failure is reproducible from this file
-// alone: fast-check prints the seed and path, and both are constants here.
 const SEED = 20_260_902;
 
 const pt = (x: number, y: number): Point => ({ x, y });
@@ -62,7 +60,6 @@ describe('math/geometry', () => {
 
   describe('rotate', () => {
     it('should rotate a point around a center', () => {
-      // Rotate (1, 0) 90 degrees around (0,0)
       const [x, y] = rotate(1, 0, 0, 0, Math.PI / 2);
       expect(x).toBeCloseTo(0);
       expect(y).toBeCloseTo(1);
@@ -86,7 +83,6 @@ describe('math/geometry', () => {
 
   describe('rotatePoint', () => {
     it('rotates 90 degrees clockwise in screen space about a non-origin pivot', () => {
-      // Pivot (10, 20); (20, 20) sits 10 to the right of it and lands 10 below it.
       const r = rotatePoint(pt(20, 20), 10, 20, Math.PI / 2);
       expect(r.x).toBeCloseTo(10, 12);
       expect(r.y).toBeCloseTo(30, 12);
@@ -227,8 +223,6 @@ describe('math/geometry', () => {
     });
 
     it('treats every edge of a square as inside, not just the left and top', () => {
-      // Regression: the ray-cast sweep is direction-dependent, so it used to
-      // answer `true` for the left/top edges and `false` for right/bottom.
       expect(pointInPolygon(pt(0, 0), square)).toBe(true);
       expect(pointInPolygon(pt(10, 0), square)).toBe(true);
       expect(pointInPolygon(pt(10, 10), square)).toBe(true);
@@ -280,13 +274,11 @@ describe('math/geometry', () => {
     });
 
     it('reports collinear overlap as an intersection', () => {
-      // Regression: the strict ccw test answered false here.
       expect(segmentsIntersect(seg(pt(0, 0), pt(10, 0)), seg(pt(5, 0), pt(15, 0)))).toBe(true);
       expect(segmentsIntersect(seg(pt(5, 0), pt(15, 0)), seg(pt(0, 0), pt(10, 0)))).toBe(true);
     });
 
     it('reports a shared endpoint as an intersection regardless of orientation', () => {
-      // Regression: the perpendicular case answered true, the collinear one false.
       expect(segmentsIntersect(seg(pt(0, 0), pt(5, 0)), seg(pt(5, 0), pt(5, 5)))).toBe(true);
       expect(segmentsIntersect(seg(pt(0, 0), pt(5, 0)), seg(pt(5, 0), pt(10, 0)))).toBe(true);
     });
@@ -297,8 +289,6 @@ describe('math/geometry', () => {
     });
 
     it('agrees with an independent parametric solve', () => {
-      // Independent reference: solve p1 + t*(p2-p1) = p3 + u*(p4-p3) by Cramer's
-      // rule, and fall back to a 1-D projection overlap when the lines are parallel.
       const reference = (s1: LineSegment, s2: LineSegment): boolean => {
         const r = { x: s1.end.x - s1.start.x, y: s1.end.y - s1.start.y };
         const s = { x: s2.end.x - s2.start.x, y: s2.end.y - s2.start.y };
@@ -310,7 +300,7 @@ describe('math/geometry', () => {
           const u = cross(qp, r) / denom;
           return t >= 0 && t <= 1 && u >= 0 && u <= 1;
         }
-        if (cross(qp, r) !== 0) return false; // parallel, not collinear
+        if (cross(qp, r) !== 0) return false;
         const rr = r.x * r.x + r.y * r.y;
         if (rr === 0)
           return s.x * s.x + s.y * s.y === 0 ? distance(s1.start, s2.start) === 0 : false;
@@ -453,8 +443,6 @@ describe('math/geometry', () => {
     it('normalizeVector yields a unit vector and maps zero to zero', () => {
       expect(normalizeVector(pt(3, 4))).toEqual({ x: 0.6, y: 0.8 });
       expect(normalizeVector(pt(0, 0))).toEqual({ x: 0, y: 0 });
-      // Sampled as magnitude + angle: fast-check's raw double stream includes
-      // denormals, whose squared length underflows to zero.
       const v = fc.record({ r: fc.double({ min: 1e-3, max: 1e6 }), a: num(-Math.PI, Math.PI) });
       fc.assert(
         fc.property(v, ({ r, a }) => {
@@ -588,9 +576,6 @@ describe('math/geometry', () => {
           { x: 40, y: 40, width: 5, height: 5 }
         )
       ).toBeNull();
-      // Note the deliberate asymmetry with `boundsIntersect`, which answers true
-      // for this same touching pair: this function reports only positive-area
-      // overlap. Both are documented behaviour of an untested dead export.
       expect(
         getIntersectionBounds(
           { x: 0, y: 0, width: 10, height: 10 },
@@ -729,10 +714,8 @@ describe('math/geometry', () => {
       fc.assert(
         fc.property(num(1, 200), num(1, 200), fcPoint, num(0.1, 5), (w, h, c, s) => {
           const r = scaleBounds({ x: 0, y: 0, width: w, height: h }, c, s);
-          // The pivot itself is a fixed point of the scaling.
           expect(r.width).toBeCloseTo(w * s, 9);
           expect(r.height).toBeCloseTo(h * s, 9);
-          // The box centre maps like any other point about the same pivot.
           const centre = { x: w / 2, y: h / 2 };
           expect(r.x + r.width / 2).toBeCloseTo(c.x + (centre.x - c.x) * s, 6);
           expect(r.y + r.height / 2).toBeCloseTo(c.y + (centre.y - c.y) * s, 6);

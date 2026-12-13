@@ -17,10 +17,6 @@ describe('roomContentSchema', () => {
   });
 
   it('measures size in UTF-8 bytes, not UTF-16 code units', () => {
-    // 'é' is 1 UTF-16 unit but 2 UTF-8 bytes. 150 text elements of 10k é's
-    // form a VALID scene that fits the old .max() check (1.5M units) yet
-    // exceeds the byte budget (3M bytes) — the files.ts path always
-    // rejected it, rooms silently accepted it.
     const elements = Array.from({ length: 150 }, (_, i) => ({
       id: `t-${i}`,
       type: 'text',
@@ -38,7 +34,6 @@ describe('roomContentSchema', () => {
 
   it('accepts ASCII scenes up to the byte limit', () => {
     const atLimit = 'a'.repeat(MAX_FILE_CONTENT_BYTES);
-    // Not a valid scene, but must fail on semantics — not on size.
     const result = roomContentSchema.safeParse(atLimit);
     expect(result.success).toBe(false);
     if (!result.success) {

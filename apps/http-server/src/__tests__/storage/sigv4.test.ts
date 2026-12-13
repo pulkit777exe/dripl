@@ -7,23 +7,6 @@ import {
   uriEncode,
 } from '../../storage/sigv4';
 
-/**
- * Vectors from AWS's published `aws-sig-v4-test-suite`
- * (github.com/saibotsivad/aws-sig-v4-test-suite, a verbatim copy of the
- * awslabs suite), plus one canonical-request assertion from the S3 API
- * reference's SigV4 page. These are the same vectors every other SigV4
- * implementation is checked against, so a divergence here is a known failure
- * rather than a hunch.
- *
- * The suite's fixed configuration:
- *   access key `AKIDEXAMPLE`
- *   secret key `wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY`
- *   region `us-east-1`, service `service`, date `2015-08-30T12:36:00Z`
- *
- * The service is `service` rather than `s3` on purpose: these vectors exercise
- * the signer, and the service name is one already-asserted field of the
- * credential scope, not a thing the signer interprets.
- */
 const CREDENTIALS = {
   accessKeyId: 'AKIDEXAMPLE',
   secretAccessKey: 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY',
@@ -33,7 +16,6 @@ const DATE = new Date('2015-08-30T12:36:00Z');
 
 type SigV4Input = Parameters<typeof signRequest>[0];
 
-/** `method` is required at every call site; everything else has a default. */
 function baseInput(overrides: Partial<SigV4Input> & Pick<SigV4Input, 'method'>): SigV4Input {
   return {
     credentials: CREDENTIALS,
@@ -64,9 +46,6 @@ describe('sigv4 against the AWS test suite', () => {
         SHA256_OF_EMPTY_PAYLOAD,
       ].join('\n')
     );
-    // The suite's `.sts` file ends with the SHA-256 of the canonical request;
-    // asserting on it proves the canonical request is byte-identical to the
-    // one AWS canonicalized, not merely equivalent.
     expect(sha256Hex(Buffer.from(result.canonicalRequest, 'utf8'))).toBe(
       'bb579772317eb040ac9ed261061d46c1f17a8133879d6129b6e1c25292927e63'
     );
@@ -100,8 +79,6 @@ describe('sigv4 against the AWS test suite', () => {
       baseInput({ method: 'GET', query: { Param2: 'value2', Param1: 'value1' } })
     );
 
-    // get-vanilla-query-order-key-case: the request carries
-    // `?Param2=value2&Param1=value1` and the canonical query is sorted.
     expect(result.canonicalRequest.split('\n')[2]).toBe('Param1=value1&Param2=value2');
     expect(result.authorization).toBe(
       'AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20150830/us-east-1/service/aws4_request, ' +
@@ -123,7 +100,6 @@ describe('sigv4 against the AWS test suite', () => {
   });
 
   it('hashes a request body to the value AWS publishes for it', () => {
-    // post-x-www-form-urlencoded: payload `Param1=value1`.
     expect(sha256Hex(Buffer.from('Param1=value1', 'utf8'))).toBe(
       '9095672bbd1f56dfc5b65f3e153adc8731a4a654192329106275f4c7b24d0b6e'
     );
@@ -154,8 +130,6 @@ describe('sigv4 canonicalization', () => {
   });
 
   it('never signs a host header it did not derive from the request target', () => {
-    // A caller-supplied `host` header would be a signature over a value the
-    // HTTP client is not going to send, so the explicit host always wins.
     const result = signRequest(baseInput({ method: 'GET', headers: { Host: 'evil.example.com' } }));
 
     expect(result.canonicalRequest).toContain(`host:${HOST}\n`);
@@ -173,7 +147,6 @@ describe('sigv4 canonicalization', () => {
     const result = signRequest(baseInput({ method: 'PUT' }));
 
     expect(Object.values(result.headers).join('\n')).not.toContain(CREDENTIALS.secretAccessKey);
-    // The access key id is part of the Credential= field by protocol design.
     expect(result.headers.authorization).toContain(CREDENTIALS.accessKeyId);
   });
 });

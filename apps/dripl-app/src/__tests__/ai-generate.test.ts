@@ -16,13 +16,6 @@ vi.mock('@google/generative-ai', () => ({
   },
 }));
 
-/**
- * `/api/ai/generate` resolves the token's stored generation through `@dripl/db`
- * before it accepts a request, so this suite has to answer for its subject. Every
- * token here is `user-123`'s; an unlisted subject is refused, which is what
- * `requires a valid signed session and ignores body identity claims` asserts
- * against.
- */
 const { sessionStore } = vi.hoisted(() => ({
   sessionStore: {
     user: {

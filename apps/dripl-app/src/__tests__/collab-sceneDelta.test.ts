@@ -58,8 +58,6 @@ describe('computeSceneDelta', () => {
   });
 
   it('sends a pure translation as a move-delta, not a full record', () => {
-    // A drag rebuilds points arrays, so the check is by value rather than by
-    // reference — but the payload on the wire stays a five-field move.
     const before = el('a', {
       type: 'freedraw',
       points: [

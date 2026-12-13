@@ -7,16 +7,6 @@ import { useCanvasPointerEvents } from '@/hooks/canvas/useCanvasPointerEvents';
 import { CanvasContentSchema, type DriplElement, type LinearElement } from '@dripl/common';
 import { computeSceneDelta } from '@/lib/collab/sceneDelta';
 
-/**
- * Arrow endpoint and midpoint dragging — the branch of the resize gesture
- * that also re-binds the arrow.
- *
- * The invariant that matters is two-sided and both sides are pinned here:
- * an endpoint dropped near a shape gains `startBinding`/`endBinding` AND the
- * shape gains the reverse `boundElements` entry (so dragging the shape drags
- * the arrow), and an endpoint dragged away from a bound shape loses both.
- * Either half alone leaves the scene inconsistent.
- */
 
 interface Fixture {
   [key: string]: unknown;
@@ -45,7 +35,6 @@ function rect(id: string, x: number, y: number, extra: Fixture = {}): DriplEleme
   return element(id, { type: 'rectangle', x, y, ...extra });
 }
 
-/** A horizontal arrow from (x, y) to (x + length, y). */
 function arrow(
   id: string,
   x: number,
@@ -168,10 +157,6 @@ function setup(elements: DriplElement[]) {
   return { ...renderHook(() => useCanvasPointerEvents(props)), props };
 }
 
-/**
- * Arm an endpoint/point drag the way `SelectionOverlay` + the interaction
- * controller do, with the handle name the overlay uses for that control.
- */
 function armHandle(result: { current: ReturnType<typeof useCanvasPointerEvents> }, handle: string) {
   act(() => {
     const interaction = result.current.interactionRef.current;
@@ -196,15 +181,11 @@ beforeEach(() => {
 
 describe('arrow endpoint drag', () => {
   it('binds a dragged endpoint to a nearby shape, from both sides', () => {
-    // Arrow runs (0,0) → (100,0). The box sits at 140..240, so its left edge
-    // is 40px from the arrow end: outside the 20px bind radius until the drag
-    // carries the endpoint onto it.
     const elements = [arrow('ar', 0, 0, 100), rect('box', 200, -50)];
     const { result } = setup(elements);
     armHandle(result, 'arrow-end');
 
     act(() => {
-      // Endpoint 100 → 150; the box's left edge is at 200, distance 50. No bind.
       result.current.handlePointerMove(pointerEvent(50, 0));
     });
     expect(
@@ -213,22 +194,14 @@ describe('arrow endpoint drag', () => {
     expect(boundIds(useCanvasStore.getState().elementsById.get('box'))).toEqual([]);
 
     act(() => {
-      // Endpoint 150 → 210: inside the box.
       result.current.handlePointerMove(pointerEvent(110, 0));
     });
 
     const state = useCanvasStore.getState();
     const bound = state.elementsById.get('ar') as LinearElement;
     expect(bound.endBinding).toMatchObject({ elementId: 'box', mode: 'orbit' });
-    // The arrow's geometry followed the pointer.
     expect(bound.x + ((bound.points ?? [])[1]?.x ?? 0)).toBe(210);
 
-    // The shape-side `boundElements` index is written too. It used not to
-    // be: the handler took only the arrow out of `bindArrowToElement`'s
-    // result and discarded the target's half, and `buildBoundArrowsByShape`
-    // -- what `updateBoundArrows` reads when a *shape* moves -- is built from
-    // these entries. So an arrow bound by dragging an endpoint never followed
-    // the shape; endpoint dragging and drawing now both maintain this index.
     expect(boundIds(state.elementsById.get('box'))).toEqual(['ar']);
   });
 
@@ -244,7 +217,6 @@ describe('arrow endpoint drag', () => {
     armHandle(result, 'arrow-end');
 
     act(() => {
-      // Endpoint 100 → 10: 190px clear of the box's left edge.
       result.current.handlePointerMove(pointerEvent(-90, 0));
     });
 
@@ -259,9 +231,6 @@ describe('arrow endpoint drag', () => {
   });
 
   it('binds inside the 20px snap radius', () => {
-    // The box's left edge is at x=200 and the arrow's end starts at x=100, so
-    // a drag to x=185 ends 15px short. The radius is what stops an arrow
-    // snapping to a shape the user merely dragged past.
     const elements = [arrow('ar', 0, 0, 100), rect('box', 200, -50)];
     const { result } = setup(elements);
     armHandle(result, 'arrow-end');
@@ -279,7 +248,6 @@ describe('arrow endpoint drag', () => {
     const { result } = setup(elements);
     armHandle(result, 'arrow-end');
 
-    // Endpoint to x=170, i.e. 30px clear of the box.
     act(() => {
       result.current.handlePointerMove(pointerEvent(70, 0));
     });
@@ -291,16 +259,6 @@ describe('arrow endpoint drag', () => {
   });
 
   it('drops a binding it made during the same gesture', () => {
-    // The endpoint handler derives each frame's element from the gesture-start
-    // snapshot (`resizeInitialEl`) so repeated moves cannot accumulate drift --
-    // but `currentBinding` used to be read from that same snapshot, which by
-    // construction never learns about a binding written on the previous move.
-    // One move bound the endpoint to a shape; the next still saw no binding, so
-    // the unbind branch could not fire and dragging away left the arrow stuck to
-    // the shape until the pointer was released.
-    //
-    // Geometry still comes from the snapshot; only the binding state is read
-    // live. The control at the end re-arms from the store, so the two agree.
     const elements = [arrow('ar', 0, 0, 100), rect('box', 200, -50)];
     const { result } = setup(elements);
     armHandle(result, 'arrow-end');
@@ -316,13 +274,11 @@ describe('arrow endpoint drag', () => {
       result.current.handlePointerMove(pointerEvent(20, 0));
     });
 
-    // Dropped within the same press, without lifting the pointer.
     expect(
       (useCanvasStore.getState().elementsById.get('ar') as LinearElement).endBinding
     ).toBeFalsy();
     expect(result.current.hoveredBindingId).toBeNull();
 
-    // Control: re-binding, then re-arming from the store, behaves identically.
     act(() => {
       result.current.handlePointerUp(pointerEvent(20, 0));
       armHandle(result, 'arrow-end');
@@ -361,7 +317,6 @@ describe('arrow endpoint drag', () => {
     armHandle(result, 'arrow-start');
 
     act(() => {
-      // Start 0 → -10, inside the box (which spans -100..0).
       result.current.handlePointerMove(pointerEvent(-10, 0));
     });
 
@@ -369,14 +324,10 @@ describe('arrow endpoint drag', () => {
     expect((state.elementsById.get('ar') as LinearElement).startBinding).toMatchObject({
       elementId: 'box',
     });
-    // Same as the end-handle case: the shape-side index is written by the
-    // gesture too, not only on the commit path.
     expect(boundIds(state.elementsById.get('box'))).toEqual(['ar']);
   });
 
   it('leaves the store element untouched when the element has no id to write to', () => {
-    // An element without an id cannot be persisted or rebound; the move must
-    // still not throw and must not touch any other element.
     const elements = [arrow('ar', 0, 0, 100), rect('box', 200, -50)];
     const { result } = setup(elements);
     act(() => {
@@ -402,9 +353,6 @@ describe('arrow endpoint drag', () => {
 
 describe('arrow midpoint insertion', () => {
   it('inserts a point on the named segment and re-arms the drag for it', () => {
-    // The overlay names a segment insertion handle `arrow-insert-<index>`;
-    // `insertLinearMidpoint` treats index i as the segment between points
-    // i-1 and i. Index 1 is the only segment of a two-point arrow.
     const elements = [arrow('ar', 100, 100, 200)];
     const { result } = setup(elements);
     armHandle(result, 'arrow-insert-1');
@@ -416,14 +364,10 @@ describe('arrow midpoint insertion', () => {
     const interaction = result.current.interactionRef.current;
     const inserted = useCanvasStore.getState().elementsById.get('ar')!;
     expect(inserted.points).toHaveLength(3);
-    // Midpoint of (100,100)-(300,100) is (200,100); the box re-anchors to it.
     expect((inserted.points ?? [])[1]).toEqual({ x: 100, y: 0 });
     expect(inserted.x).toBe(100);
     expect(inserted.width).toBe(200);
-    // The gesture continues as a point drag on the new vertex, not another
-    // insertion — otherwise one click adds points forever.
     expect(interaction.resizeHandle).toBe('arrow-point-1');
-    // History is closed out immediately: the insertion is its own undo step.
     expect(interaction.historyPushed).toBe(true);
   });
 
@@ -438,7 +382,6 @@ describe('arrow midpoint insertion', () => {
 
     const inserted = useCanvasStore.getState().elementsById.get('ar')!;
     expect(inserted.points).toHaveLength(2);
-    // The handle is not re-armed, so the gesture stays on the same control.
     expect(result.current.interactionRef.current.resizeHandle).toBe('arrow-insert-9');
   });
 
@@ -491,12 +434,9 @@ describe('arrow drawing feedback', () => {
       result.current.handlePointerMove(pointerEvent(320, 130));
     });
 
-    // Endpoint (300, 0) in world terms lands inside the box at 250..350.
     expect(result.current.hoveredBindingId).toBe('box');
     expect(result.current.startPointBindingId).toBeNull();
 
-    // The draft advances as the pointer does: the endpoint moves clear of the
-    // box, so the highlight must go with it.
     act(() => {
       useCanvasStore.getState().setDraftElement(arrow('draft', 0, 0, 500, { id: 'draft' }));
       result.current.handlePointerMove(pointerEvent(500, 400));

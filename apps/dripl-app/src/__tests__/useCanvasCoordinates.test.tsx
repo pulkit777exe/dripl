@@ -56,8 +56,6 @@ describe('useCanvasCoordinates.getCanvasCoordinates', () => {
       viewport: { x: 100, y: 50, width: 800, height: 600, zoom: 2 },
     });
 
-    // client (140, 125) is pixel (100, 100) inside the canvas.
-    // screenToCanvas(100, 100) with pan (100, 50) and zoom 2 → (0, 25).
     expect(result.current.getCanvasCoordinates(pointerEvent(canvas, 140, 125))).toEqual({
       x: 0,
       y: 25,
@@ -101,8 +99,6 @@ describe('useCanvasCoordinates.getCanvasCoordinates', () => {
   });
 
   it('round-trips a client point through world space back to the same client point', () => {
-    // Pointer → world → screen must be the identity. A sign flip or a
-    // missing /zoom in either conversion breaks this for every point.
     const viewport: Viewport = { x: -37, y: 91, width: 800, height: 600, zoom: 1.75 };
     const canvas = canvasAt({ left: 12, top: 34 });
     const { result } = setup({ containerRef: containerWith(canvas), viewport });

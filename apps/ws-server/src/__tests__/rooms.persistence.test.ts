@@ -45,8 +45,6 @@ describe('room persistence fencing', () => {
     const room = getOrCreateRoom('file-1');
     room.recordType = 'file';
     room.lastPersistedUpdatedAt = previousUpdatedAt;
-    // Load-time envelope cache: loadRoomElements captures this from the stored
-    // content, so the debounced save reuses it from memory.
     room.storedMetadata = {
       encryptedPayload: { iv: 'iv', data: 'ciphertext' },
       encryptedAt: '2026-01-01T00:00:00.000Z',
@@ -55,7 +53,6 @@ describe('room persistence fencing', () => {
     room.elements.set(element.id, element);
 
     await expect(saveRoomElements('file-1', room.elements)).resolves.toBe(true);
-    // No read-before-write: one UPDATE per debounced save, not SELECT+UPDATE.
     expect(dbMock.file.findUnique).not.toHaveBeenCalled();
     expect(dbMock.file.updateManyAndReturn).toHaveBeenCalledWith({
       where: { id: 'file-1', updatedAt: previousUpdatedAt },
@@ -87,9 +84,6 @@ describe('room persistence fencing', () => {
   });
 
   it('aborts a save when there is no room state', async () => {
-    // Without in-memory state there is no load-time envelope to preserve, so
-    // writing would risk erasing an encrypted share envelope. Production
-    // rooms always load before mutating; an unknown id must not write.
     await expect(saveRoomElements('no-such-room', new Map())).resolves.toBe(false);
     expect(dbMock.file.findUnique).not.toHaveBeenCalled();
     expect(dbMock.file.updateManyAndReturn).not.toHaveBeenCalled();
@@ -114,8 +108,6 @@ describe('room persistence fencing', () => {
     const t2 = new Date('2026-01-01T00:00:02.000Z');
     const v = (id: string, version: number) => ({ ...element, id, version, versionNonce: version });
 
-    // First write loses the fence; the merge re-read sees stored a@v1 plus
-    // a stored-only b@v1; the retry against the fresh fence succeeds.
     dbMock.file.updateManyAndReturn
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ updatedAt: t2 }]);
@@ -132,13 +124,9 @@ describe('room persistence fencing', () => {
 
     await expect(saveRoomElements('file-merge', room.elements)).resolves.toBe(true);
     expect(room.lastPersistedUpdatedAt).toEqual(t2);
-    // Memory's newer a@v2 won; stored-only b@v1 was adopted into memory.
     expect(room.elements.get('a')).toMatchObject({ version: 2 });
     expect(room.elements.get('b')).toMatchObject({ version: 1 });
-    // Adoption changes the visible scene, so the room version advances like
-    // any other mutation (the seam a future version-heartbeat builds on).
     expect(room.mutationVersion).toBe(versionBefore + 1);
-    // The retry fenced on the re-read timestamp, not the stale one.
     expect(dbMock.file.updateManyAndReturn).toHaveBeenCalledTimes(2);
     expect(dbMock.file.updateManyAndReturn.mock.calls[1]?.[0]).toEqual({
       where: { id: 'file-merge', updatedAt: t1 },
@@ -156,8 +144,6 @@ describe('room persistence fencing', () => {
     dbMock.file.updateManyAndReturn
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ updatedAt: t2 }]);
-    // Someone else concurrently saved a@v2 — but we deleted a@v2 locally,
-    // so our tombstone is v3 and the stored copy must not come back.
     dbMock.file.findUnique.mockResolvedValue({
       content: JSON.stringify({ elements: [v('a', 2)] }),
       updatedAt: t1,
@@ -180,9 +166,6 @@ describe('room persistence fencing', () => {
     const t2 = new Date('2026-01-01T00:00:02.000Z');
     const v = (id: string, version: number) => ({ ...element, id, version, versionNonce: version });
 
-    // Someone else's save won with a@v2 while memory still holds the stale
-    // a@v1: the merge persists a@v2, and memory must adopt it — otherwise
-    // the next fenced save writes the stale copy back over the winner.
     dbMock.file.updateManyAndReturn
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ updatedAt: t2 }]);
@@ -199,10 +182,7 @@ describe('room persistence fencing', () => {
 
     await expect(saveRoomElements('file-stored-wins', room.elements)).resolves.toBe(true);
     expect(room.elements.get('a')).toMatchObject({ version: 2 });
-    // The visible scene changed (memory's copy was replaced), so the room
-    // version advances like any other mutation.
     expect(room.mutationVersion).toBe(versionBefore + 1);
-    // And the persisted payload really carries the winner.
     expect(dbMock.file.updateManyAndReturn.mock.calls[1]?.[0].data.content).toContain(
       '"version":2'
     );
@@ -238,7 +218,6 @@ describe('persistRoom', () => {
 
   it('keeps dirty when a mutation lands mid-write', async () => {
     dbMock.file.updateManyAndReturn.mockImplementation(async () => {
-      // A concurrent mutation bumps the version while the write is in flight.
       const room = getOrCreateRoom('p-mid');
       room.elements.set('y', { ...element, id: 'y' });
       room.dirty = true;
@@ -279,7 +258,6 @@ describe('persistRoom', () => {
   });
 
   it('returns failed and keeps dirty when the write loses', async () => {
-    // Fence lost and the winning row is gone too: nothing persisted.
     dbMock.file.updateManyAndReturn.mockResolvedValue([]);
     dbMock.file.findUnique.mockResolvedValue(null);
     dbMock.canvasRoom.findUnique.mockResolvedValue(null);
@@ -307,7 +285,7 @@ describe('awaitSettledPersist', () => {
     room.lastPersistedUpdatedAt = t0;
     room.elements.set('x', { ...element, id: 'x' });
     room.dirty = true;
-    room.saving = true; // a periodic write owns the room right now
+    room.saving = true;
     setTimeout(() => {
       room.saving = false;
     }, 5);
@@ -321,7 +299,7 @@ describe('awaitSettledPersist', () => {
     const room = getOrCreateRoom('w-stuck');
     room.recordType = 'file';
     room.dirty = true;
-    room.saving = true; // hung database: never clears
+    room.saving = true;
 
     await expect(awaitSettledPersist('w-stuck', 2, 15)).resolves.toBe('busy');
     expect(dbMock.file.updateManyAndReturn).not.toHaveBeenCalled();
@@ -339,9 +317,6 @@ describe('unknown record type fallback', () => {
   const t2 = new Date('2026-01-01T00:00:02.000Z');
 
   it('probes and takes the fenced path when a row appeared concurrently', async () => {
-    // No load ever completed, but a row exists now (re-created over HTTP
-    // under the same id). The old code wrote it unfenced; the probe adopts
-    // the row identity and re-enters the fenced write.
     dbMock.file.findUnique.mockResolvedValue({ content: '[]', updatedAt: t1 });
     dbMock.file.updateManyAndReturn.mockResolvedValue([{ updatedAt: t2 }]);
     const room = getOrCreateRoom('file-probed');
@@ -360,10 +335,6 @@ describe('unknown record type fallback', () => {
   });
 
   it('writes the probed envelope, not the pre-probe one', async () => {
-    // A row re-created over HTTP carries share/appState metadata. The probe
-    // discovers it on this path, and the fenced write must serialize with
-    // the probed envelope — not with the empty load-time envelope captured
-    // before the probe, which would clobber the row's metadata.
     dbMock.file.findUnique.mockResolvedValue({
       content: JSON.stringify({ elements: [], appState: { zoom: 3 } }),
       updatedAt: t1,

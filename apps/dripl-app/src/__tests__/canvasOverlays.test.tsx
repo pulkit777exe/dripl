@@ -90,10 +90,8 @@ describe('TextInputOverlay', () => {
     );
 
     const editor = screen.getByPlaceholderText('Type text…');
-    // left = 100 * 2 + 30 = 230; top = 50 * 2 - 10 = 90.
     expect(editor.style.left).toBe('230px');
     expect(editor.style.top).toBe('90px');
-    // The caret stays 20 world-px tall regardless of zoom.
     expect(editor.style.fontSize).toBe('40px');
   });
 
@@ -222,12 +220,10 @@ describe('EraserCursorRing', () => {
     );
 
     const ring = container.firstElementChild as HTMLElement;
-    // left = 100 * 2 + 20 - 20 = 200; top = 50 * 2 + 0 - 20 = 80.
     expect(ring.style.left).toBe('200px');
     expect(ring.style.top).toBe('80px');
     expect(ring.style.width).toBe('40px');
     expect(ring.style.height).toBe('40px');
-    // The ring must never intercept the pointer it is describing.
     expect(ring.className).toContain('pointer-events-none');
   });
 
@@ -277,7 +273,6 @@ describe('EraserCursorRing', () => {
     act(() => {
       useCanvasStore.setState({ cursorPosition: { x: 10, y: 10 }, zoom: 3, panX: 5, panY: 5 });
     });
-    // 10 * 3 + 5 - 20 = 15.
     expect(ring().style.left).toBe('15px');
     expect(ring().style.top).toBe('15px');
   });

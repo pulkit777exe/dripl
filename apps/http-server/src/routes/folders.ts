@@ -6,8 +6,6 @@ import { FolderService } from '../services/folderService';
 
 const createFolderSchema = z.object({
   name: z.string().trim().min(1).max(200),
-  // Bound: an unbounded id reaches a DB lookup. Overlong now answers 400
-  // instead of a 404 miss — documented wire change, garbage input only.
   parentId: z.string().trim().min(1).max(100).nullable().optional(),
 });
 

@@ -17,12 +17,6 @@ import {
 import { createRecordingContext, translates, rotates } from './helpers/canvas-recorder';
 import { bareElement } from './helpers/elements';
 
-/**
- * `renderer/elementStyles.ts` is the single place every shape renderer reads
- * stroke/fill/width/opacity/roughness and every hand-drawn pass goes through,
- * so a defect here is a defect on every element type at once.
- */
-
 const coord = fc.double({ min: -10_000, max: 10_000, noNaN: true });
 
 describe('getStrokeColor', () => {
@@ -35,7 +29,6 @@ describe('getStrokeColor', () => {
   });
 
   it('is nullish-coalescing, so an empty string is preserved rather than defaulted', () => {
-    // `??` not `||`: an intentionally blank stroke must survive to the canvas.
     expect(getStrokeColor(bareElement('a', { strokeColor: '' }))).toBe('');
   });
 
@@ -56,8 +49,6 @@ describe('getFillColor', () => {
   });
 
   it('falls back to fillColor when backgroundColor is present but not a string', () => {
-    // The schema types these as strings, but a scene from an older client can
-    // carry anything; a number must not be handed to ctx.fillStyle.
     expect(
       getFillColor(bareElement('a', { backgroundColor: 7, fillColor: '#0000ff' } as never))
     ).toBe('#0000ff');
@@ -135,7 +126,6 @@ describe('getRoughPasses', () => {
   });
 
   it('grows with roughness and saturates at 5', () => {
-    // 1 + round(roughness * 2), capped at 5.
     expect(getRoughPasses(bareElement('a', { roughness: 0.25 }))).toBe(2);
     expect(getRoughPasses(bareElement('a', { roughness: 0.5 }))).toBe(2);
     expect(getRoughPasses(bareElement('a', { roughness: 1 }))).toBe(3);
@@ -144,9 +134,6 @@ describe('getRoughPasses', () => {
   });
 
   it('never asks for zero passes, which would make the element invisible', () => {
-    // A pass count of 0 means strokeCurrentPath's loop body never runs and the
-    // element has no outline at all. Assert the floor for every representable
-    // roughness, including the clamped extremes.
     fc.assert(
       fc.property(fc.double({ min: -100, max: 100, noNaN: true }), roughness => {
         const passes = getRoughPasses(bareElement('a', { roughness }));
@@ -197,8 +184,6 @@ describe('roughJitterOffset', () => {
   });
 
   it('shrinks as zoom grows, so the wobble is a constant size on screen', () => {
-    // Amplitude is 0.7 / zoom, so doubling the zoom halves the world-space
-    // offset and the stroke stays the same size in pixels.
     expect(Math.abs(roughJitterOffset(1, 2))).toBeCloseTo(
       2 * Math.abs(roughJitterOffset(1, 4)),
       10
@@ -244,9 +229,6 @@ describe('getPathPoints', () => {
   });
 
   it('drops entries that are not finite x/y pairs rather than emitting NaN coordinates', () => {
-    // `PointSchema` in @dripl/common is `z.number().finite()`, so a NaN
-    // coordinate is not a valid Point and must not survive into a canvas path,
-    // where it would be silently ignored and break the rest of the path.
     const element = bareElement('a', {
       x: 10,
       y: 10,
@@ -341,7 +323,6 @@ describe('applyStrokeAndFill', () => {
     applyStrokeAndFill(rec.ctx, element, 'dark');
     expect(rec.style().strokeStyle).toBe('#ededed');
     expect(rec.style().fillStyle).toBe('#ff9090');
-    // The stored values never change; the next light render writes them raw.
     expect(getStrokeColor(element)).toBe('#000000');
     expect(getFillColor(element)).toBe('#ff0000');
   });
@@ -360,7 +341,6 @@ describe('strokeCurrentPath', () => {
     const rec = createRecordingContext();
     strokeCurrentPath(rec.ctx, bareElement('a', { roughness: 1 }), () => {}, 1);
     expect(rec.countOf('beginPath')).toBe(3);
-    // Each beginPath must be immediately followed by exactly one draw + stroke.
     expect(rec.ops.map(op => op.method)).toEqual([
       'beginPath',
       'stroke',
@@ -383,8 +363,6 @@ describe('strokeCurrentPath', () => {
     seen.forEach(([offsetX, offsetY]) => {
       expect(offsetY).toBe(-offsetX);
     });
-    // Pass 0 is the un-jittered outline; `-offset` makes its y component
-    // negative zero, which is numerically 0.
     expect(Math.abs(seen[0]![0])).toBe(0);
     expect(Math.abs(seen[0]![1])).toBe(0);
   });
@@ -419,7 +397,6 @@ describe('rotateAroundElementCenter', () => {
 
   it('rotates about the element centre and translates back, in that order', () => {
     const rec = createRecordingContext();
-    // x=10 y=20 w=30 h=40 -> centre (25, 40)
     rotateAroundElementCenter(
       rec.ctx,
       bareElement('a', { x: 10, y: 20, width: 30, height: 40, angle: 0.5 })

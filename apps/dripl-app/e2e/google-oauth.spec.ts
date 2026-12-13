@@ -1,22 +1,10 @@
 import { test, expect } from '@playwright/test';
 
-/**
- * The suite runs against a configurable host and port (`E2E_PORT`, baseURL
- * `http://127.0.0.1:<port>`). Cookies scoped to a hardcoded `localhost` domain
- * are never sent to that host, so state-cookie tests silently exercised the
- * wrong path. Derive the host from the configured base URL instead.
- */
 function cookieDomain(): string {
   const baseURL = test.info().project.use.baseURL as string | undefined;
   return baseURL ? new URL(baseURL).hostname : 'localhost';
 }
 
-/**
- * `cookies()` still reports a cookie the server just deleted, because the
- * deletion is expressed as an already-expired cookie. Asserting absence alone
- * would therefore fail on correct behavior; what matters is that the cookie no
- * longer carries a usable value.
- */
 async function expectStateCookieCleared(page: import('@playwright/test').Page): Promise<void> {
   const cookies = await page.context().cookies();
   const stateCookie = cookies.find(c => c.name === 'oauth_state');
@@ -35,8 +23,6 @@ test.describe('Google OAuth Flow', () => {
 
       const href = await googleButton.getAttribute('href');
       expect(href).toBeTruthy();
-      // The link also carries a `next` destination, so assert the route and the
-      // preserved destination instead of the exact query string.
       const url = new URL(href as string, 'http://placeholder');
       expect(url.pathname).toBe('/api/auth/google');
       expect(url.searchParams.get('next')).toBe('/dashboard');
@@ -69,7 +55,6 @@ test.describe('Google OAuth Flow', () => {
         maxRedirects: 0,
       });
 
-      // The response should be a redirect (302 or 307)
       expect([302, 307]).toContain(response.status());
 
       const location = response.headers()['location'] || '';
@@ -98,7 +83,6 @@ test.describe('Google OAuth Flow', () => {
     });
 
     test('generates unique state tokens per request', async ({ request }) => {
-      // Use API requests instead of full page navigations to avoid redirect chain issues
       const response1 = await request.get('/api/auth/google', {
         maxRedirects: 0,
       });
@@ -220,14 +204,11 @@ test.describe('Google OAuth Flow', () => {
         },
       ]);
 
-      // Without http-server, the token exchange may succeed but the
-      // http-server call will fail, redirecting to login with error
       await page.goto('/api/auth/google/callback?code=valid_code&state=test_state');
 
       const url = new URL(page.url());
       expect(url.pathname).toBe('/login');
 
-      // oauth_state cookie should be cleared
       await expectStateCookieCleared(page);
     });
 

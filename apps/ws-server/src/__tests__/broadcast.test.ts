@@ -1,12 +1,3 @@
-/**
- * `broadcast.ts` — the only place this server writes to a socket that is not
- * the one being handled.
- *
- * Small module, but it holds two properties nothing else does: that a message
- * is never handed to a socket that is not open, and that a snapshot payload is
- * built defensively from room state that other code is concurrently deleting
- * from.
- */
 import { describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { broadcast, roomCursorsPayload, roomUsersPayload, send } from '../broadcast';
@@ -29,11 +20,6 @@ describe('send', () => {
   });
 
   it('drops the payload for a socket that is not open', () => {
-    // Regression: `ws.send` on a closing or closed socket throws
-    // `WebSocket is not open`, and `send` is called from inside sweep and
-    // handler code with no try/catch of its own. One client hanging up mid-
-    // broadcast must not take down the tick that was broadcasting to everyone
-    // else.
     for (const readyState of [WebSocket.CONNECTING, WebSocket.CLOSING, WebSocket.CLOSED]) {
       const socket = fakeSocket(readyState);
       expect(() => send(socket, { type: 'pong' })).not.toThrow();
@@ -64,8 +50,6 @@ describe('broadcast', () => {
   });
 
   it('excludes the named member', () => {
-    // This is what keeps a client's own edit from being echoed back to it,
-    // which would re-apply the mutation on top of the optimistic local copy.
     const room = getOrCreateRoom('b-except');
     const sender = fakeSocket(WebSocket.OPEN);
     const other = fakeSocket(WebSocket.OPEN);
@@ -91,9 +75,6 @@ describe('broadcast', () => {
   });
 
   it('serializes once for the whole room', () => {
-    // The delta is built once and reused: JSON.stringify per recipient would
-    // cost one full scene serialization per connected client on the hottest
-    // path in the server.
     const room = getOrCreateRoom('b-once');
     room.users.set('a', user('a', fakeSocket(WebSocket.OPEN)));
     room.users.set('b', user('b', fakeSocket(WebSocket.OPEN)));
@@ -142,7 +123,6 @@ describe('broadcast', () => {
 
 describe('room snapshot payloads', () => {
   it('lists members with both userName and displayName', () => {
-    // Two spellings on the wire: older clients read `userName`.
     const room = getOrCreateRoom('p-users');
     room.users.set('a', user('a', fakeSocket(WebSocket.OPEN)));
     expect(roomUsersPayload(room)).toEqual([
@@ -155,10 +135,6 @@ describe('room snapshot payloads', () => {
   });
 
   it('substitutes placeholders for a cursor whose user has gone', () => {
-    // The join snapshot is built from `room.cursors`, which is not cleaned in
-    // lockstep with `room.users` by every exit path. A cursor left behind must
-    // not become `undefined` in the payload every joining client receives —
-    // that is a client-side render error caused by someone else's disconnect.
     const room = getOrCreateRoom('p-cursor-orphan');
     room.users.set('present', user('present', fakeSocket(WebSocket.OPEN)));
     room.cursors.set('present', { x: 1, y: 2 });

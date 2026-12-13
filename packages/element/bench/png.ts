@@ -1,22 +1,6 @@
 import { deflateSync, inflateSync } from 'node:zlib';
 import type { Surface } from './raster';
 
-/**
- * A minimal PNG reader/writer, so pixel evidence exists as an image.
- *
- * WHY
- * ---
- * A programmatic diff is the primary signal, but "0 differing pixels of
- * 921,600" is a claim about numbers. Being able to look at the frame — and at a
- * magnified crop of the region a change landed in — is what turns the number into
- * something checkable. Node ships zlib, so a real PNG costs about sixty lines
- * here and no dependency.
- *
- * `decodePng` exists for the round-trip check: writing a surface and reading it
- * back byte-for-byte is what shows the encoder is faithful rather than merely
- * plausible.
- */
-
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 const CRC_TABLE = (() => {
@@ -53,13 +37,12 @@ export function encodePng(surface: Surface): Buffer {
   const header = Buffer.alloc(13);
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
-  header[8] = 8; // bit depth
-  header[9] = 6; // colour type: RGBA
-  header[10] = 0; // deflate
-  header[11] = 0; // adaptive filtering
-  header[12] = 0; // no interlace
+  header[8] = 8;
+  header[9] = 6;
+  header[10] = 0;
+  header[11] = 0;
+  header[12] = 0;
 
-  // One filter byte (0 = none) per scanline.
   const raw = Buffer.alloc(height * (width * 4 + 1));
   for (let row = 0; row < height; row += 1) {
     const start = row * (width * 4 + 1);
@@ -115,11 +98,6 @@ export function decodePng(buffer: Buffer): Surface {
   return { width, height, data };
 }
 
-/**
- * Nearest-neighbour crop, magnified by an integer factor, on a white
- * background — so an element at 27x19 device pixels is legible rather than a
- * smudge.
- */
 export function cropMagnified(
   surface: Surface,
   x: number,
@@ -136,7 +114,6 @@ export function cropMagnified(
       const from = (sourceY * surface.width + sourceX) * 4;
       const to = (row * w * zoom + column) * 4;
       const alpha = (surface.data[from + 3] as number) / 255;
-      // Composite over white: an unfilled pixel in a canvas screenshot is white.
       for (let channel = 0; channel < 3; channel += 1) {
         const value = surface.data[from + channel] as number;
         out[to + channel] = Math.round(value * alpha + 255 * (1 - alpha));

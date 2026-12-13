@@ -46,7 +46,6 @@ describe('insertLinearMidpoint', () => {
     expect(out).not.toBeNull();
     const pts = (out as DriplElement & { points: Array<{ x: number; y: number }> }).points;
     expect(pts).toHaveLength(3);
-    // Absolute midpoint (40,20) re-anchored to the unchanged origin.
     expect(pts[1]).toEqual({ x: 30, y: 0 });
     expect(out!.x).toBe(10);
     expect(out!.width).toBe(60);
@@ -78,7 +77,6 @@ describe('dragLinearPoint', () => {
     const rotated = line({ angle: Math.PI / 2 });
     const result = dragLinearPoint(rotated, 1, 10, 0);
     expect(result).not.toBeNull();
-    // A +x canvas drag on a 90°-rotated element moves the point in -y locally.
     expect(result!.movedPoint.x).toBeCloseTo(70, 8);
     expect(result!.movedPoint.y).toBeCloseTo(10, 8);
   });

@@ -15,8 +15,6 @@ function rect(id: string, x: number, y: number, extra: Partial<DriplElement> = {
     width: 100,
     height: 100,
     strokeColor: '#000000',
-    // Filled by default so a click anywhere inside counts as a hit; the
-    // outline-only path needs a transparent background.
     backgroundColor: '#ffffff',
     strokeWidth: 2,
     opacity: 1,
@@ -27,10 +25,6 @@ function rect(id: string, x: number, y: number, extra: Partial<DriplElement> = {
   } as DriplElement;
 }
 
-/**
- * Mirrors `useSpatialIndex`'s output shape: scene order drives both the tree
- * insertion order and the `order` map used for front-to-back sorting.
- */
 function spatialIndexFor(elements: DriplElement[]) {
   const tree = new RBush<{ minX: number; minY: number; maxX: number; maxY: number; id: string }>();
   const byId = new Map<string, DriplElement>();
@@ -100,8 +94,6 @@ describe('useHitTesting.getElementAtPosition', () => {
   });
 
   it('returns the topmost element containing the point', () => {
-    // `over` is offset far enough that the 8px hit threshold at zoom 1 does
-    // not reach back to a point inside `under` alone.
     const { result } = setup([rect('under', 0, 0), rect('over', 60, 60)], WHOLE_SCENE);
     expect(result.current.getElementAtPosition(80, 80)?.id).toBe('over');
     expect(result.current.getElementAtPosition(5, 5)?.id).toBe('under');
@@ -136,9 +128,7 @@ describe('useHitTesting.getElementAtPosition', () => {
     const outline = rect('outline', 0, 0, { backgroundColor: 'transparent' });
     const { result } = setup([outline], WHOLE_SCENE);
 
-    // On the left edge (with a 2px stroke, bounds start at x = -1).
     expect(result.current.getElementAtPosition(0, 50)?.id).toBe('outline');
-    // Dead centre, far from any edge.
     expect(result.current.getElementAtPosition(50, 50)).toBeNull();
   });
 
@@ -146,12 +136,9 @@ describe('useHitTesting.getElementAtPosition', () => {
     const outline = rect('outline', 0, 0, { backgroundColor: 'transparent' });
     const { result } = setup([outline], WHOLE_SCENE);
 
-    // 14px outside the right edge (bounds reach x = 101 with a 2px stroke).
     useCanvasStore.setState({ zoom: 1 });
     expect(result.current.getElementAtPosition(115, 50)).toBeNull();
 
-    // At zoom 0.25 the per-element threshold is 8 / 0.25 = 32px, so the same
-    // point now lands inside the stroke tolerance.
     useCanvasStore.setState({ zoom: 0.25 });
     expect(result.current.getElementAtPosition(115, 50)?.id).toBe('outline');
   });
@@ -172,9 +159,6 @@ describe('useHitTesting.getElementAtPosition', () => {
     } as unknown as DriplElement;
     const { result } = setup([container, label], WHOLE_SCENE);
 
-    // The label sits inside the container, so the container would win on
-    // z-order alone; the redirect is still the documented behaviour when the
-    // label is on top.
     expect(result.current.getElementAtPosition(30, 25)?.id).toBe('shape');
   });
 

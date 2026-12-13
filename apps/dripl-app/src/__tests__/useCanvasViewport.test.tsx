@@ -16,8 +16,6 @@ function rect(id: string, x: number, y: number, width: number, height: number): 
     height,
     strokeColor: '#000000',
     backgroundColor: 'transparent',
-    // Zero stroke width keeps getElementBounds equal to the declared frame,
-    // so the expected zoom below can be derived by hand.
     strokeWidth: 0,
     opacity: 1,
     roughness: 1,
@@ -26,7 +24,6 @@ function rect(id: string, x: number, y: number, width: number, height: number): 
   } as DriplElement;
 }
 
-/** jsdom reports 0 for every layout box, so the container needs stubbing. */
 function container(width: number, height: number) {
   const el = document.createElement('div');
   Object.defineProperty(el, 'clientWidth', { configurable: true, value: width });
@@ -34,7 +31,6 @@ function container(width: number, height: number) {
   return { current: el } as React.RefObject<HTMLDivElement>;
 }
 
-/** The hook also has to cope with a container that is not attached yet. */
 const DETACHED: React.RefObject<HTMLDivElement | null> = { current: null };
 
 function seed(elements: DriplElement[]) {
@@ -72,19 +68,14 @@ describe('useCanvasViewport.fitAllToScreen', () => {
     });
 
     const state = useCanvasStore.getState();
-    // Content spans x 100..500 (400 wide), y 100..400 (300 tall).
-    // Usable box after padding: 800-128 = 672 by 600-128 = 472.
-    // zoom = min(672/400, 472/300) = min(1.68, 1.5733…) = 472/300.
     const expectedZoom = 472 / 300;
     expect(state.zoom).toBeCloseTo(expectedZoom, 10);
-    // The content centre (300, 250) must land on the container centre (400, 300).
     const centre = canvasToScreen(300, 250, viewport(state.zoom, state.panX, state.panY));
     expect(centre.x).toBeCloseTo(400, 8);
     expect(centre.y).toBeCloseTo(300, 8);
   });
 
   it('fits the tight axis and centres on the loose one', () => {
-    // A 1000-wide, 10-tall strip: width is the binding constraint.
     seed([rect('a', 0, 0, 1000, 10)]);
     const ref = container(800, 600);
     const { result } = renderHook(() => useCanvasViewport(ref));
@@ -97,10 +88,8 @@ describe('useCanvasViewport.fitAllToScreen', () => {
     expect(state.zoom).toBeCloseTo(672 / 1000, 10);
     const left = canvasToScreen(0, 5, viewport(state.zoom, state.panX, state.panY));
     const right = canvasToScreen(1000, 5, viewport(state.zoom, state.panX, state.panY));
-    // Horizontally the strip is padded on both sides by exactly PADDING.
     expect(left.x).toBeCloseTo(PADDING, 8);
     expect(right.x).toBeCloseTo(800 - PADDING, 8);
-    // Vertically it is centred, since height had slack.
     expect(left.y).toBeCloseTo(300, 8);
   });
 
@@ -152,7 +141,6 @@ describe('useCanvasViewport.fitElementsToScreen', () => {
   });
 
   it('fits only the named elements and centres them', () => {
-    // 'far' is 4000px away and must not affect the fit.
     seed([
       rect('near-a', 0, 0, 200, 200),
       rect('near-b', 200, 200, 200, 200),
@@ -166,7 +154,6 @@ describe('useCanvasViewport.fitElementsToScreen', () => {
     });
 
     const state = useCanvasStore.getState();
-    // Content 400x400 → zoom = min(672/400, 472/400) = 472/400.
     expect(state.zoom).toBeCloseTo(472 / 400, 10);
     const centre = canvasToScreen(200, 200, viewport(state.zoom, state.panX, state.panY));
     expect(centre.x).toBeCloseTo(400, 8);

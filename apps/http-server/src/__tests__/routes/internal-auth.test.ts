@@ -50,8 +50,6 @@ describe('internal ticket validation authentication', () => {
     const app = internalApp();
     const secret = { 'x-internal-secret': 'expected-secret' };
 
-    // Absent, empty, overlong, and non-string are all one answer: this
-    // endpoint's wire says only "no", and none of them reaches the store.
     for (const body of [{}, { ticket: '' }, { ticket: 't'.repeat(513) }, { ticket: 42 }]) {
       const response = await request(app).post('/internal/validate-ticket').set(secret).send(body);
       expect(response.status).toBe(400);

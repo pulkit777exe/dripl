@@ -8,10 +8,6 @@ import type {
   SharedFileSummary,
 } from '@dripl/common';
 
-// Shared contract DTOs — single source of truth in @dripl/common/contract.ts.
-// Re-exported here so existing `@/lib/api` type imports keep working.
-// Page is the forward-path pagination envelope (uniform envelope adoption is
-// a follow-up; current list methods keep their wire shapes below).
 export type { FileSummary, FolderSummary, Page, RoomSummary, SharedFileSummary };
 
 export const BROWSER_API_BASE = '/api/backend';
@@ -70,12 +66,6 @@ async function parseError(response: Response): Promise<string> {
   }
 }
 
-/**
- * Unwrap the uniform `{ data: T }` success envelope. Accepts a raw body too,
- * so routes outside `defineRoute` (auth, images, csrf) keep working without
- * their own branch: anything that is not a plain object carrying `data` is
- * returned as-is.
- */
 function unwrapEnvelope<T>(body: unknown): T {
   if (
     typeof body === 'object' &&
@@ -188,10 +178,6 @@ class ApiClient {
     }
 
     const body = (await response.json()) as unknown;
-    // Uniform success envelope: `defineRoute` answers `{ data: T }` for 2xx
-    // JSON. Unwrapped here so every public method signature stays identical —
-    // callers keep receiving the inner body. A raw body (routes outside
-    // `defineRoute`: auth, images, csrf) passes through untouched.
     return unwrapEnvelope<T>(body);
   }
 
@@ -346,8 +332,6 @@ class ApiClient {
     return this.request(`/files/${fileId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
-      // Used by the pagehide/unload flush, where the browser must be allowed to
-      // finish the request after the document is gone.
       keepalive: options?.keepalive,
     });
   }
@@ -425,7 +409,6 @@ class ApiClient {
     content?: string;
   }): Promise<{
     room: { id: string; slug: string; name: string; isPublic: boolean; content: string };
-    /** @deprecated Use room.slug; retained for older callers. */
     roomId: string;
   }> {
     const response = await this.request<{

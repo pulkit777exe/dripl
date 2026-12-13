@@ -1,13 +1,3 @@
-/**
- * The HTTP contract of the file API: status codes, response envelopes, and the
- * `serviceResult` kind → status mapping.
- *
- * The authorisation cases live in `files.authorization.test.ts`. This file
- * covers everything else the route is responsible for, and asserts the full
- * response body rather than only the status, because the envelope is part of
- * what clients depend on.
- */
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -36,14 +26,6 @@ const app = buildApp([{ path: '/api/files', router: filesRouter }]);
 const FILE_ID = 'file-1';
 const FILE_UPDATED_AT = new Date('2026-01-01T00:00:00.000Z');
 
-/**
- * Both principals as `User` rows.
- *
- * `authMiddleware` refuses a token whose subject has no stored token generation,
- * so every authenticated request in this file needs the account to exist. Called
- * from each `beforeEach` next to `resetFakeDb()` rather than folded into
- * `bearer()`, so a test that wants "no such account" can still say so.
- */
 function seedSessionUsers(): void {
   seedSessionUser(OWNER_ID);
   seedSessionUser(OUTSIDER_ID);
@@ -69,11 +51,6 @@ function seedFolder(id: string, userId: string): void {
   fakeDb().seed('folder', { id, userId, name: id, parentId: null });
 }
 
-/**
- * A scene over the 2 MB byte cap but still under Express's 5 MB parser limit,
- * so the route's own size check is what answers. 250 text elements of 10k
- * characters each serialise to roughly 2.5 MB.
- */
 function oversizedContent(): unknown {
   return Array.from({ length: 250 }, (_, index) => ({
     id: `t-${index}`,
@@ -158,15 +135,10 @@ describe('GET /api/files', () => {
     );
 
     expect(response.status).toBe(200);
-    // Ordered newest-first and truncated to `limit`, so the cursor is the
-    // updatedAt of the LAST row in this page, not the newest overall.
     expect(response.body.data.files.map((file: { id: string }) => file.id)).toEqual([
       'file-4',
       'file-2',
     ]);
-    // Stable pagination shape: `total` names the whole filtered set (the
-    // cursor predicate is excluded from the count) and `page` echoes the
-    // query, so cursor mode answers the same keys as offset mode.
     expect(response.body.data.total).toBe(3);
     expect(response.body.data.page).toBe(1);
     expect(response.body.data.limit).toBe(2);
@@ -348,8 +320,6 @@ describe('POST /api/files', () => {
       .rows('file')
       .find(row => row.id === response.body.data.id);
     expect(created?.name).toBe('Untitled file');
-    // ADR-004: content is a serialized envelope, not a bare array. An absent
-    // scene is an empty `elements` list inside it.
     expect(JSON.parse(String(created?.content))).toMatchObject({ elements: [] });
   });
 
@@ -623,8 +593,6 @@ describe('POST /api/files/:id/share', () => {
     const expiresAt = new Date(String(response.body.data.expiresAt)).getTime();
     expect(expiresAt).toBeGreaterThan(before + 23 * 60 * 60 * 1000);
     expect(expiresAt).toBeLessThanOrEqual(before + 24 * 60 * 60 * 1000 + 5_000);
-    // The decryption key must never travel to the server, so it lives in the
-    // fragment — which is not sent in a request line.
     expect(response.body.data.shareUrl).toContain('#key=');
     expect(response.body.data.shareUrl.split('#')[0]).not.toContain('key=');
     expect(fakeDb().rows('file')[0]?.shareToken).toBe(response.body.data.token);

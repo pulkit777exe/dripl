@@ -179,7 +179,6 @@ describe('sceneCommit', () => {
       room.elements.set('a', el('a', 1));
       const mocks = makePorts();
       const reject = vi.fn(() => {
-        // simulate session.send error reply side effect
         mocks.ports.send(origin.ws, { type: 'error', message: 'read-only' });
         return true;
       });

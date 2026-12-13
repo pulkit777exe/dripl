@@ -1,29 +1,3 @@
-/**
- * INPUT BOUNDS ON VALUES THAT REACH THE DATABASE, THE MAILER, OR BCRYPT.
- *
- * Each case below pins a ceiling (or floor) added in the API-security
- * hardening pass, and each names the sink it protects. The pattern follows
- * the `emailSchema` RFC 5321 precedent in `routes/auth.ts`: a bare
- * `z.string()` accepts a regex-shaped value of any length, and on these
- * routes that unbounded value reached storage, mail, or a CPU-heavy hash
- * before anything said no.
- *
- * WIRE CHANGES (all documented here, all garbage input only):
- * - login password >128 chars: 400 INVALID_PAYLOAD, was 401. Mirrors register.
- * - reset-password password <8 chars: 400 VALIDATION_ERROR, was success (the
- *   vuln fix — reset accepted a 1-character password while register and
- *   change-password require 8).
- * - reset-password password >128 / token >512, verify-email token >512:
- *   400 with the same code the route answers for an unknown token.
- * - google non-string token: 400 TOKEN_REQUIRED, was 401 from the throw.
- * - profile overlong/object name/image: 400 INVALID_PAYLOAD, was 500/200.
- * - change-password new password >128: 400 VALIDATION_ERROR, was a hash.
- * - folder parentId >100 chars: 400, was a 404 DB miss.
- *
- * WIRE-IDENTICAL (same status and body as a miss, DB simply never read):
- * - share token / room share token >512 chars: the same 404 a miss gets.
- */
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -90,7 +64,6 @@ describe('credential-route bounds', () => {
       message: 'New password must be at least 8 characters',
       statusCode: 400,
     });
-    // The token is not consumed by a refused reset.
     expect(fakeDb().rows('passwordResetToken')).toHaveLength(1);
   });
 
@@ -156,10 +129,6 @@ describe('credential-route bounds', () => {
   });
 
   it('answers an EMPTY reset password as required, not as too short', async () => {
-    // The wire splits the two: "" was "password missing" before any length
-    // rule ran, while 1-7 characters is the floor. One `min(8)` issue cannot
-    // tell them apart, which is why the schema keeps presence and floor as
-    // separate rules.
     const response = await post(authApp, '/api/auth/reset-password', 'anonymous', {
       token: 'live',
       password: '',
@@ -252,8 +221,6 @@ describe('capability-token length guards (wire-identical 404s)', () => {
   });
 
   it('answers an overlong file-share token exactly like a miss', async () => {
-    // GET is a safe method so no CSRF pair is needed; the guard under test
-    // runs before the database is even resolved.
     const response = await get(shareApp, `/api/share/${'t'.repeat(513)}`);
 
     expect(response.status).toBe(404);

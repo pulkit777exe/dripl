@@ -3,17 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * `RoughCanvas` — the composition root that decides what the canvas shows and
- * which store mutations its chrome can perform.
- *
- * Every child is stubbed, because what is under test is the wiring: the
- * visibility rule for the properties panel, the delete/arrange callbacks that
- * cascade through the store, and the viewport the renderer is handed. Those
- * are the parts that turn a stale selection or a late room join into a wrong
- * scene, and none of them are visible in a snapshot of the markup.
- */
-
 const stubs = vi.hoisted(() => ({
   fitElementsToScreen: vi.fn<(ids: string[]) => void>(),
   fitAllToScreen: vi.fn<() => void>(),
@@ -273,8 +262,6 @@ describe('canvas composition', () => {
     const { container } = renderCanvas({ roomSlug: 'room-1' });
     await screen.findByTestId('dual-canvas');
     const surface = container.querySelector('.canvas-surface') as HTMLElement;
-    // With no override the surface defers to the theme, so a dark-mode user
-    // does not get a white canvas behind their drawing.
     expect(surface.style.backgroundColor).toBe('var(--color-canvas-bg)');
 
     act(() => {
@@ -288,8 +275,6 @@ describe('canvas composition', () => {
     renderCanvas({ roomSlug: 'room-1' });
     expect(await screen.findByTestId('selection-overlay')).toBeInTheDocument();
 
-    // A viewer must not get resize or rotate handles: the gesture handlers
-    // they start are only refused later, once the element has moved.
     act(() => {
       useCanvasStore.setState({ readOnly: true });
     });
@@ -300,7 +285,6 @@ describe('canvas composition', () => {
     seed([element('a')]);
     renderCanvas({ roomSlug: 'room-1' });
     await screen.findByTestId('dual-canvas');
-    // An element exists but nothing is selected.
     expect(screen.queryByTestId('properties-panel')).not.toBeInTheDocument();
 
     act(() => {
@@ -308,7 +292,6 @@ describe('canvas composition', () => {
     });
     expect(screen.getByTestId('properties-panel')).toBeInTheDocument();
 
-    // A shape tool in progress must not have the selection sidebar over it.
     act(() => {
       useCanvasStore.setState({ activeTool: 'rectangle' });
     });
@@ -339,12 +322,9 @@ describe('canvas composition', () => {
     });
 
     const state = useCanvasStore.getState();
-    // Escape must abandon the draft in both places it is tracked: the store
-    // flag the renderer reads, and the ref the keyboard hook sets.
     expect(state.draftElement).toBeNull();
     expect(state.drawingLifecycle).toBe('idle');
     expect(state.isDrawing).toBe(false);
-    // Nothing half-drawn survives as a committed element.
     expect(state.elements).toHaveLength(0);
   });
 
@@ -382,7 +362,6 @@ describe('canvas composition', () => {
     });
 
     expect(screen.queryByTestId('welcome-screen')).not.toBeInTheDocument();
-    // A re-render (a store change, a resize) must not bring it back.
     act(() => {
       useCanvasStore.setState({ zoom: 2 });
     });
@@ -396,16 +375,12 @@ describe('canvas composition', () => {
     expect(screen.queryByTestId('welcome-screen')).not.toBeInTheDocument();
     cleanup();
 
-    // An empty room join is mid-load, not an empty local canvas: greeting it
-    // would flash the onboarding over a scene that is still arriving.
     seed([]);
     renderCanvas({ roomSlug: 'room-1' });
     await screen.findByTestId('dual-canvas');
     expect(screen.queryByTestId('welcome-screen')).not.toBeInTheDocument();
     cleanup();
 
-    // A saved file also has `roomSlug === null`, but it is its own document,
-    // not the scratch canvas. Opening an empty one must stay empty.
     seed([]);
     renderCanvas({ roomSlug: null, isLocalCanvas: false });
     await screen.findByTestId('dual-canvas');
@@ -427,8 +402,6 @@ describe('chrome callbacks', () => {
   });
 
   it('deletes the selection and its cascade from the panel, then clears it', async () => {
-    // The label is a child of the arrow: the panel's delete must take it too,
-    // or the scene keeps a text element bound to a deleted arrow.
     seed(
       [
         element('ar', {
@@ -566,7 +539,6 @@ describe('viewer posture', () => {
     expect(screen.getByTestId('remote-cursors')).toBeInTheDocument();
     expect(screen.queryByTestId('properties-panel')).not.toBeInTheDocument();
     expect(screen.queryByTestId('selection-overlay')).not.toBeInTheDocument();
-    // No collaboration sockets are opened for a read-only document.
     expect(stubs.lockElementsForGesture).not.toHaveBeenCalled();
   });
 

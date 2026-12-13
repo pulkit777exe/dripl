@@ -23,7 +23,6 @@ function getGoogleAuth() {
   if (!clientId || !clientSecret) {
     throw new Error('Google OAuth is not configured (missing GOOGLE_CLIENT_ID/SECRET)');
   }
-  // OAuth2Client caches Google's public signing certificates until they expire.
   if (googleVerifier?.clientId !== clientId || googleVerifier.clientSecret !== clientSecret) {
     googleVerifier = { client: new OAuth2Client(clientId, clientSecret), clientId, clientSecret };
   }
@@ -72,19 +71,6 @@ async function exchangeGoogleCode(
   return parsed.success ? parsed.data.id_token : null;
 }
 
-/**
- * An email address, bounded.
- *
- * 254 is the RFC 5321 maximum, so no real address is affected. The cap is not
- * decoration: a bare `z.string().email()` accepts a regex-shaped local part of
- * any length, and on the routes below that unbounded value reaches a database
- * query and, for the ones that send mail, nodemailer's address parser.
- *
- * Defined once rather than per-schema. It previously existed only on
- * `resendVerificationSchema`, while its documented siblings `forgotPassword`,
- * `register` and `login` accepted any length — an inconsistency the code
- * itself flagged and this closes.
- */
 const emailSchema = z.string().email().max(254);
 
 const registerSchema = z.object({
@@ -95,10 +81,6 @@ const registerSchema = z.object({
 
 const loginSchema = z.object({
   email: emailSchema,
-  // Max mirrors register: an unbounded password reaches bcrypt.compare, so a
-  // multi-megabyte string (inside the 5mb body-parser budget) buys CPU per
-  // request. Overlong now answers the same 400 as a malformed payload
-  // instead of a 401 — documented wire change, garbage input only.
   password: z.string().min(1).max(128),
 });
 
@@ -117,13 +99,6 @@ authRouter.post('/register', async (req, res) => {
   }
 
   try {
-    // WIRE (non-enumerating): every outcome answers the same 201 with the same
-    // body — new account, unverified re-register, or already-registered address —
-    // mirroring forgot-password's non-enumerating `ok:true`. The pre-change wire
-    // distinguished them (409 CONFLICT for a verified address, 200 with distinct
-    // 'already sent' / 'sent' messages for pending ones), which let a caller learn
-    // whether an address holds an account. Side effects still differ inside the
-    // service (mail is re-issued only when applicable); the wire does not.
     await AuthService.register(parsed.data.email, parsed.data.password, parsed.data.name);
 
     res.status(201).json({
@@ -152,12 +127,6 @@ authRouter.post('/login', async (req, res) => {
     const result = await AuthService.login(parsed.data.email, parsed.data.password);
 
     switch (result.type) {
-      // WIRE (non-enumerating): not_found, needs_verification and
-      // invalid_password all answer the same 401 INVALID_CREDENTIALS. The
-      // pre-change wire answered NEEDS_VERIFICATION (with needsVerification:true)
-      // for an unverified account, which revealed that the address holds a
-      // pending account. The service still distinguishes the cases internally
-      // (lockout accounting skips unverified accounts); the wire does not.
       case 'not_found':
       case 'needs_verification':
       case 'invalid_password':
@@ -167,10 +136,6 @@ authRouter.post('/login', async (req, res) => {
         sendError(res, 429, 'ACCOUNT_LOCKED', 'Too many failed attempts. Try again later.');
         break;
       case 'success': {
-        // The version comes from the row `login` just read, so the token is
-        // minted at the account's current generation. Reading it here rather
-        // than defaulting is what makes a revoked session unrecoverable: a
-        // token signed below the stored generation is dead on arrival.
         const token = signSessionToken(result.user!.id, result.sessionTokenVersion!);
         setSessionCookie(res, token);
         res.json({ user: result.user });
@@ -183,44 +148,13 @@ authRouter.post('/login', async (req, res) => {
   }
 });
 
-/**
- * `POST /api/auth/logout` -- clear this device's cookie, and revoke this
- * account's session tokens.
- *
- * NOT behind `authMiddleware`, and the difference is the point. `authMiddleware`
- * answers 401 for a token it cannot accept, which is right for every route that
- * grants something, but logout grants nothing: it clears a cookie and moves a
- * counter. A user whose token has *already* been revoked, or who simply has no
- * token, must still get their cookie cleared and a 200 -- otherwise "log out"
- * is the one action that leaves the stale credential in place.
- *
- * So this route identifies the caller best-effort with `identifySession` and
- * revokes only if that succeeded. Which is complete, not merely convenient: a
- * token that fails the version check is already revoked, and a token that fails
- * the signature check names nobody, so there is no state left to change in
- * either case.
- *
- * PRODUCT DECISION, stated rather than assumed: revoking on logout is
- * sign-out-everywhere. Logging out on one device ends the sessions on all of
- * them, because the account has one generation and a token that outlives the
- * cookie is exactly what this change exists to prevent. The cost is that a
- * shared or family account signs everybody out, and that a user who logs out on
- * their phone has to sign in again on their laptop. Both are recoverable by
- * signing in; the alternative -- leaving logout cosmetic -- means a token
- * captured from a network log stays good for its remaining 6 days and 23 hours.
- */
 authRouter.post('/logout', async (req: Request, res: Response) => {
-  // Unconditional, and first: whatever else happens, this device stops sending
-  // the cookie.
   clearSessionCookie(res);
 
   try {
     const caller = await identifySession(req);
     if (caller) await AuthService.revokeAllTokens(caller.userId);
   } catch (error) {
-    // The cookie is already cleared, so the user's intent is satisfied. Failing
-    // loudly here is still right -- a revocation that could not be written is
-    // the one thing an operator needs to see.
     logger.error({ event: 'logout_revoke_failed', error }, 'Failed to revoke session tokens');
   }
 
@@ -259,25 +193,6 @@ authRouter.get('/google-config', (_req, res) => {
 });
 
 authRouter.post('/google', async (req, res) => {
-  // Same-origin check, the CSRF-equivalent for a route that cannot take the
-  // double-submit guard. `POST /api/auth/google` mints a session from a
-  // third-party assertion. Its legitimate callers are server-side Next BFFs
-  // (Google callback + google-login), which `fetch` here with no `Origin`.
-  //
-  // So the rule is: enforce when present, admit when absent. Browsers always
-  // send `Origin` on a POST — including a cross-site one, which is exactly
-  // the login-CSRF shape this refuses — so a forged request from an attacker's
-  // page always carries a foreign origin and answers 403 here. A missing
-  // header can only come from a non-browser caller, which was never subject
-  // to CSRF in the first place. Rate limiting still applies either way
-  // (`AUTH_RATE_LIMITED_PATHS` in `app.ts`).
-  //
-  // A *present but unparseable* origin (garbage, or the literal `null` a
-  // sandboxed iframe sends) is refused, not admitted: no legitimate caller
-  // sends one — the callback sends none — so rejecting it breaks nothing and
-  // keeps an opaque-origin login-CSRF attempt from slipping through the
-  // "absent" arm. The allowlist is the same one CORS enforces
-  // (`lib/allowedOrigins.ts`), so the two cannot drift.
   const rawOrigin = req.headers.origin;
   if (rawOrigin !== undefined) {
     const origin = normalizeOrigin(rawOrigin);
@@ -287,9 +202,6 @@ authRouter.post('/google', async (req, res) => {
     }
   }
 
-  // Bounded before the value reaches `verifyIdToken` (a network call): an
-  // ID token is ~1-2KB, so 8192 is generous and anything larger is hostile.
-  // Non-string/missing still answers the same 400 TOKEN_REQUIRED as before.
   const parsed = googleCredentialSchema.safeParse(req.body);
   if (!parsed.success) {
     sendError(res, 400, 'TOKEN_REQUIRED', 'No token provided');
@@ -393,42 +305,21 @@ authRouter.post('/forgot-password', async (req, res) => {
   }
 });
 
-/**
- * The password rule shared by reset and change: the register ceiling (128, so
- * an unbounded value never reaches bcrypt.hash) and the 8-character floor that
- * reset previously lacked. The floor is a separate rule rather than `min(8)`
- * because the two failures are different wire — an *absent* password answers
- * `PASSWORDS_REQUIRED` while a present-but-short one answers `VALIDATION_ERROR`
- * — and a single `min(8)` issue cannot tell the two apart.
- */
 const newPasswordSchema = z
   .string()
   .min(1)
   .max(128)
   .refine(password => password.length >= 8, { message: 'must be at least 8 characters' });
 
-/** A field that never arrived: absent, the wrong type, or empty. */
 function isPresenceFailure(issue: z.core.$ZodIssue): boolean {
   return issue.code === 'invalid_type' || (issue.code === 'too_small' && issue.minimum === 1);
 }
 
 const resetPasswordSchema = z.object({
-  // Token bound matches the internal ticket bound (512): overlong answers the
-  // same 400 an unknown token gets, without a DB lookup.
   token: z.string().min(1).max(512),
   password: newPasswordSchema,
 });
 
-/**
- * Map a `reset-password` schema failure back onto the route's historical wire
- * contract, which answers four distinct status/code pairs: an absent field is
- * `PASSWORDS_REQUIRED`, an overlong token answers exactly what an unknown
- * token answers (so the bound leaks nothing), and the two password bounds are
- * `VALIDATION_ERROR`, naming the bound that failed. The checks run in the
- * order the hand-written chain ran — presence, token length, password floor,
- * password ceiling — so every combination of bad fields answers what it
- * answered before; only the mechanism moved.
- */
 function sendResetPasswordError(res: Response, issues: readonly z.core.$ZodIssue[]): void {
   if (issues.some(isPresenceFailure)) {
     sendError(res, 400, 'PASSWORDS_REQUIRED', 'Token and password are required');
@@ -442,7 +333,6 @@ function sendResetPasswordError(res: Response, issues: readonly z.core.$ZodIssue
     sendError(res, 400, 'VALIDATION_ERROR', 'New password must be at least 8 characters');
     return;
   }
-  // The only failure left is the password ceiling.
   sendError(res, 400, 'VALIDATION_ERROR', 'New password must be at most 128 characters');
 }
 
@@ -474,8 +364,6 @@ const verifyEmailSchema = z.object({
 authRouter.post('/verify-email', async (req, res) => {
   const parsed = verifyEmailSchema.safeParse(req.body);
   if (!parsed.success) {
-    // An overlong token answers the same 400 an unknown one gets, so the
-    // bound is invisible on the wire and no huge string reaches Prisma.
     const overlong = parsed.error.issues.some(issue => issue.code === 'too_big');
     if (overlong) {
       sendError(res, 400, 'INVALID_PAYLOAD', 'Invalid or expired verification token');
@@ -499,16 +387,6 @@ authRouter.post('/verify-email', async (req, res) => {
   }
 });
 
-/**
- * Sibling of `forgotPasswordSchema`: both are unauthenticated, email-only, and
- * non-enumerating, so both answer with the same `EMAIL_REQUIRED` contract. The
- * length cap is the one thing this route adds on purpose -- a bare
- * `z.string().email()` still accepts a regex-shaped local part of any length, and
- * the point of validating here is that no hostile value reaches
- * `AuthService.resendVerification` and nodemailer's address parser. 254 is the
- * RFC 5321 maximum, so no real address is affected. Shares `emailSchema` with
- * every other route that accepts an address.
- */
 const resendVerificationSchema = z.object({
   email: emailSchema,
 });
@@ -521,11 +399,6 @@ authRouter.post('/resend-verification', async (req, res) => {
   }
 
   try {
-    // WIRE (non-enumerating): always `ok:true`, whether the address is unknown,
-    // pending, or already verified — mirroring forgot-password. The pre-change
-    // wire answered 400 'Email is already verified' for a verified address, which
-    // revealed account existence and verification state. Mail is still sent only
-    // when applicable inside the service; the wire does not say when that was.
     await AuthService.resendVerification(parsed.data.email);
     res.json({ ok: true });
   } catch (error) {
@@ -537,13 +410,6 @@ authRouter.post('/resend-verification', async (req, res) => {
   }
 });
 
-/**
- * Profile update bounds. Previously `name`/`image` passed straight from the
- * body into `db.user.update`: an object `name` threw inside Prisma (500),
- * and an unbounded `image` string reached the `String` column. Caps mirror
- * the registration name bound (100) and the file-preview bound (2_000_000).
- * Garbage input now answers 400 instead of 500 — documented wire change.
- */
 const profileSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   image: z.string().max(2_000_000).nullable().optional(),
@@ -572,21 +438,10 @@ authRouter.put('/profile', authMiddleware, async (req: AuthenticatedRequest, res
 });
 
 const changePasswordSchema = z.object({
-  // DoS bound only (1024): any real password is far shorter, and a wrong one
-  // still answers the same 400.
   currentPassword: z.string().min(1).max(1024),
   newPassword: newPasswordSchema,
 });
 
-/**
- * Map a `change-password` schema failure back onto the route's historical
- * wire contract: an absent field is `PASSWORDS_REQUIRED`, the new password's
- * bounds are `VALIDATION_ERROR` naming the bound that failed, and an overlong
- * current password answers what a wrong one answers. The order — presence,
- * new floor, new ceiling, current ceiling — is the order the hand-written
- * chain ran, so every combination of bad fields answers what it answered
- * before; only the mechanism moved.
- */
 function sendChangePasswordError(res: Response, issues: readonly z.core.$ZodIssue[]): void {
   if (issues.some(isPresenceFailure)) {
     sendError(res, 400, 'PASSWORDS_REQUIRED', 'Current and new password are required');
@@ -600,7 +455,6 @@ function sendChangePasswordError(res: Response, issues: readonly z.core.$ZodIssu
     sendError(res, 400, 'VALIDATION_ERROR', 'New password must be at most 128 characters');
     return;
   }
-  // The only failure left is the current-password DoS ceiling.
   sendError(res, 400, 'INVALID_PAYLOAD', 'Cannot change password for this account');
 }
 
@@ -632,8 +486,6 @@ authRouter.post('/change-password', authMiddleware, async (req: AuthenticatedReq
 
 export { authRouter };
 
-// Compat: WS ticket/internal validation seam moved to ./wsTickets.ts.
-// Prefer importing from ./wsTickets directly.
 export {
   createInternalRouter,
   issueTicket,

@@ -173,7 +173,6 @@ export function CanvasToolbar() {
         {activeToolLabel} tool active
       </span>
 
-      {/* Lock button */}
       <button
         type="button"
         data-toolbar-tool="lock"
@@ -204,7 +203,6 @@ export function CanvasToolbar() {
         </div>
       </button>
 
-      {/* Separator */}
       <div
         className="w-px h-5 mx-1 shrink-0"
         style={{ backgroundColor: 'var(--color-toolbar-divider)' }}

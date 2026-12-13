@@ -32,8 +32,6 @@ function rect(id: string, width = 100, height = 70): DriplElement {
 
 describe('element bitmap cache ceiling', () => {
   beforeEach(() => {
-    // The cache is module-global and shared across test files in a worker, so
-    // reset it explicitly rather than cleaning up ids this file happened to use.
     resetElementBitmapCacheForTest();
   });
 
@@ -44,7 +42,6 @@ describe('element bitmap cache ceiling', () => {
   });
 
   it('drops the oldest entry when the entry limit is exceeded', () => {
-    // One entry over the documented ceiling is enough to force an eviction.
     const total = ELEMENT_BITMAP_CACHE_LIMITS.entryLimit + 1;
     const elements: DriplElement[] = [];
     for (let index = 0; index < total; index += 1) {
@@ -66,7 +63,6 @@ describe('element bitmap cache ceiling', () => {
 
     dropCachedBitmapForTest(elements[1]!);
 
-    // Dropping the middle entry must not disturb the other two.
     expect(hasCachedBitmapForTest(elements[0]!)).toBe(true);
     expect(hasCachedBitmapForTest(elements[1]!)).toBe(false);
     expect(hasCachedBitmapForTest(elements[2]!)).toBe(true);
@@ -76,8 +72,6 @@ describe('element bitmap cache ceiling', () => {
     const element = rect('counted');
     seedCacheEntryForTest(element);
     dropCachedBitmapForTest(element);
-    // Never negative: a double drop would otherwise let the ceiling be
-    // exceeded silently.
     expect(getElementBitmapCacheStatsForTest().trackedBytes).toBe(0);
   });
 

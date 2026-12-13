@@ -8,28 +8,6 @@ import {
   toolButton,
 } from './helpers/canvas';
 
-/**
- * Real-browser coverage for the image-insert tool, the one canvas flow that
- * leaves the app: the tool raises a file picker, the chosen file is uploaded,
- * and the returned URL is decoded before an element is committed.
- *
- * Two things are deliberately replaced, each for a stated reason:
- *
- *   - The local canvas is unauthenticated, so the grant, upload, and image
- *     fetch use fixtures in both dev and production builds.
- *   - The native file dialog is replaced with a synthetic `change`. Chromium's
- *     dialog is not reliably observable under automation: the same click either
- *     fired `filechooser` or silently dropped it, run to run. The substitution
- *     still exercises the app's real path — the pointer handler creates the
- *     input, the handler runs, the upload is issued, the element is committed —
- *     and it *records* how the app raised the input, which is what pins the
- *     regression below.
- *
- * The recorded `connected` flag is a real assertion, not bookkeeping: the tool
- * used to click a detached `<input type=file>`, which Chromium silently refuses
- * to open on some clicks, so Insert Image intermittently did nothing.
- */
-
 const PNG_1x1 = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
   'base64'
@@ -46,10 +24,6 @@ interface PickerProbe {
   raised: RaisedInput[];
 }
 
-/**
- * Replace the native dialog with a deterministic selection, and record how the
- * app raised the input. Must be installed before the app loads.
- */
 async function stubFilePicker(page: Page): Promise<void> {
   await page.addInitScript(
     ({ b64, name }) => {
@@ -84,13 +58,6 @@ async function raisedInputs(page: Page): Promise<RaisedInput[]> {
   );
 }
 
-/**
- * Fulfil exactly the image-pipeline requests; everything else passes.
- *
- * Routed at the *context* level, not the page: production registers
- * `public/sw.js`, and requests a service worker issues are invisible to
- * `page.route`.
- */
 async function stubImageBackend(page: Page, uploadStatus = 200): Promise<void> {
   const context = page.context();
   await context.route('**/api/backend/csrf-token', route =>
@@ -128,7 +95,6 @@ async function stubImageBackend(page: Page, uploadStatus = 200): Promise<void> {
     });
   });
 
-  // The committed element's `src` is fetched by `new Image()` while loading.
   await context.route(`**/api/images/${UPLOADED_ID}`, route =>
     route.fulfill({
       status: 200,
@@ -168,11 +134,8 @@ test.describe('canvas image insertion', () => {
     expect(element?.type).toBe('image');
     expect(element?.src).toContain(UPLOADED_ID);
 
-    // The input must request images only, and must be connected before the
-    // click — an unconnected input is silently refused by Chromium.
     expect(await raisedInputs(page)).toEqual([{ accept: 'image/*', connected: true }]);
 
-    // As with shapes, one insertion hands the tool back to selection.
     await expect(toolButton(page, 'Selection')).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -188,7 +151,6 @@ test.describe('canvas image insertion', () => {
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     expect((await upload).status()).toBe(413);
 
-    // Give the (absent) persistence debounce more than its window to fire.
     await page.waitForTimeout(800);
     await expectElementCount(page, 0);
   });

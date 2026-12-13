@@ -10,19 +10,7 @@ import type { DriplElement } from '@dripl/common';
 
 import * as imageTools from '@/utils/tools/image';
 
-/**
- * The pointer branches of `useCanvasPointerEvents` that the gesture suite in
- * `pointer-events-gestures.test.tsx` does not reach: the selection-bounds
- * drag, the double-click short circuit, the overlay guard, the read-only move,
- * the eraser, the image tool and the frame hand-off.
- *
- * Fixtures use the real `type` strings from `DriplElementSchema` — a typo'd
- * type is dropped by validation rather than failing loudly, which is how an
- * earlier fixture in this repo produced a silent false negative.
- */
 
-// Re-installed per test: `restoreAllMocks` in `afterEach` detaches a spy, and
-// a detached spy silently passes the call through to the real network call.
 let uploadSpy: MockInstance<typeof imageTools.uploadImageToServer>;
 let loadSpy: MockInstance<typeof imageTools.loadImage>;
 
@@ -58,7 +46,6 @@ function rect(id: string, x: number, y: number, extra: Fixture = {}): DriplEleme
   return element(id, { ...extra, type: 'rectangle', x, y });
 }
 
-/** A two-point arrow whose world points run left-to-right across `x, y`. */
 function arrow(id: string, x: number, y: number, extra: Fixture = {}): DriplElement {
   return element(id, {
     ...extra,
@@ -220,10 +207,6 @@ afterEach(() => {
 
 describe('dragging an existing selection', () => {
   it('drags only the unlocked members, and leaves a foreign lock alone', () => {
-    // Two selected boxes, and a collaborator holds a lock on `b`. Pressing on
-    // empty space inside the selection bounds is how a multi-select is moved,
-    // so the lock filter on this path is the only thing standing between a
-    // remote drag and two writers overwriting each other.
     const elements = [rect('a', 100, 100), rect('b', 300, 100)];
     const lockElementsForGesture = vi.fn<(ids: Iterable<string>) => void>();
     const { result } = setup(false, {
@@ -241,7 +224,6 @@ describe('dragging an existing selection', () => {
       result.current.handlePointerDown(pointerEvent(120, 120));
     });
 
-    // The press only records: no locks, no dragging, no history yet.
     expect(useCanvasStore.getState().isDragging).toBe(false);
     expect(lockElementsForGesture).not.toHaveBeenCalled();
     expect(result.current.interactionRef.current.pendingDrag).not.toBeNull();
@@ -278,8 +260,6 @@ describe('dragging an existing selection', () => {
       result.current.handlePointerDown(pointerEvent(120, 120));
     });
 
-    // No drag was armed, and the press only pends a marquee — which will
-    // replace the selection on release rather than moving someone else's box.
     expect(useCanvasStore.getState().isDragging).toBe(false);
     expect(lockElementsForGesture).not.toHaveBeenCalled();
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
@@ -292,8 +272,6 @@ describe('dragging an existing selection', () => {
   });
 
   it('ignores unselected elements sitting inside the selection bounds', () => {
-    // `b` overlaps the selection's box but is not part of it. If the press
-    // swept it in, a drag would move an element the user never selected.
     const elements = [rect('a', 100, 100), rect('b', 150, 150)];
     const lockElementsForGesture = vi.fn<(ids: Iterable<string>) => void>();
     const { result } = setup(false, {
@@ -325,7 +303,6 @@ describe('dragging an existing selection', () => {
     });
 
     expect(useCanvasStore.getState().isDragging).toBe(false);
-    // The marquee itself waits for movement past the click threshold.
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
     act(() => {
       result.current.handlePointerMove(pointerEvent(450, 450));
@@ -353,8 +330,6 @@ describe('double click', () => {
       existingElementId: 't',
       value: 'hi',
     });
-    // A double click that edits must not also start a drag or clear the
-    // selection, which is what the press would otherwise do.
     expect(Array.from(useCanvasStore.getState().selectedIds)).toEqual(['other']);
     expect(useCanvasStore.getState().isDragging).toBe(false);
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
@@ -371,8 +346,6 @@ describe('double click', () => {
     });
 
     expect(props.getElementAtPosition).toHaveBeenCalled();
-    // A missed double click falls through to the normal press flow, which
-    // pends (rather than starts) a marquee.
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
     expect(result.current.interactionRef.current.pendingMarqueeStart).toEqual({ x: 300, y: 300 });
   });
@@ -380,9 +353,6 @@ describe('double click', () => {
 
 describe('overlay guard', () => {
   it('ignores a press whose target opts into pointer events', () => {
-    // Overlays drawn above the canvas (a resize handle, a context-menu anchor)
-    // opt back into pointer events; the canvas must not also start a gesture,
-    // or a single click both activates the control and mutates the scene.
     const { result } = setup(false, { getElementsAtPosition: () => [] });
     const target = document.createElement('div');
     target.className = 'pointer-events-auto';
@@ -400,9 +370,6 @@ describe('overlay guard', () => {
 
 describe('read-only', () => {
   it('tracks the cursor but never moves an element mid-gesture', () => {
-    // A gesture can still be armed when the document flips to read-only
-    // underneath the user (a share link resolving late). The pointer move
-    // must stop at the read-only gate.
     const elements = [rect('a', 100, 100)];
     const { result } = setup(true, { elements, getElementsAtPosition: () => [] });
 
@@ -419,15 +386,12 @@ describe('read-only', () => {
     });
 
     expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 100, y: 100 });
-    // The cursor still follows: read-only viewers get a live pointer.
     expect(useCanvasStore.getState().cursorPosition).toEqual({ x: 60, y: 40 });
   });
 });
 
 describe('drop failures', () => {
   it('keeps the good file when a sibling upload fails', async () => {
-    // `dropImageFiles` reports per file so one bad upload cannot swallow the
-    // rest of a multi-file drop.
     uploadSpy.mockImplementation(async (file: File) => {
       if (file.name === 'bad.png') throw new Error('upload failed');
       return 'https://cdn.example/good.png';
@@ -464,12 +428,6 @@ describe('drop failures', () => {
 
 describe('resize gestures beyond the box handle', () => {
   it('moves the origin of a rotated shape with the rotation, not the axis', () => {
-    // A 100x100 box at (200,200) rotated a quarter turn, dragged +40/+20 from
-    // its south-east handle. Unrotated, a corner-fixed resize leaves the origin
-    // at (200,200); rotated, the fixed corner is on the other axis, so the
-    // origin has to move for that corner to stay put. The exact numbers come
-    // from @dripl/element's rotation-aware origin, which is what the handler
-    // delegates to — the point is that they are not the axis-aligned ones.
     const elements = [rect('a', 200, 200, { width: 100, height: 100, angle: Math.PI / 2 })];
     const { result } = setup(false, { elements });
     act(() => {
@@ -495,9 +453,6 @@ describe('resize gestures beyond the box handle', () => {
   });
 
   it('re-wraps a text element and turns off its auto-resize on a side drag', () => {
-    // jsdom has no 2d context, so text measurement is stubbed to zero width;
-    // the invariant under test is the control flow (re-wrap path taken,
-    // auto-resize released) rather than a font metric.
     const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
       font: '',
       measureText: (t: string) => ({ width: t.length * 4 }),
@@ -533,8 +488,6 @@ describe('resize gestures beyond the box handle', () => {
     });
 
     const resized = useCanvasStore.getState().elementsById.get('t')!;
-    // Narrowing the frame re-wraps the text and hands sizing back to the
-    // element, so the text stops driving its own width.
     expect((resized as unknown as { text: string }).text).toContain('\n');
     expect(resized).toMatchObject({ autoResize: false });
     expect(resized.width).toBeLessThan(200);
@@ -542,9 +495,6 @@ describe('resize gestures beyond the box handle', () => {
   });
 
   it('scales a linear path when its box is dragged by a compass handle', () => {
-    // The path is stored relative to the element origin, so a box resize has
-    // to scale the points too — otherwise the drawn line stops matching the
-    // frame the overlay and the hit test both use.
     const elements = [
       element('ar', {
         type: 'arrow',
@@ -582,16 +532,6 @@ describe('resize gestures beyond the box handle', () => {
   });
 
   it('scales a perfectly axis-aligned linear path', () => {
-    // A horizontal arrow has one zero extent — which is exactly what a
-    // shift-snapped drag produces, and what `commitDraft` does not clamp. The
-    // scaling branch used to be gated on `el.width !== 0 && el.height !== 0`,
-    // so such an arrow took the branch's `else` and its path was never rescaled:
-    // `width`/`height` changed, the drawn path did not, and because a linear
-    // element's bounds come from its points the frame snapped straight back and
-    // the drag read as inert.
-    //
-    // The control one row above is the same code path with a sloped arrow, so
-    // this is about the zero extent specifically and not about the gesture.
     const horizontal = arrow('flat', 0, 0, {});
     const { result } = setup(false, { elements: [horizontal] });
     act(() => {
@@ -609,9 +549,6 @@ describe('resize gestures beyond the box handle', () => {
 
     const flat = useCanvasStore.getState().elementsById.get('flat')!;
     expect(flat).toMatchObject({ width: 150 });
-    // 100 wide, dragged 50 further: x scales by 1.5. The zero-height axis is
-    // left alone rather than divided by, which is what `resizeSingleLinearElement`
-    // guarantees with `prevHeight === 0 ? 1 : ...`.
     expect(flat.points).toEqual([
       { x: 0, y: 0 },
       { x: 150, y: 0 },
@@ -619,8 +556,6 @@ describe('resize gestures beyond the box handle', () => {
   });
 
   it('leaves an element that cannot be dragged as a path alone', () => {
-    // A linear handle on an element with no points: the drag helper returns
-    // null and the frame must be dropped rather than written half-resized.
     const elements = [rect('a', 100, 100)];
     const { result } = setup(false, { elements });
     act(() => {
@@ -648,10 +583,6 @@ describe('resize gestures beyond the box handle', () => {
 
 describe('eraser', () => {
   it('never marks an element locked by another user for deletion', () => {
-    // Frame queue: the eraser trail commits on a trailing edge (see
-    // flushEraserAccumulator), so the move below only lands once a frame runs.
-    // Mocked per-test — with synchronous delivery — so the file's other
-    // suites keep their timing.
     const frameQueue = new Map<number, FrameRequestCallback>();
     let nextFrameId = 1;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
@@ -681,7 +612,6 @@ describe('eraser', () => {
       for (const cb of pending) cb(performance.now());
     });
 
-    // The eraser radius covers the element, but the lock wins.
     expect(useCanvasStore.getState().eraserPath).toHaveLength(2);
     expect(Array.from(result.current.eraserHitIdsRef.current)).toEqual([]);
 
@@ -694,8 +624,6 @@ describe('eraser', () => {
   });
 
   it('deletes on contact during the stroke, as one undo step', () => {
-    // Frame queue: the eraser trail commits on a trailing edge, and the live
-    // delete rides the same flush — so the element is gone before pointer-up.
     const frameQueue = new Map<number, FrameRequestCallback>();
     let nextFrameId = 1;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
@@ -726,7 +654,6 @@ describe('eraser', () => {
       runFrames();
     });
 
-    // Gone before release, with exactly one undo step for the stroke.
     expect(useCanvasStore.getState().elementsById.has('a')).toBe(false);
     expect(useCanvasStore.getState().past).toHaveLength(1);
 
@@ -736,7 +663,6 @@ describe('eraser', () => {
     expect(useCanvasStore.getState().past).toHaveLength(1);
     expect(useCanvasStore.getState().eraserPath).toEqual([]);
 
-    // And that single step restores the stroke.
     act(() => {
       useCanvasStore.getState().undo();
     });
@@ -780,8 +706,6 @@ describe('eraser', () => {
   });
 
   it('deletes an arrow together with a label the stroke never touched', () => {
-    // The label is parked far from the stroke — a user dragged it there — so
-    // the only thing that can remove it is the cascade from the arrow.
     const elements = [
       arrow('ar', 100, 100, { labelId: 'lb' }),
       text('lb', 700, 700),
@@ -802,10 +726,7 @@ describe('eraser', () => {
     });
 
     const ids = Array.from(useCanvasStore.getState().elementsById.keys()).sort();
-    // The label is a child of the arrow: leaving it behind orphans a text
-    // element bound to nothing, which is what corrupts a saved scene.
     expect(ids).toEqual(['keep']);
-    // Control: the stroke really only crossed the arrow.
     expect(Array.from(result.current.eraserHitIdsRef.current)).toEqual([]);
     expect(useCanvasStore.getState().eraserPath).toEqual([]);
     expect(maybeRevertToSelectTool).toHaveBeenCalledWith('eraser');
@@ -870,7 +791,6 @@ describe('click versus drag disambiguation', () => {
       result.current.handlePointerUp(pointerEvent(150, 140));
     });
 
-    // Selection still applies on pointer-down; nothing else arms.
     expect(useCanvasStore.getState().selectedIds.has('a')).toBe(true);
     expect(lockElementsForGesture).not.toHaveBeenCalled();
     expect(useCanvasStore.getState().isDragging).toBe(false);
@@ -903,7 +823,6 @@ describe('click versus drag disambiguation', () => {
     });
     expect(result.current.interactionRef.current.dragging).toBe(true);
     expect(lockElementsForGesture).toHaveBeenCalledTimes(1);
-    // Delta measured from the press (150), not from the arming move (151).
     expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 150 });
   });
 
@@ -919,7 +838,6 @@ describe('click versus drag disambiguation', () => {
     act(() => {
       result.current.handlePointerDown(pointerEvent(10, 10));
     });
-    // Selection clears on pointer-down, as before; the marquee itself waits.
     expect(useCanvasStore.getState().selectedIds.size).toBe(0);
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
     act(() => {
@@ -931,7 +849,6 @@ describe('click versus drag disambiguation', () => {
 });
 
 describe('image tool', () => {
-  /** Capture the hidden file input the hook clicks and hand it a file. */
   function captureFileInput() {
     const captured: HTMLInputElement[] = [];
     vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
@@ -944,8 +861,6 @@ describe('image tool', () => {
 
   async function choose(input: HTMLInputElement, file: File) {
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
-    // `event.target` is only set once dispatched, and the handler reads the
-    // file list off it; a bare `new Event('change')` has `target === null`.
     const event = new Event('change');
     Object.defineProperty(event, 'target', { value: input, configurable: true });
     await input.onchange?.(event);
@@ -971,14 +886,12 @@ describe('image tool', () => {
 
     expect(inputs).toHaveLength(1);
     expect(inputs[0]!.accept).toBe('image/*');
-    // The press must not leave a draft or a draw flag behind.
     expect(useCanvasStore.getState().isDrawing).toBe(false);
 
     await choose(inputs[0]!, new File(['x'], 'pick.png', { type: 'image/png' }));
 
     const elements = useCanvasStore.getState().elements;
     expect(elements).toHaveLength(1);
-    // Centred on the press point, not anchored at its corner.
     expect(elements[0]).toMatchObject({
       type: 'image',
       src: 'https://cdn.example/pick.png',
@@ -1026,7 +939,6 @@ describe('image tool', () => {
     act(() => {
       result.current.handlePointerDown(pointerEvent(300, 200));
     });
-    // The user switches tools while the upload is still in flight.
     act(() => {
       useCanvasStore.setState({ activeTool: 'rectangle' });
     });
@@ -1091,8 +1003,6 @@ describe('frame hand-off', () => {
       result.current.handlePointerUp(pointerEvent(100, 100));
     });
 
-    // A frame re-parents everything inside it; a shape must not go through
-    // the same path or the grouping pass would fire on every rectangle.
     expect(applyFrameGrouping).toHaveBeenCalledTimes(1);
     expect(applyFrameGrouping.mock.calls[0]![0]).toBe(frame);
     expect(useCanvasStore.getState().isDrawing).toBe(false);
@@ -1118,8 +1028,6 @@ describe('frame hand-off', () => {
 
 describe('temporary pan tool restore', () => {
   it('never records or restores a tool around a space pan', () => {
-    // Space-drag pans off the flag alone: the tool is untouched throughout,
-    // so release restores nothing even if the tool changed mid-gesture.
     const { result } = setup(false);
 
     act(() => {
@@ -1143,8 +1051,6 @@ describe('temporary pan tool restore', () => {
   });
 
   it('leaves a tool the user picked mid-gesture alone', () => {
-    // Same press, but the user switches to the rectangle tool while the space
-    // drag is still in flight. Releasing must not yank them back to `select`.
     const { result } = setup(false);
     act(() => {
       result.current.interactionRef.current.isSpacePressed = true;

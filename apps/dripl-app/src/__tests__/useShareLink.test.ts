@@ -148,8 +148,6 @@ describe('useShareLink failure handling', () => {
   });
 
   it('reports an error when the API returns a response with no link', async () => {
-    // Regression: `generate` stores the payload unconditionally, so a 200
-    // response missing `shareUrl` publishes a Copy button that copies `null`.
     vi.spyOn(apiClient, 'shareFile').mockResolvedValue({
       token: 'tok',
       permission: 'view',
@@ -168,8 +166,6 @@ describe('useShareLink failure handling', () => {
   });
 
   it('falls back to a generic message when the rejection is not an Error', async () => {
-    // Regression: the catch assumes `error.message` exists, so a thrown string
-    // or a failed `fetch` payload surfaces "undefined" to the user.
     vi.spyOn(apiClient, 'shareFile').mockRejectedValue('boom');
 
     const { result } = renderHook(() => useShareLink(FILE_ID));
@@ -182,9 +178,6 @@ describe('useShareLink failure handling', () => {
   });
 
   it('does not claim the link was copied when the clipboard write fails', async () => {
-    // Regression: `copied` is the only signal the Share button uses to show
-    // "Copied!", so a rejected clipboard write (insecure context, denied
-    // permission) must not leave the UI lying about the clipboard.
     const writeText = vi.fn().mockRejectedValue(new Error('denied'));
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     vi.spyOn(apiClient, 'shareFile').mockResolvedValue({
@@ -205,7 +198,6 @@ describe('useShareLink failure handling', () => {
     expect(writeText).toHaveBeenCalledWith(shareUrl('tok'));
     expect(result.current.copied).toBe(false);
     expect(result.current.error).toMatch(/clipboard/i);
-    // A later successful generate must clear the stale failure message.
     await act(async () => {
       await result.current.generate('edit');
     });
@@ -213,10 +205,6 @@ describe('useShareLink failure handling', () => {
   });
 
   it('reset() drops the url, the copied flag and the error together', async () => {
-    // Regression: reset() is how the Share dialog revokes/closes its state.
-    // Leaving any one field behind re-opens the dialog showing "Copied!" for
-    // a link that is no longer on screen, or keeps an error from a previous
-    // attempt visible.
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
     vi.spyOn(apiClient, 'shareFile').mockResolvedValue({

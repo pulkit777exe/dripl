@@ -1,13 +1,5 @@
 import { expect, test } from '@playwright/test';
 
-/**
- * The landing navbar is the app's only responsive menu: below `md` the desktop
- * links and CTAs are hidden and a hamburger toggles a slide-down panel. The
- * audit lists "mobile menu flows" and "no verified responsive menu layout" as
- * unverified browser behavior, so these pin the swap and the ARIA/inert
- * contract — not pixels.
- */
-
 test.describe('landing navbar — desktop', () => {
   test('shows desktop navigation and hides the mobile toggle', async ({ page }) => {
     await page.goto('/');
@@ -30,8 +22,6 @@ test.describe('landing navbar — mobile', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false');
     await expect(toggle).toHaveAttribute('aria-controls', 'mobile-menu');
 
-    // Desktop CTA is `display:none` at this width; it precedes the panel in DOM
-    // order, so `.first()` is the desktop one.
     await expect(page.getByRole('link', { name: 'Get started free' }).first()).toBeHidden();
 
     const panel = page.locator('#mobile-menu');

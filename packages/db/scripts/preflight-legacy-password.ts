@@ -5,19 +5,6 @@ import {
   type LegacyUpgradeState,
 } from '../src/legacyUpgrade';
 
-/**
- * Read-only preflight for the historical non-null `User.password` migration.
- *
- * Exit codes are part of the operator contract:
- *   0 — the upgrade has no legacy-data hazard (fresh DB, column already added,
- *       or the table is empty so the `ALTER TABLE` is safe)
- *   1 — blocked: populated pre-password database, unmanaged schema, or drift
- *   2 — the preflight itself could not run (missing URL, connection/query error)
- *
- * Never writes. The repair procedures are reviewed and manual; see
- * `docs/database-migration-notes.md`.
- */
-
 function targetLabel(url: string): string {
   try {
     const parsed = new URL(url);

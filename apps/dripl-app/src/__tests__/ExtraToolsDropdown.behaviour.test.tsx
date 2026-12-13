@@ -9,8 +9,6 @@ const mock = vi.hoisted(() => {
     setActiveTool: vi.fn(),
     setPendingEmbed: vi.fn(),
   };
-  // The component both subscribes (selector form) and reads imperatively
-  // (getState form) from the same store, so the double has to exist here too.
   const useCanvasStore = Object.assign(
     (selector: (s: typeof state) => unknown) => selector(state),
     { getState: () => state }
@@ -20,8 +18,6 @@ const mock = vi.hoisted(() => {
 
 vi.mock('@/lib/store', () => ({ useCanvasStore: mock.useCanvasStore }));
 
-// Stubbed so these tests can reach the dropdown's own wiring (which modal it
-// opens, what it passes to onSubmit) without dragging in the real modals.
 vi.mock('@/components/canvas/AIGenerateModal', () => ({
   AIGenerateModal: ({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) =>
     isOpen ? (
@@ -78,16 +74,11 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  // Let RTL unmount first: the menu portals into document.body, so tearing the
-  // timers down first would leave React detaching nodes from a dead scheduler.
   cleanup();
   vi.useRealTimers();
 });
 
 describe('ExtraToolsDropdown tool selection', () => {
-  // Regression: a tool handler that sets activeTool but forgets setIsOpen(false)
-  // leaves the popover stranded open over the canvas, and the next click on a
-  // tool is swallowed by the menu's own outside-click handler.
   it('sets the active tool and closes the menu when the laser tool is chosen', () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -98,10 +89,6 @@ describe('ExtraToolsDropdown tool selection', () => {
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
 
-  // Regression: the menu is rendered through a portal, so it is not a DOM child
-  // of the trigger wrapper. Without the explicit menuRef containment check, the
-  // mousedown that precedes every click unmounts the menu before the click
-  // lands, and no tool in the menu can ever be activated.
   it('keeps the portal menu open when the press starts inside it, then activates the item', () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -113,9 +100,6 @@ describe('ExtraToolsDropdown tool selection', () => {
     expect(mock.state.setActiveTool).toHaveBeenCalledWith('frame');
   });
 
-  // Regression: the press that toggles the trigger must not also count as an
-  // outside click. If it did, closing and re-opening would need two clicks and
-  // the menu would toggle twice per gesture.
   it('does not treat a press on the trigger as an outside click', () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -127,9 +111,6 @@ describe('ExtraToolsDropdown tool selection', () => {
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
 
-  // Regression: the document mousedown listener is the only thing that closes
-  // the menu on a canvas click; dropping it makes the popover unclosable by
-  // mouse anywhere outside the menu itself.
   it('closes on a press outside the dropdown and the menu', () => {
     render(<ExtraToolsDropdown />);
     const outside = document.createElement('div');
@@ -141,9 +122,6 @@ describe('ExtraToolsDropdown tool selection', () => {
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
 
-  // Regression: "Coming Soon" items must stay inert. If the disabled flag is
-  // dropped, an item with no perform handler starts advertising itself as
-  // actionable (title/aria-disabled flip) and looks clickable.
   it('leaves the coming-soon items inert and marked as such', () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -161,27 +139,20 @@ describe('ExtraToolsDropdown tool selection', () => {
 });
 
 describe('ExtraToolsDropdown close animation', () => {
-  /** Stubs the CSS custom property the component reads its close delay from. */
   function stubCloseDuration(value: string) {
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({
       getPropertyValue: (name: string) => (name === '--dropdown-close-dur' ? value : ''),
     } as unknown as CSSStyleDeclaration);
   }
 
-  // Regression: the menu has a CSS close transition, so it must stay mounted for
-  // --dropdown-close-dur after isOpen flips false. A duration that is too short,
-  // or one read from the wrong property, cuts the exit animation off.
   it('keeps the menu mounted for the close duration, then unmounts it', () => {
     vi.useFakeTimers();
-    // Pinned to a distinctive value: jsdom reports '' for custom properties, so
-    // the 150ms fallback would apply and a wrong duration would go unnoticed.
     stubCloseDuration('400ms');
 
     render(<ExtraToolsDropdown />);
     open();
     fireEvent.click(laserItem());
 
-    // Still mounted, mid-animation.
     expect(menu()).toBeInTheDocument();
     expect(menu()).toHaveClass('is-closing');
     expect(menu()).not.toHaveClass('is-open');
@@ -199,10 +170,6 @@ describe('ExtraToolsDropdown close animation', () => {
     vi.restoreAllMocks();
   });
 
-  // Regression: `--dropdown-close-dur` is only defined once the theme CSS is
-  // loaded. If the fallback for an unset value were 0 instead of 150, the menu
-  // would unmount on the same tick it was closed and the transition would never
-  // render — invisible in dev and a visible pop in production.
   it('falls back to a non-zero delay when the duration property is unset', () => {
     vi.useFakeTimers();
     stubCloseDuration('');
@@ -214,7 +181,6 @@ describe('ExtraToolsDropdown close animation', () => {
     act(() => {
       vi.advanceTimersByTime(1);
     });
-    // A zero fallback would already be gone.
     expect(menu()).toBeInTheDocument();
 
     act(() => {
@@ -225,10 +191,6 @@ describe('ExtraToolsDropdown close animation', () => {
     vi.restoreAllMocks();
   });
 
-  // Regression: the closing effect's cleanup must clear its pending timer. If it
-  // does not, a close that is interrupted (the menu reopened, or the whole
-  // toolbar unmounted on navigation) leaves a timer that fires setClosing on a
-  // state the component no longer owns, tearing down a reopened menu.
   it('clears a pending close timer when the menu is reopened before it fires', () => {
     vi.useFakeTimers();
     const clearSpy = vi.spyOn(window, 'clearTimeout');
@@ -239,7 +201,6 @@ describe('ExtraToolsDropdown close animation', () => {
     fireEvent.click(laserItem());
     expect(menu()).toHaveClass('is-closing');
 
-    // Reopen inside the close window.
     open();
     expect(trigger()).toHaveAttribute('aria-expanded', 'true');
     expect(clearSpy).toHaveBeenCalled();
@@ -247,7 +208,6 @@ describe('ExtraToolsDropdown close animation', () => {
     act(() => {
       vi.advanceTimersByTime(1000);
     });
-    // The stale timer must not have knocked the reopened menu back to closed.
     expect(trigger()).toHaveAttribute('aria-expanded', 'true');
     expect(menu()).toBeInTheDocument();
 
@@ -256,9 +216,6 @@ describe('ExtraToolsDropdown close animation', () => {
 });
 
 describe('ExtraToolsDropdown keyboard control', () => {
-  // Regression: focus must move into the menu on open. If it stays on the trigger
-  // behind the popover, ArrowDown/Escape are heard by the canvas keybindings and
-  // arrow-key tool switching fires instead of menu navigation.
   it('moves focus into the menu on open and returns it to the trigger on Escape', () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -271,9 +228,6 @@ describe('ExtraToolsDropdown keyboard control', () => {
     expect(document.activeElement).toBe(trigger());
   });
 
-  // Regression: the roving focus index is computed from the focused element, so
-  // a bad index (no wrap, wrong direction, or an off-by-one) walks the user to
-  // the wrong tool. Each key press here has a distinct expected target.
   it('walks the enabled items with the arrow keys and wraps at both ends', () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -287,45 +241,35 @@ describe('ExtraToolsDropdown keyboard control', () => {
     fireEvent.keyDown(document, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(aiItem());
 
-    // Wraps forward past the last enabled item.
     fireEvent.keyDown(document, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(frameItem());
 
-    // And backwards past the first.
     fireEvent.keyDown(document, { key: 'ArrowUp' });
     expect(document.activeElement).toBe(aiItem());
   });
 
-  // Regression: Home/End must jump to the first/last *enabled* item. Roving
-  // focus that lands on a disabled "Coming Soon" button silently swallows Enter.
   it('sends Home and End to the first and last enabled items, skipping disabled ones', () => {
     render(<ExtraToolsDropdown />);
     open();
 
     fireEvent.keyDown(document, { key: 'End' });
-    // Text to Diagram is the last enabled item; Mermaid and Wireframe are after it.
     expect(document.activeElement).toBe(aiItem());
 
     fireEvent.keyDown(document, { key: 'Home' });
     expect(document.activeElement).toBe(frameItem());
   });
 
-  // Regression: keys the menu owns must be consumed with preventDefault. Without
-  // it the canvas arrow-key tool switching also fires, so ArrowDown both moves
-  // focus *and* swaps the active tool. Keys the menu does not own must still pass
-  // through, or the F shortcut and Escape-to-deselect stop working while open.
   it('consumes the keys it owns and leaves the rest to the canvas', () => {
     render(<ExtraToolsDropdown />);
     open();
 
-    expect(fireEvent.keyDown(document, { key: 'ArrowDown' })).toBe(false); // preventDefault'd
+    expect(fireEvent.keyDown(document, { key: 'ArrowDown' })).toBe(false);
     expect(fireEvent.keyDown(document, { key: 'Home' })).toBe(false);
     expect(fireEvent.keyDown(document, { key: 'Escape' })).toBe(false);
-    // Escape consumed the key and closed the menu.
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
 
     open();
-    expect(fireEvent.keyDown(document, { key: 'f' })).toBe(true); // passed through
+    expect(fireEvent.keyDown(document, { key: 'f' })).toBe(true);
     expect(fireEvent.keyDown(document, { key: 'Enter' })).toBe(true);
     expect(trigger()).toHaveAttribute('aria-expanded', 'true');
   });
@@ -344,15 +288,11 @@ describe('ExtraToolsDropdown listener lifecycle', () => {
       options?: unknown
     ) => void;
   };
-  /** Wraps add/removeEventListener and records them, keeping the originals callable. */
   function instrument(target: EventTarget, types: string[]) {
     const mutable = target as unknown as ListenerTarget;
     const origAdd = mutable.addEventListener.bind(target);
     const origRemove = mutable.removeEventListener.bind(target);
     const log: Array<{ op: 'add' | 'remove'; type: string; capture: boolean; key: string }> = [];
-    // Handlers are functions with no id, so identity is mapped to a serial. The
-    // capture flag is part of the key: removeEventListener only matches an add
-    // that used the same one, so a mismatched flag must count as still-registered.
     const serials = new Map<EventListenerOrEventListenerObject, number>();
     const keyOf = (handler: EventListenerOrEventListenerObject, capture: unknown) => {
       let serial = serials.get(handler);
@@ -366,7 +306,6 @@ describe('ExtraToolsDropdown listener lifecycle', () => {
       if (!types.includes(type)) return;
       log.push({ op, type, capture: capture === true, key: keyOf(handler, capture) });
     };
-    // The original is captured above, so the pass-through below cannot recurse.
     mutable.addEventListener = (type, handler, options) => {
       push('add', type, handler as never, options);
       origAdd(type, handler, options);
@@ -376,7 +315,6 @@ describe('ExtraToolsDropdown listener lifecycle', () => {
       origRemove(type, handler, options);
     };
     return {
-      /** Registrations for `type` that were never matched by a removal. */
       live: (type: string) => {
         const counts = new Map<string, number>();
         for (const entry of log) {
@@ -392,19 +330,12 @@ describe('ExtraToolsDropdown listener lifecycle', () => {
     };
   }
 
-  // Regression: this component attaches a document mousedown listener, a document
-  // keydown listener and window resize/scroll listeners while open. A missing
-  // `return` in any of those effects, or a removeEventListener whose capture flag
-  // or handler identity does not match the add, accumulates listeners every time
-  // the menu is opened. The symptom is a closed menu that still reacts to canvas
-  // presses and keys, growing without bound as the user opens it repeatedly.
   it('leaves no document or window listeners behind across repeated open/close cycles', () => {
     const doc = instrument(document, ['mousedown', 'keydown']);
     const win = instrument(window, ['resize', 'scroll']);
 
     try {
       render(<ExtraToolsDropdown />);
-      // Closed state is the baseline: nothing should be registered yet.
       const baseline = {
         mousedown: doc.live('mousedown'),
         keydown: doc.live('keydown'),
@@ -414,8 +345,8 @@ describe('ExtraToolsDropdown listener lifecycle', () => {
       expect(baseline).toEqual({ mousedown: 0, keydown: 0, resize: 0, scroll: 0 });
 
       for (let i = 0; i < 3; i++) {
-        open(); // opens
-        open(); // trigger toggles it shut again
+        open();
+        open();
       }
 
       expect({
@@ -432,9 +363,6 @@ describe('ExtraToolsDropdown listener lifecycle', () => {
 });
 
 describe('ExtraToolsDropdown read-only mode', () => {
-  // Regression: on a shared read-only canvas the trigger must not open the menu
-  // at all; a disabled <button> fires no click, so this is the guard that keeps
-  // frame/embed/laser unreachable.
   it('disables the trigger in read-only mode', () => {
     renderWithTool('select', true);
 
@@ -446,9 +374,6 @@ describe('ExtraToolsDropdown read-only mode', () => {
     expect(menu()).not.toBeInTheDocument();
   });
 
-  // Regression: a viewer can be promoted to read-only while the menu is open (or
-  // a collab permission changes). Without the readOnly effect the open menu would
-  // keep offering tools the user can no longer use.
   it('closes an open menu when the component becomes read-only', () => {
     const { rerender } = renderWithTool('select', false);
     open();
@@ -461,9 +386,6 @@ describe('ExtraToolsDropdown read-only mode', () => {
 });
 
 describe('ExtraToolsDropdown modal hand-off', () => {
-  // Regression: "Web link" must hand off to the embed modal and close its own
-  // menu. If setShowEmbedModal is dropped the click does nothing; if setIsOpen is
-  // dropped the menu stays open on top of the modal.
   it('opens the embed modal from Web link and hands the submitted url to the store', async () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -475,8 +397,6 @@ describe('ExtraToolsDropdown modal hand-off', () => {
 
     fireEvent.click(screen.getByText('stub-submit-embed'));
 
-    // The URL is staged in the store and the tool switched, in that order of
-    // consequence: an embed tool activated without a pending url draws nothing.
     expect(mock.state.setPendingEmbed).toHaveBeenCalledWith('https://example.com', 'Example');
     expect(mock.state.setActiveTool).toHaveBeenCalledWith('embed');
     expect(dialog).toBeInTheDocument();
@@ -485,8 +405,6 @@ describe('ExtraToolsDropdown modal hand-off', () => {
     expect(screen.queryByRole('dialog', { name: /embed url stub/i })).not.toBeInTheDocument();
   });
 
-  // Regression: the AI generator entry opens the AI modal and closes the menu.
-  // Dropping setShowAIModal makes the menu item a no-op.
   it('opens the AI modal from Text to Diagram and closes it again', async () => {
     render(<ExtraToolsDropdown />);
     open();
@@ -502,9 +420,6 @@ describe('ExtraToolsDropdown modal hand-off', () => {
 });
 
 describe('ExtraToolsDropdown active-tool indicator', () => {
-  // Regression: the trigger is the only feedback for which of the three extra
-  // tools is armed. If isButtonActive or renderActiveIcon stops following
-  // activeTool, the toolbar shows the wrong tool as current.
   it('marks the trigger and swaps its icon for each active tool', () => {
     const cases: Array<[ActiveToolName, string, boolean]> = [
       ['select', 'lucide-library', false],
@@ -518,7 +433,6 @@ describe('ExtraToolsDropdown active-tool indicator', () => {
       const { unmount } = renderWithTool(tool);
 
       expect(trigger()).toHaveAttribute('aria-pressed', String(pressed));
-      // renderActiveIcon's output is the first svg; the ChevronDown follows it.
       const icon = trigger().querySelector('svg');
       expect(icon).not.toBeNull();
       expect(icon!.classList.contains(iconClass)).toBe(true);
@@ -526,12 +440,9 @@ describe('ExtraToolsDropdown active-tool indicator', () => {
       unmount();
     }
 
-    // Each armed tool must render its own icon, not a shared or stale one.
     expect(new Set(shown).size).toBe(cases.length);
   });
 
-  // Regression: the highlighted background is driven by isButtonActive. An open
-  // menu must read as pressed even when no tool is armed yet.
   it('highlights the trigger whenever the menu is open', () => {
     renderWithTool('select');
     expect(trigger()).toHaveAttribute('aria-pressed', 'false');

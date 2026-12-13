@@ -9,17 +9,6 @@ import type {
   TextElement,
 } from '../types/element';
 
-/**
- * Coverage for `packages/common`'s two load-time / delete-time helpers.
- *
- * `isBindableElement` and `collectCascadeDeleteIds` had no direct tests at all.
- * That matters more than the raw numbers suggest: `repairBindings` runs on the
- * **server** admission path (`apps/ws-server/src/rooms.ts`, on every parsed
- * scene) as well as on client load, and `collectCascadeDeleteIds` decides what
- * gets deleted. A silent wrong answer in either is data loss or a corrupt room,
- * not a cosmetic bug.
- */
-
 type RectExtras = { boundElements?: NonNullable<RectangleElement['boundElements']> };
 type LinearExtras = {
   labelId?: string;
@@ -51,20 +40,15 @@ function text(id: string, extras: TextExtras = {}): TextElement {
   };
 }
 
-/** A binding as the type actually declares it: elementId + fixedPoint + mode. */
 function binding(elementId: string): NormalizedBinding {
   return { elementId, fixedPoint: { x: 0, y: 0 }, mode: 'orbit' };
 }
 
-/** Any element type, for the bindable-set assertions. */
 function anyType(type: string, id = 'e'): DriplElement {
   return { ...rect(id), type } as unknown as DriplElement;
 }
 
 describe('isBindableElement', () => {
-  // The bindable set is a product decision, not an implementation detail: an
-  // arrow may bind to a shape but not to text, and `frame` was added later.
-  // These assertions exist so changing the set is a deliberate act.
   it.each(['rectangle', 'ellipse', 'diamond', 'image', 'frame'] as const)(
     'treats %s as bindable',
     type => {
@@ -86,9 +70,6 @@ describe('collectCascadeDeleteIds', () => {
   });
 
   it('returns a seed that has no matching element', () => {
-    // A delete request can name an id the scene no longer contains (stale
-    // selection, concurrent delete). Dropping it silently would leave the
-    // caller believing a deletion happened.
     expect(collectCascadeDeleteIds(['ghost'], [rect('r')])).toEqual(['ghost']);
   });
 
@@ -122,13 +103,6 @@ describe('collectCascadeDeleteIds', () => {
     expect(ids).not.toContain('t');
   });
 
-  /**
-   * The reason the implementation loops until nothing changes rather than
-   * making a single pass. With the elements ordered child-before-parent, one
-   * pass sees that `t`'s container `c` is not yet marked for deletion and stops
-   * early, leaving `t` behind even though the whole chain is going away. The
-   * ordering below is deliberately adversarial for that single-pass version.
-   */
   it('follows a multi-level text chain regardless of array order', () => {
     const chain = [text('t', { containerId: 'c' }), text('c', { containerId: 'r' }), rect('r')];
     expect(collectCascadeDeleteIds(['r'], chain).sort()).toEqual(['c', 'r', 't']);
@@ -146,10 +120,6 @@ describe('collectCascadeDeleteIds', () => {
   });
 
   it('reaches a fixpoint on a binding cycle instead of looping forever', () => {
-    // `a -> b -> c -> a`. Seeding `a` legitimately cascades to `b` and then `c`,
-    // and the closing reference back to `a` adds nothing new. The loop therefore
-    // terminates only because it stops when a full pass adds no id — a version
-    // that did not check for a fixpoint would not return at all.
     const cycle = [
       text('a', { containerId: 'b' }),
       text('b', { containerId: 'c' }),
@@ -209,18 +179,11 @@ describe('repairBindings', () => {
   });
 
   it('ignores non-linear elements carrying start/end bindings', () => {
-    // Only arrows and lines have bindings. A stray key on a rectangle is not
-    // this function's business, and must not be stripped.
     const odd = { ...rect('r'), startBinding: binding('ghost') };
     const [out] = repairBindings([odd as DriplElement]);
     expect(out?.startBinding).toEqual(binding('ghost'));
   });
 
-  /**
-   * This runs on the ws-server admission path, so applying it twice must not
-   * differ from applying it once — a repair pass that is not idempotent would
-   * make load results depend on how many times a scene round-tripped.
-   */
   it('is idempotent', () => {
     const scene = [
       rect('r', {

@@ -72,8 +72,6 @@ describe('Menu actions', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open/ }));
 
     expect(onOpenFile).toHaveBeenCalledTimes(1);
-    // The handler is responsible for closing; double-closing would race the
-    // item's own navigation.
     expect(onClose).not.toHaveBeenCalled();
   });
 

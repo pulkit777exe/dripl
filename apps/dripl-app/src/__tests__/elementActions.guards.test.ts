@@ -4,21 +4,6 @@ import type { DriplElement, LinearElement, TextElement } from '@dripl/common';
 import { updateArrowLabelPosition } from '@/utils/textBindingUtils';
 import { recalculateBinding } from '@/utils/arrow-routing';
 
-/**
- * The early-return and no-op guards in `lib/store/elementActions.ts`, plus the arrow
- * label repositioning that `updateElement` does as a side effect.
- *
- * These guards are the ones that decide whether a mutation reaches history at all. Each
- * is asserted on its *effect* — the history stack, the array identity, and the spatial
- * revision — rather than on "nothing threw", because a guard that fails open still
- * returns normally and only differs in what it recorded.
- *
- * `updateElement`'s label block is the other half: it is the only place that writes a
- * second scene element from inside a single-element update, and the comment in the source
- * records a past duplicate-label bug there. The tests below assert single-occupancy and
- * both array/map representations agree.
- */
-
 const rect = (id: string, extra: Partial<DriplElement> = {}): DriplElement =>
   ({
     id,
@@ -68,7 +53,6 @@ const arrow = (id: string, extra: Partial<LinearElement> = {}): LinearElement =>
 
 const state = () => useCanvasStore.getState();
 
-/** Reset to an empty scene, then seed without touching the history stack. */
 function seed(elements: DriplElement[], over: Partial<ReturnType<typeof state>> = {}): void {
   useCanvasStore.setState({
     elements: [],
@@ -85,7 +69,6 @@ function seed(elements: DriplElement[], over: Partial<ReturnType<typeof state>> 
   useCanvasStore.setState({ past: [], future: [], spatialVersion: 0 });
 }
 
-/** A snapshot of everything a guard could plausibly have touched. */
 function fingerprint() {
   const s = state();
   return {
@@ -218,7 +201,6 @@ describe('addElements — refuses an empty or wholly-duplicate batch', () => {
     state().addElements([rect('a', { x: 10 }), rect('b', { x: 20 })]);
     const after = state();
     expect(after.elements.map(e => e.id)).toEqual(['a', 'b']);
-    // The duplicate must be dropped entirely, not merged over the original.
     expect(after.elementsById.get('a')?.x).toBe(0);
     expect(after.past).toHaveLength(1);
   });
@@ -261,11 +243,7 @@ describe('updateElement — arrow label repositioning', () => {
     const expected = updateArrowLabelPosition(updated, labelBefore);
     expect(labelAfter.x).toBeCloseTo(expected.x, 10);
     expect(labelAfter.y).toBeCloseTo(expected.y, 10);
-    // The regression this block exists for: the label must be replaced in place, never
-    // appended. Asserted on the array, not on `elementsById`, because a duplicate in the
-    // array with a single map entry is exactly the shape the old bug produced.
     expect(after.elements.filter(e => e.id === 'label')).toHaveLength(1);
-    // Both representations must agree, since the map is the id lookup the renderer uses.
     const fromArray = after.elements.find(e => e.id === 'label');
     expect(fromArray).toBe(labelAfter);
     expect(after.past).toHaveLength(1);
@@ -288,8 +266,6 @@ describe('updateElement — arrow label repositioning', () => {
     withLabel();
     const before = fingerprint();
 
-    // Only the arrow origin moves. The label follows the *points*, which did not change,
-    // so a label reposition here would be wrong: it would jump while the arrow did not.
     state().updateElement('a', { x: 400 });
 
     const after = state();
@@ -300,9 +276,6 @@ describe('updateElement — arrow label repositioning', () => {
   });
 
   it('leaves the label alone when it is already at the arrow midpoint', () => {
-    // `updateArrowLabelPosition` returns its argument unchanged when the arrow has fewer
-    // than two points, and the block must then write nothing at all: the label's version
-    // must not be bumped for a repositioning that did not happen.
     seed([arrow('a', { labelId: 'label', points: [{ x: 0, y: 0 }] }), text('label')]);
     const before = state().elementsById.get('label') as TextElement;
 
@@ -314,10 +287,6 @@ describe('updateElement — arrow label repositioning', () => {
   });
 
   it('writes the label into the array when the map held it but the array did not', () => {
-    // Defensive branch: `elementsById` is derived from `elements` on every public path, so
-    // an id present in one and absent from the other cannot be produced through the store's
-    // own actions. Seeding the inconsistency directly is the only way to reach the append,
-    // and it is worth reaching: it asserts the label is not dropped on the floor there.
     const label = text('label');
     seed([arrow('a', { labelId: 'label' })]);
     useCanvasStore.setState({
@@ -416,7 +385,6 @@ describe('updateElementsTransient — per-entry skips and the all-skipped bail',
 
     const after = state();
     expect(after.elements.map(e => e.x)).toEqual([0, 100, 300]);
-    // One revision for the whole batch, not one per applied entry.
     expect(after.spatialVersion).toBe(before.spatialVersion + 1);
     expect([...after.spatialChangedIds].sort()).toEqual(['c']);
     expect(after.past).toHaveLength(0);
@@ -440,12 +408,6 @@ describe('updateElementsTransient — per-entry skips and the all-skipped bail',
   });
 
   it('skips an id the map knows but the array does not', () => {
-    // The `index === undefined` half of the guard. `indexById` is built from the array
-    // while `previous` comes from the map, so the two can disagree only when the
-    // representations have drifted — which no store action does, but which `setState` can
-    // produce. Without the guard, `nextElements[undefined] = updated` writes a string
-    // property onto the array and leaves a hole: the element then exists in the map, is
-    // absent from the array, and `spatialChangedIds` names it. Asserted on both halves.
     seed([rect('a')]);
     useCanvasStore.setState({
       elementsById: new Map([
@@ -473,22 +435,6 @@ describe('updateElementsTransient — per-entry skips and the all-skipped bail',
 });
 
 describe('translateElements — a bound update that recomputes to no change', () => {
-  /**
-   * Moving a shape and the arrow bound to it by the *same* delta leaves the arrow's
-   * relative endpoint unchanged: the binding point moves with the shape and the arrow
-   * origin moves with the arrow, so `recalculateBinding(...) - el.x` is the same number
-   * as the point already stored. The binding pass still produces an entry, and
-   * `mutateElement`'s no-op guard then returns the previous element.
-   *
-   * Reachable without hand-seeding: translate both ids together.
-   */
-  /**
-   * A shape at the origin with `focus: 0.5` binds to the bottom edge, whose point is
-   * `(shape.x, shape.y + shape.height)` — the bottom-left corner. With the arrow origin at
-   * `(100, 0)` that is a relative point of `(-100, 60)`, which is the `points[0]` the
-   * fixture starts from: the arrow is already glued, so nothing recomputes to a *new*
-   * value in the first test.
-   */
   const anchored = { x: 0, y: 0 } as const;
   const shapeEl = () =>
     rect('shape', {
@@ -515,13 +461,8 @@ describe('translateElements — a bound update that recomputes to no change', ()
     state().translateElements(['shape', 'arrow-1'], 10, 0);
 
     const moved = state().elementsById.get('arrow-1') as LinearElement;
-    // The arrow was translated (one version bump from the move itself) and its binding
-    // then recomputed to the same relative point. A second bump would mean the binding
-    // pass published a change that does not exist to every collaborator in the room.
     expect(moved.version).toBe(2);
     expect(moved.x).toBe(110);
-    // The endpoint really is unchanged, so this test is not passing because the binding
-    // pass declined to run at all.
     const recomputed = recalculateBinding(
       { elementId: 'shape', focus: 0.5 },
       state().elementsById.get('shape')!
@@ -531,9 +472,6 @@ describe('translateElements — a bound update that recomputes to no change', ()
   });
 
   it('still bumps once more when the endpoint really does change', () => {
-    // The counterpart to the test above: moving the shape alone changes the relative
-    // endpoint, so the arrow must be written. Without this pair the previous test would
-    // also pass for an implementation that never recomputes anything.
     seed([shapeEl(), arrowEl()]);
 
     state().translateElements(['shape'], 10, 0);
@@ -558,9 +496,6 @@ describe('deleteElements — refusals', () => {
   });
 
   it('does nothing when no id is actually present, even after unbinding ran', () => {
-    // The unbind passes rewrite bound arrows before the length check, so this exercises
-    // "the unbind was a no-op" rather than "the code returns early". If the length check
-    // were removed, the arrow would survive but the call would still push history.
     seed([
       arrow('a', { startBinding: { elementId: 'b', fixedPoint: { x: 0, y: 0 }, mode: 'inside' } }),
       rect('b'),

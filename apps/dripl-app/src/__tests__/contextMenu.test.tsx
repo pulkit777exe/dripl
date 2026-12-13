@@ -99,7 +99,6 @@ describe('ContextMenu', () => {
     expect(screen.queryByRole('menuitem', { name: 'Paste' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Copy style' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Paste style' })).not.toBeInTheDocument();
-    // The always-available actions survive.
     expect(screen.getByRole('menuitem', { name: 'Duplicate' })).toBeInTheDocument();
     expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
   });
@@ -108,7 +107,6 @@ describe('ContextMenu', () => {
     const { handlers, container } = setup();
 
     fireEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }));
-    // Closing is deferred by the dropdown duration, not applied immediately.
     expect(handlers.onClose).not.toHaveBeenCalled();
     expect((container.firstElementChild as HTMLElement).className).toContain('is-closing');
 

@@ -1,20 +1,7 @@
-/**
- * Excalidraw's theme-neutral color palette.
- *
- * Values are stored as they are drawn in the light theme. Dark mode applies
- * `applyDarkModeFilter` at render/preview time, so a swatch, the canvas and an
- * export all derive their color from the same stored value.
- *
- * The quick-pick strips keep Excalidraw's first five entries and add Dripl's
- * existing extras after them (Purple/Pink/White for strokes, Light Purple for
- * fills), so every swatch is still reachable without an advanced picker.
- */
-
 export const COLOR_PALETTE = {
   transparent: 'transparent',
   black: '#1e1e1e',
   white: '#ffffff',
-  // open-color weights 50, 200, 400, 600, 800.
   gray: ['#f8f9fa', '#e9ecef', '#ced4da', '#868e96', '#343a40'],
   red: ['#fff5f5', '#ffc9c9', '#ff8787', '#fa5252', '#e03131'],
   pink: ['#fff0f6', '#fcc2d7', '#f783ac', '#e64980', '#c2255c'],
@@ -29,7 +16,6 @@ export const COLOR_PALETTE = {
   bronze: ['#f8f1ee', '#eaddd7', '#d2bab0', '#a18072', '#846358'],
 } as const;
 
-/** Excalidraw's five quick picks for strokes, in display order. */
 export const DEFAULT_ELEMENT_STROKE_PICKS = [
   COLOR_PALETTE.black,
   COLOR_PALETTE.red[4],
@@ -38,7 +24,6 @@ export const DEFAULT_ELEMENT_STROKE_PICKS = [
   COLOR_PALETTE.yellow[4],
 ] as const;
 
-/** Excalidraw's five quick picks for fills, in display order. */
 export const DEFAULT_ELEMENT_BACKGROUND_PICKS = [
   COLOR_PALETTE.transparent,
   COLOR_PALETTE.red[1],
@@ -47,7 +32,6 @@ export const DEFAULT_ELEMENT_BACKGROUND_PICKS = [
   COLOR_PALETTE.yellow[1],
 ] as const;
 
-/** Excalidraw's five canvas quick picks. Dripl's theme defaults live in `background.ts`. */
 export const DEFAULT_CANVAS_BACKGROUND_PICKS = [
   COLOR_PALETTE.white,
   '#f8f9fa',

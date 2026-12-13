@@ -1,37 +1,3 @@
-/**
- * Two-instance proof for ADR-002 (room ownership).
- *
- * WHAT THIS PROVES, AND WHAT IT DOES NOT
- *
- * It boots **two real ws-server processes** against **one real Redis** (reached
- * through the Upstash-REST shim, because `@upstash/redis` only speaks REST) and
- * **one real Postgres**, then asserts the claims this change makes:
- *
- *   1. Exactly one instance serves a room. A second client that lands on the
- *      other instance is refused with code 4010 and that instance creates no
- *      `RoomState` — the refusal is observable on the wire and in `/metrics`.
- *   2. A scene mutation made on the owning instance is persisted through the
- *      existing fenced save path, so the durable authority is unchanged.
- *   3. Killing the owner hands the room over: the surviving instance acquires
- *      the lease after expiry, reloads the room from Postgres, and serves it.
- *      The handover is clean precisely because there was only ever one writer.
- *   4. The second instance never admitted a mutation for that room, so no
- *      divergent `RoomState` was ever produced (proved by the persisted scene).
- *
- * It does NOT prove: CRDT convergence (the protocol is still versioned JSON
- * deltas), zero-data-loss handover (see the `lostWindowMs` note in step 3), or
- * anything about http-server, which owns its own process-local ticket state and
- * is out of scope for this ADR.
- *
- * Prerequisites (all local, nothing touches production):
- *   docker run -d --name dripl-verify-redis -p 16379:6379 redis:7-alpine
- *   docker run -d --name dripl-verify-pg -e POSTGRES_USER=proof \
- *     -e POSTGRES_PASSWORD=proof -e POSTGRES_DB=dripl -p 15432:5432 postgres:16-alpine
- *   DATABASE_URL=postgresql://proof:proof@127.0.0.1:15432/dripl pnpm --filter @dripl/db \
- *     exec prisma migrate deploy
- *
- * Usage: node scripts/two-instance-proof.mjs [--keep]
- */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import net from 'node:net';
@@ -67,7 +33,6 @@ function check(name, pass, detail = '') {
   process.stderr.write(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}\n`);
 }
 
-/** On any abort, the instance logs and the shim's command log are the only evidence. */
 let shimRef = null;
 function dumpInstanceLogs() {
   for (const instance of spawned) {
@@ -108,17 +73,6 @@ async function httpJson(url, init) {
   return response.json();
 }
 
-/**
- * Stub for http-server's `/internal/validate-ticket`. ws-server delegates every
- * ticket to http-server over HTTP, and http-server's own ticket store is the
- * other half of ADR-002 (not owned here). A stub keeps this proof about
- * ws-server without standing up a service this change does not touch.
- *
- * Every ticket resolves to the seeded room owner, because the proof needs two
- * clients in one room and the room has exactly one owner. Distinct users would
- * be denied by `authorizeRoomAccess`, and the same user twice in one room is
- * fine here precisely because the two clients live on different instances.
- */
 async function startTicketStub() {
   const { createServer } = await import('node:http');
   const server = createServer((req, res) => {
@@ -146,8 +100,6 @@ function startInstance(label, port, extraEnv = {}) {
     env: {
       ...process.env,
       NODE_ENV: 'development',
-      // The repo `.env` carries production credentials and NODE_ENV=production;
-      // dotenv never overrides an already-set variable, so these win.
       DATABASE_URL: PG_URL,
       JWT_SECRET: 'proof-secret',
       INTERNAL_SECRET: 'proof-internal-secret',
@@ -158,7 +110,6 @@ function startInstance(label, port, extraEnv = {}) {
       NEXT_PUBLIC_APP_URL: 'http://localhost:3000',
       UPSTASH_REDIS_REST_URL: `http://127.0.0.1:${SHIM_PORT}`,
       UPSTASH_REDIS_REST_TOKEN: 'proof-token',
-      // Short lease so the handover step does not take 20 seconds.
       WS_ROOM_LEASE_TTL_MS: '3000',
       WS_ROOM_LEASE_RENEW_MS: '800',
       PERIODIC_SAVE_INTERVAL_MS: '1000',
@@ -196,8 +147,6 @@ async function connect(port, ticket) {
   const client = new WebSocket(`ws://127.0.0.1:${port}/?ticket=${ticket}`, {
     headers: { Origin: 'http://localhost:3000' },
   });
-  // Without an error listener `ws` re-emits as an unhandled 'error' event and
-  // kills the proof process, which would hide the real failure.
   client.on('error', err => process.stderr.write(`[client:${port}] ${err.message}\n`));
   await Promise.race([
     once(client, 'open'),
@@ -233,9 +182,6 @@ async function connect(port, ticket) {
         setTimeout(() => {
           const index = waiters.indexOf(waiter);
           if (index >= 0) waiters.splice(index, 1);
-          // Include what the server *did* say: a silent timeout is otherwise
-          // indistinguishable from a hang, and the usual cause is a refusal
-          // message the proof was not looking for.
           reject(
             new Error(
               `timed out waiting for message; received: ${JSON.stringify(messages).slice(0, 300)}`
@@ -263,9 +209,6 @@ const ELEMENT = {
 };
 
 async function main() {
-  // A previous aborted run leaves `tsx src/index.ts` children holding the proof
-  // ports. `waitForPort` would then pass against a *stale* server and every
-  // later assertion would be measuring the wrong process.
   await ensureRedis();
   await ensurePostgres();
   const killed = await killStaleWsServers([
@@ -281,17 +224,12 @@ async function main() {
     redisHost: '127.0.0.1',
     redisPort: REDIS_PORT,
     httpPort: SHIM_PORT,
-    // Off by default (it is noisy), but essential when a step fails: the shim
-    // log is the only record of whether the server actually reached Redis.
     quiet: process.env.PROOF_VERBOSE !== '1',
   });
   shimRef = shim;
   await shim.listen();
   const ticketStub = await startTicketStub();
 
-  // Seed one owner + one room so the access check passes. Raw SQL through the
-  // container keeps this independent of the Prisma client's exports map, which
-  // is not part of what this proof is about.
   psql(
     `insert into "User" (id, email, "createdAt", "updatedAt") values ('${OWNER_ID}', 'proof@example.com', now(), now()) on conflict (id) do nothing;`
   );
@@ -308,13 +246,11 @@ async function main() {
     await Promise.all([waitForPort(SHIM_PORT), waitForPort(TICKET_PORT)]);
     check('both ws-server instances booted', true, `A=${INSTANCE_A_PORT} B=${INSTANCE_B_PORT}`);
 
-    // --- Step 1: the first instance to be asked owns the room. ---
     const onA = await connect(INSTANCE_A_PORT, 'a1');
     onA.join(ROOM_ID, 'Editor A');
     const syncA = await onA.waitFor(m => m.type === 'sync_room_state');
     check('instance A serves the room', syncA.roomId === ROOM_ID);
 
-    // --- Step 2: a second client landing on the other instance is refused. ---
     const onB = await connect(INSTANCE_B_PORT, 'b1');
     onB.join(ROOM_ID, 'Editor B');
     const refusal = await onB
@@ -331,7 +267,6 @@ async function main() {
       `got ${closeB.code}`
     );
 
-    // The refused instance must hold no scene at all. `/metrics` counts rooms.
     const metricsB = await httpJson(`http://127.0.0.1:${INSTANCE_B_PORT}/metrics`);
     const metricsA = await httpJson(`http://127.0.0.1:${INSTANCE_A_PORT}/metrics`);
     check(
@@ -345,11 +280,9 @@ async function main() {
       `A.activeRooms=${metricsA.activeRooms}`
     );
 
-    // --- Step 3: a mutation on the owner persists through the fenced save. ---
     onA.client.send(
       JSON.stringify({ type: 'scene-delta', added: [ELEMENT], clientMsgId: 'proof-msg-1' })
     );
-    // Give the debounce + periodic tick time to persist.
     await new Promise(resolve => setTimeout(resolve, 2500));
     const sceneAfterMutation = await readStoredScene(ROOM_ID);
     check(
@@ -358,19 +291,11 @@ async function main() {
       JSON.stringify(sceneAfterMutation).slice(0, 120)
     );
 
-    // --- Step 4: kill the owner; the survivor takes the room over. ---
-    //
-    // A is killed hard (SIGKILL), not gracefully, so this measures the crash
-    // path a lease TTL exists for rather than the clean `shutdown()` release.
     const handoverStart = Date.now();
     instanceA.child.kill('SIGKILL');
     await Promise.race([once(instanceA.child, 'exit'), new Promise(r => setTimeout(r, 5000))]);
     check('owner was killed without a graceful release', instanceA.child.signalCode === 'SIGKILL');
 
-    // Retry until the lease expires. Each attempt must be fully closed before
-    // the next: the ticket stub resolves every ticket to the same user id, and a
-    // second live connection for that user in one room is rejected as a
-    // duplicate tab regardless of which instance holds the lease.
     let survivor = null;
     let syncB = null;
     let attempts = 0;
@@ -413,7 +338,6 @@ async function main() {
       );
     }
 
-    // --- Step 5: the new owner can mutate, and nobody else is writing. ---
     if (syncB) {
       const ELEMENT2 = {
         ...ELEMENT,
@@ -439,8 +363,6 @@ async function main() {
     }
 
     await stopInstance(instanceB);
-    // Run the control last: it leaves two instances deliberately unguarded, and
-    // the main scenario's assertions must not be perturbed by them.
     await runControlScenario();
   } finally {
     await stopInstance(instanceA);
@@ -453,19 +375,6 @@ async function main() {
   }
 }
 
-/**
- * CONTROL: the same two instances with ownership switched off.
- *
- * This is the pre-ADR-002 condition, run on purpose. It exists so the refusals
- * above are attributable to the lease rather than to something incidental about
- * the harness: with `WS_ROOM_OWNERSHIP=off`, both instances serve the same
- * room, each with its own authoritative `RoomState`, which is exactly the
- * divergence ADR-002 describes.
- *
- * It deliberately does NOT claim to demonstrate a specific lost edit. Proving
- * that needs a write race with a precise interleaving, and asserting it here
- * would be asserting something this script has not actually shown.
- */
 async function runControlScenario() {
   const controlRoom = `${ROOM_ID}-control`;
   psql(
@@ -527,7 +436,6 @@ process.stderr.write(
   `\n${results.length - failures.length}/${results.length} two-instance checks passed\n`
 );
 if (failures.length > 0) {
-  // A failed check is far harder to read without the server-side evidence.
   process.stderr.write('\n');
   dumpInstanceLogs();
 }

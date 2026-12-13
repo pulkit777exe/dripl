@@ -2,15 +2,6 @@ import type { DriplElement } from '@dripl/common';
 import { getLegacyFrameId, getParentFrameId } from '@dripl/common/frame-membership';
 import { getElementBounds } from '@dripl/math/intersection';
 
-/**
- * Selection helpers — pure functions extracted from `canvasSlice.ts`.
- *
- * Group expansion and bounds measurement close over nothing; the slice
- * keeps one-line delegating actions so existing `state.*` call sites
- * (pointer events) are untouched. Directly unit-testable.
- */
-
-/** Expand groups and include the children of selected frames. */
 export function expandSelectionWithGroups(
   ids: Set<string>,
   sceneElements: DriplElement[]
@@ -66,7 +57,6 @@ export interface SelectionBounds {
   maxY: number;
 }
 
-/** Axis-aligned bounds of the selected elements, or null when empty. */
 export function getSelectionBounds(
   selected: Set<string>,
   sceneElements: DriplElement[]

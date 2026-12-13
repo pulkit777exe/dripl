@@ -13,15 +13,6 @@ interface UseCanvasActionsOptions {
   elements: DriplElement[];
 }
 
-/**
- * Canvas action callbacks (ActionManager-lite).
- *
- * Extracted verbatim from RoughCanvas: cascade-delete resolution, the tool
- * reversion rule, frame membership, and text-input commit. All store
- * writes go through `useCanvasStore.getState()` except the subscribed
- * rule inputs (`toolLocked`, `readOnly`, `textInput`, `activeTool`,
- * `currentStrokeColor`).
- */
 export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
   const toolLocked = useCanvasStore(state => state.toolLocked);
   const readOnly = useCanvasStore(state => state.readOnly);
@@ -39,7 +30,6 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
   const maybeRevertToSelectTool = useCallback(
     (completedTool: ActiveTool) => {
       if (toolLocked || completedTool === 'laser') return;
-      // RULE: Tool Reversion
       useCanvasStore.getState().setActiveTool('select');
     },
     [toolLocked]
@@ -93,7 +83,6 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
 
       const lines = text.split('\n');
       const lineHeightFactor = 1.25;
-      // Use a base fontSize for measurement; actual fontSize comes from element (if editing) or default
       const baseFontSize = input.existingElementId
         ? (elements.find(el => el.id === input.existingElementId)?.fontSize ?? 20)
         : 20;
@@ -107,7 +96,6 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
           text,
           width: measuredWidth,
           height: measuredHeight,
-          // Re-measure and update fontSize/width/height based on new content while preserving user's font
           fontSize: existingElement?.fontSize ?? 20,
           fontFamily: existingElement?.fontFamily ?? getDefaultFontFamily(),
         } as Partial<DriplElement>);
@@ -149,7 +137,6 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
     maybeRevertToSelectTool,
     applyFrameGrouping,
     handleTextSubmit,
-    // Rule inputs, re-exposed so the orchestrator keeps a single subscription point.
     toolLocked,
     readOnly,
     textInput,

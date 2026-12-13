@@ -1,5 +1,3 @@
-/** Bounds and patterns for AI-generated scene content. */
-
 export const MAX_AI_ELEMENTS = 100;
 export const MAX_AI_POINTS = 10_000;
 export const MAX_LABEL_LENGTH = 500;

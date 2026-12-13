@@ -57,13 +57,6 @@ function openClient(port: number, ticket: string): Promise<WebSocket> {
   return once(client, 'open').then(() => client);
 }
 
-/**
- * Answer access queries per room. Test 1 stubs the file-1 record directly;
- * every other room resolves to a file owned by `ownerId` with `memberIds` as
- * team members (team membership grants edit, mirroring the real filtered
- * query in `authorizeRoomAccess`). Without this, the file-1 stub leaks into
- * fresh rooms and makes every client read-only there.
- */
 function stubFileAccess(ownerId: string, memberIds: string[] = []): void {
   dbMock.file.findFirst.mockImplementation(async (args: unknown) => {
     const id = (args as { where: { id: string } }).where.id;
@@ -241,9 +234,6 @@ describe('production WebSocket process', () => {
   });
 
   it('fans add, update, and delete out to room members', async () => {
-    // Relay contract: every scene mutation fans out as scene-delta,
-    // regardless of which wire type carried it in. Receivers implement one
-    // merge path (added/updated/deleted); legacy verbatim relays are gone.
     stubFileAccess('elem-a', ['elem-b']);
     const first = await openClient(port, 'elem-a');
     const second = await openClient(port, 'elem-b');
@@ -510,8 +500,6 @@ describe('production WebSocket process', () => {
     first.send(JSON.stringify({ type: 'join', roomId: 'room-reconnect', displayName: 'A' }));
     await firstSync;
     first.terminate();
-    // Let the server-side close handler release the registration; rejoining
-    // before that lands would (correctly) hit the duplicate-connection guard.
     await new Promise(resolve => setTimeout(resolve, 300));
 
     const second = await openClient(port, 're-a');
@@ -532,7 +520,6 @@ describe('production WebSocket process', () => {
     first.terminate();
     await new Promise(resolve => setTimeout(resolve, 300));
 
-    // Access disappears between sessions: no file, no room, no membership.
     dbMock.file.findFirst.mockResolvedValue(null);
     const second = await openClient(port, 'rev-a');
     const denied = new Promise<number>(resolve => {
@@ -541,7 +528,6 @@ describe('production WebSocket process', () => {
     second.send(JSON.stringify({ type: 'join', roomId: 'room-revoke', displayName: 'A' }));
     expect(await denied).toBe(4003);
 
-    // Restore the per-room stub for later tests (mocks persist in this file).
     stubFileAccess('rev-a', ['rev-a']);
   });
 
@@ -559,9 +545,6 @@ describe('production WebSocket process', () => {
   });
 
   it('serves a mutation burst from the join-time access decision', async () => {
-    // The per-message access check is throttled per connection (revocation is
-    // enforced by the 15s sweep instead): 5 rapid mutations must relay fully
-    // while costing ~zero steady-state database reads.
     stubFileAccess('throttle-a', ['throttle-b']);
     const editor = await openClient(port, 'throttle-a');
     const editorSync = waitForMessage(editor, message => message.type === 'sync_room_state');
@@ -610,8 +593,6 @@ describe('production WebSocket process', () => {
     }
     await allRelayed;
     expect(relayed).toHaveLength(5);
-    // At most one steady-state access read (a 15s sweep tick landing in the
-    // window); without the throttle this would be 5+, one per mutation.
     expect(dbMock.file.findFirst.mock.calls.length).toBeLessThanOrEqual(1);
 
     editor.close();
@@ -619,9 +600,6 @@ describe('production WebSocket process', () => {
   });
 
   it('holds a delete against stale edits but accepts newer ones', async () => {
-    // Tombstone convergence over the real socket: A deletes X, B's edit
-    // made against the pre-delete state must not resurrect it for a fresh
-    // joiner, while a genuinely newer edit still lands.
     stubFileAccess('res-a', ['res-b', 'res-c', 'res-d']);
     const shape = (version: number) => ({
       id: 'res-x',
@@ -660,7 +638,6 @@ describe('production WebSocket process', () => {
     first.send(JSON.stringify({ type: 'scene-delta', deleted: ['res-x'] }));
     await deletedOnSecond;
 
-    // Stale edit against the pre-delete state: dropped, never broadcast.
     second.send(JSON.stringify({ type: 'update_element', element: shape(1) }));
     const third = await openClient(port, 'res-c');
     const thirdSync = waitForMessage(third, message => message.type === 'sync_room_state');
@@ -668,8 +645,6 @@ describe('production WebSocket process', () => {
     const thirdElements = ((await thirdSync).elements ?? []) as Array<{ id: string }>;
     expect(thirdElements.map(element => element.id)).not.toContain('res-x');
 
-    // Genuinely newer edit: accepted and relayed as delta-updated (uniform
-    // relay contract), visible to the next joiner.
     const revivedOnFirst = waitForMessage(
       first,
       message =>
@@ -697,10 +672,6 @@ describe('production WebSocket process', () => {
   });
 
   it('exposes a scene version that advances with mutations', async () => {
-    // Backend seam for a future version-heartbeat/resync protocol: the join
-    // sync carries the room's monotonic mutation counter, so a client can
-    // later tell whether the server moved on without it. Additive field —
-    // old clients ignore it, no wire behavior changes.
     stubFileAccess('ver-a', ['ver-b', 'ver-c']);
     const shape = {
       id: 'ver-x',
@@ -724,8 +695,6 @@ describe('production WebSocket process', () => {
     expect(typeof firstSync.sceneVersion).toBe('number');
     expect(firstSync.protocolEpoch).toBe(2);
 
-    // A mutation is applied (second sees the delta), then a later joiner
-    // observes a strictly newer version and the mutated scene.
     const appliedOnSecond = waitForMessage(
       second,
       message => message.type === 'scene-delta' && JSON.stringify(message).includes('ver-x')
@@ -746,10 +715,6 @@ describe('production WebSocket process', () => {
   });
 
   it('relays move-deltas compactly and merges them into room state', async () => {
-    // A drag flush carries only the new origin plus freshness. The relay must
-    // preserve the compact form (never expand to full records), and a late
-    // joiner must observe the merged origin — which proves the server applied
-    // the move to its authoritative copy rather than merely forwarding bytes.
     stubFileAccess('move-a', ['move-b', 'move-c']);
     const first = await openClient(port, 'move-a');
     const second = await openClient(port, 'move-b');
@@ -799,7 +764,6 @@ describe('production WebSocket process', () => {
     );
     const relayed = await relayedMove;
     expect(relayed.moved).toEqual([{ id: 'box', x: 40, y: 30, version: 2, versionNonce: 2 }]);
-    // Compact on the wire: the move must not be re-expanded into a full record.
     expect(relayed.updated).toBeUndefined();
 
     const third = await openClient(port, 'move-c');
@@ -817,9 +781,6 @@ describe('production WebSocket process', () => {
   });
 
   it('drops a move for an unknown id instead of creating an element', async () => {
-    // Healing re-baselines a receiver that missed the full record; the server
-    // must therefore drop a move it cannot resolve, never synthesise a partial
-    // element from five fields.
     stubFileAccess('orphan-a', ['orphan-b', 'orphan-c']);
     const first = await openClient(port, 'orphan-a');
     const second = await openClient(port, 'orphan-b');
@@ -830,8 +791,6 @@ describe('production WebSocket process', () => {
     await firstSync;
     await secondSync;
 
-    // A move for an id the room has never seen earns no relay (the second
-    // client hears nothing) and materialises nothing for a later joiner.
     first.send(
       JSON.stringify({
         type: 'scene-delta',

@@ -30,15 +30,6 @@ import {
 } from '@/lib/collab/roomDraft';
 import { computeReconnectDelay, shouldGiveUpReconnecting } from '@/lib/collab/reconnect';
 
-// JSON scene deltas are the wire protocol. A previous revision kept a dormant
-// Yjs adapter behind YJS_WIRE_ENABLED=false; it gated only reads while write
-// paths duplicated state into a Y.Doc, so it was removed outright (2026-09-27)
-// rather than left to rot. Reintroducing Yjs is a protocol project, not a
-// flag flip — see docs/collaboration-crdt-e2ee-decision.md.
-
-// Wire-protocol types live in lib/collab/protocol.ts. `CollabUser` and the
-// option/return interfaces are re-exported here so existing import sites
-// (`@/hooks/useCollaboration`) keep working.
 export type {
   CollabUser,
   UseCollaborationOptions,
@@ -77,16 +68,11 @@ export function useCollaboration(
   const reconnectAttemptRef = useRef(0);
   const lastCursorSentAtRef = useRef(0);
 
-  // Follow mode
   const followedUserIdRef = useRef<string | null>(null);
   const viewportBroadcastThrottleRef = useRef(0);
 
   const [connectionMessage, setConnectionMessage] = useState('Reconnecting...');
 
-  // Single source of truth: connection and presence live in the Zustand store
-  // (collabSlice). A previous revision mirrored them in local useState
-  // (isConnected, collaboratorsMap), which meant two sources for the same UI
-  // and double renders on every cursor move. Derive read-only views here.
   const isConnected = useCanvasStore(state => state.isConnected);
   const remoteUsers = useCanvasStore(state => state.remoteUsers);
   const remoteCursors = useCanvasStore(state => state.remoteCursors);
@@ -94,12 +80,6 @@ export function useCollaboration(
   const fallbackUserIdRef = useRef(crypto.randomUUID());
   const userId = useCanvasStore(state => state.userId) ?? fallbackUserIdRef.current;
   const activeUserIdRef = useRef(userId);
-  // Publish the pre-sync self into the store: every self-check (cursor
-  // filtering, lock guards, eraser ownership) reads `store.userId`, so the
-  // fallback must live there too rather than only in this hook's ref. The
-  // server's `yourUserId` overwrites it on sync, and the route writers
-  // (auth id, anonymous share id) overwrite it on mount — whichever lands
-  // last wins, and all readers agree in every order.
   useEffect(() => {
     if (useCanvasStore.getState().userId == null) {
       useCanvasStore.getState().setUserId(fallbackUserIdRef.current);
@@ -134,16 +114,6 @@ export function useCollaboration(
   }, [options.displayName]);
 
   const send = useCallback((message: ClientMessage) => {
-    // A closed socket means the message is dropped, not buffered. There used to be an
-    // offline queue here, but it was unreachable: the only two callers that send a
-    // scene-typed message live inside `flushElementBroadcast`, which returns at its own
-    // readyState guard *before* reaching `send`. So nothing was ever enqueued, and the
-    // replay loop that drained it always iterated an empty array.
-    //
-    // Scene work made while disconnected is recovered by `pendingElementsRef` and the
-    // post-sync flush in `messageRouter` -- one path, and it works. Other message types
-    // (cursor moves, locks, viewport) are deliberately not replayed: a stale cursor or a
-    // stale lock is worse than no cursor and no lock.
     if (wsRef.current?.readyState !== WebSocket.OPEN) return;
     wsRef.current.send(JSON.stringify(message));
   }, []);
@@ -213,8 +183,6 @@ export function useCollaboration(
       if (oversizedChangeRef.current) setConnectionMessage('Connected');
       oversizedChangeRef.current = false;
 
-      // A compact move changes only its transmitted fields. Use the
-      // submitted wire state as a recovery predecessor while the ACK is pending.
       const sent =
         batch.hasMore || sceneAckEnabledRef.current
           ? applySceneDelta(baseline, batch.message)
@@ -227,7 +195,6 @@ export function useCollaboration(
         }, SCENE_ACK_TIMEOUT_MS);
         inFlightSceneRef.current = { clientMsgId, elements: sent, timer };
       } else {
-        // Compatibility with servers that do not advertise acknowledgements.
         prevElementsRef.current = sent;
         if (batch.hasMore) elementBroadcastTimerRef.current = window.setTimeout(flush, 50);
       }
@@ -240,15 +207,8 @@ export function useCollaboration(
 
   const broadcastElements = useCallback(
     (nextElements: DriplElement[]) => {
-      // A room page mounts with whatever scene is already in the global store.
-      // Never turn that pre-join snapshot into a delete/update message: the
-      // server's initial sync is authoritative, and the local scene may belong
-      // to a previously opened canvas.
       if (isFirstSyncRef.current) return;
       pendingElementsRef.current = nextElements;
-      // Coalesce pointer-move updates into a bounded stream. JSON remains the
-      // authoritative protocol; the old immediate path could send two large
-      // messages per frame and exceed the 30-message/s server budget.
       if (elementBroadcastTimerRef.current === null) {
         elementBroadcastTimerRef.current = window.setTimeout(() => {
           elementBroadcastTimerRef.current = null;
@@ -321,10 +281,6 @@ export function useCollaboration(
   );
 
   useEffect(() => {
-    // Refs survive a route change because the hook component may be reused.
-    // Reset all room-scoped outbound state before the new socket can join;
-    // otherwise a previous room's pending snapshot can delete the new room's
-    // elements when its first sync arrives.
     isFirstSyncRef.current = true;
     hasRoomSnapshotRef.current = false;
     sceneAckEnabledRef.current = false;
@@ -361,9 +317,6 @@ export function useCollaboration(
     }
 
     shouldReconnectRef.current = true;
-    // A room is read-only until the authoritative sync has arrived. This keeps
-    // pre-sync local mutations (including AI output) from being silently
-    // replaced by the server snapshot.
     useCanvasStore.getState().setReadOnly(true);
     let disposed = false;
     let ticketAbortController: AbortController | null = null;
@@ -443,13 +396,10 @@ export function useCollaboration(
 
       ws.onmessage = (event: MessageEvent) => {
         if (wsRef.current !== ws) return;
-        // The server speaks JSON only. Binary frames have no protocol left
-        // (the Yjs wire format was removed), so ignore them outright.
         if (event.data instanceof ArrayBuffer || event.data instanceof Blob) {
           return;
         }
 
-        // Handle JSON messages
         let parsed: ServerMessage | null;
         try {
           parsed = JSON.parse(event.data) as ServerMessage | null;
@@ -466,8 +416,6 @@ export function useCollaboration(
             prevElementsRef.current = applySceneDelta(prevElementsRef.current, message.delta);
           }
           if (!message.complete) {
-            // The next authoritative snapshot resolves rejected records. Keep
-            // edits made after the rejected batch instead of replaying it.
             const pending = pendingElementsRef.current;
             if (pending) {
               pendingElementsRef.current = rebasePendingScene(
@@ -504,8 +452,6 @@ export function useCollaboration(
           }
           verifiedRoomUserRef.current = verifiedUser;
 
-          // A capability/guest identity is transient. Only freshly authorized,
-          // writable rooms with a stable server-confirmed account may restore.
           const scope =
             draftGenerationRef.current === getRoomDraftGeneration() &&
             !shareToken &&
@@ -532,8 +478,6 @@ export function useCollaboration(
 
         const previous = prevElementsRef.current;
         const hadPending = pendingElementsRef.current !== null;
-        // Scene/presence dispatch lives in lib/collab/messageRouter so the
-        // hook stays a transport lifecycle owner.
         routeCollabMessage(message, {
           activeUserIdRef,
           prevElementsRef,
@@ -585,10 +529,6 @@ export function useCollaboration(
           state.removeRemoteCursor(uid);
         }
       });
-      // Presence has a longer fuse than cursors: an idle-but-connected
-      // reader keeps their avatar, while a user whose leave was missed
-      // (no join/cursor proof for 30s) is evicted from both maps instead of
-      // lingering in the avatar list and rendering at 0,0.
       state.remoteUsers.forEach((user, uid) => {
         if (now - user.lastSeenAt > 30000) {
           state.removeRemoteUser(uid);
@@ -598,17 +538,14 @@ export function useCollaboration(
 
     void connect();
 
-    // Reconnect immediately when browser comes back online
     const handleOnline = () => {
       if (!shouldReconnectRef.current) return;
       if (wsRef.current?.readyState === WebSocket.OPEN) return;
-      // Reset attempts and reconnect immediately
       reconnectAttemptRef.current = 0;
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
-      // Same fire-and-forget contract as the initial connect above.
       void connect();
     };
     window.addEventListener('online', handleOnline);
@@ -660,8 +597,6 @@ export function useCollaboration(
     updateRemoteCursor,
   ]);
 
-  // Derived read-only view over the store's remoteUsers + remoteCursors.
-  // Users without a cursor yet (just joined) render at 0,0.
   const collaborators: CollabUser[] = useMemo(
     () =>
       Array.from(remoteUsers.values()).map(user => {

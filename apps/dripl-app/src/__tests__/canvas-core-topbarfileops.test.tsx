@@ -4,18 +4,6 @@ import type { Mock } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * The four file operations behind the top bar.
- *
- * These are destructive by design — reset wipes a scene and open replaces one
- * wholesale — so what is pinned is mostly negative space: a declined confirm
- * must keep the canvas, a file the parser could only partly read must not be
- * loaded, and a failed export must still close the menu. The `.dripl` writer
- * and the PNG rasteriser are mocked; the restore pipeline they feed is not,
- * because routing app state through `restoreAppState`/`applyRestoredAppState`
- * instead of a private copy is the hook's actual contract.
- */
-
 const io = vi.hoisted(() => ({
   downloadBlob: vi.fn<(blob: Blob, filename: string) => void>(),
   exportCanvas: vi.fn<(format: string, elements: DriplElement[], options?: unknown) => unknown>(),
@@ -86,7 +74,6 @@ function setup() {
   return { ...renderHook(() => useTopBarFileOps({ onActionDone })) };
 }
 
-/** Capture the hidden file input `handleOpenFile` clicks. */
 function captureFileInput() {
   const captured: HTMLInputElement[] = [];
   vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (
@@ -99,7 +86,6 @@ function captureFileInput() {
 
 async function chooseFile(input: HTMLInputElement, name: string, text: string) {
   const file = new File([text], name, { type: 'application/json' });
-  // jsdom's `File` has no `text()`, which is the only read the hook performs.
   Object.defineProperty(file, 'text', { value: async () => text, configurable: true });
   Object.defineProperty(input, 'files', { value: [file], configurable: true });
   const event = new Event('change');
@@ -134,9 +120,7 @@ describe('reset canvas', () => {
       result.current.handleResetCanvas();
     });
 
-    // Declining is the difference between "start over" and "lose the work".
     expect(useCanvasStore.getState().elementsById.has('a')).toBe(true);
-    // The menu closes either way, so the user is not left in a dead menu.
     expect(onActionDone).toHaveBeenCalledTimes(1);
   });
 
@@ -185,8 +169,6 @@ describe('save to file', () => {
       theme: 'dark',
       fileName: 'Q3 Board!',
     });
-    // A raw space or `!` in the name would either truncate the download or
-    // produce an extension-less file on some platforms.
     expect(io.downloadBlob).toHaveBeenCalledTimes(1);
     expect((io.downloadBlob.mock.calls[0] as unknown as [Blob, string])[1]).toBe('q3-board-.dripl');
     expect(onActionDone).toHaveBeenCalledTimes(1);
@@ -230,14 +212,12 @@ describe('open file', () => {
       result.current.handleOpenFile();
     });
     expect(inputs[0]!.accept).toBe('.dripl,application/json');
-    // Opening is a menu action: the menu closes before the file is read.
     expect(onActionDone).toHaveBeenCalledTimes(1);
 
     await chooseFile(inputs[0]!, 'Roadmap.dripl', JSON.stringify(document_));
 
     const state = useCanvasStore.getState();
     expect(Array.from(state.elementsById.keys())).toEqual(['imported']);
-    // The old selection pointed at an element that no longer exists.
     expect(state.selectedIds.size).toBe(0);
     expect(state.zoom).toBe(3);
     expect(state.panX).toBe(11);
@@ -246,7 +226,6 @@ describe('open file', () => {
     expect(state.gridSize).toBe(32);
     expect(state.canvasBackground).toBe('#abcdef');
     expect(state.theme).toBe('dark');
-    // The file id is preserved and the extension stripped from the name.
     expect(state.fileId).toBe('file-7');
     expect(state.fileName).toBe('Roadmap');
   });
@@ -262,8 +241,6 @@ describe('open file', () => {
     });
     await chooseFile(inputs[0]!, 'partial.dripl', '{}');
 
-    // Loading a salvaged scene as if it were whole would silently delete the
-    // elements the parser dropped.
     expect(useCanvasStore.getState().elementsById.has('old')).toBe(true);
     expect(useCanvasStore.getState().zoom).toBe(1);
     expect(alertSpy).toHaveBeenCalledTimes(1);
@@ -321,8 +298,6 @@ describe('quick png export', () => {
     const [format, elements, options] = io.exportCanvas.mock.calls[0]!;
     expect(format).toBe('png');
     expect((elements as DriplElement[]).map(el => el.id)).toEqual(['a']);
-    // Quick export reuses the modal's raster options, so the background and
-    // theme here match what the modal would produce.
     expect(options).toEqual({
       scale: 2,
       background: '#202024',
@@ -343,8 +318,6 @@ describe('quick png export', () => {
       await result.current.handleExportImage();
     });
 
-    // A transparent PNG pasted into a document renders as nothing at all, and
-    // white would not match the paper canvas the user was looking at.
     expect(io.exportCanvas.mock.calls[0]![2]).toMatchObject({
       background: '#F0EDE6',
       theme: 'light',
@@ -378,7 +351,6 @@ describe('quick png export', () => {
 
     expect(io.downloadBlob).not.toHaveBeenCalled();
     expect(alertSpy).toHaveBeenCalledWith('Failed to export PNG image.');
-    // The `finally` is what keeps a thrown export from wedging the menu open.
     expect(onActionDone).toHaveBeenCalledTimes(1);
   });
 });

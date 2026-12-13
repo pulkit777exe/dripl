@@ -1,17 +1,3 @@
-/**
- * `shutdown()` — the last chance to persist.
- *
- * Every in-memory `RoomState` in this process dies when it exits, so the
- * shutdown sequence is the difference between "a user lost their last two
- * seconds of edits" and "a user lost their session". Nothing else in the suite
- * reaches it: it is wired to `SIGINT`/`SIGTERM` only, and both the module
- * import and the socket-level suites call `stopForTests()` instead.
- *
- * The property that matters is the *order*: save first, release the lease
- * second. Releasing first lets a peer acquire the room and reload it from
- * Postgres — a scene that does not contain this process's last edits — while
- * this process is still writing.
- */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
@@ -94,10 +80,6 @@ describe('shutdown', () => {
         shareExpiresAt: null,
       };
     });
-    // The room loads from a real row, so it carries the record identity and the
-    // `updatedAt` fence a save needs. Every write then fails — the fence is lost
-    // and the merge retry loses again — which is the case that must not be
-    // reported as a clean shutdown.
     dbMock.file.findUnique.mockResolvedValue({
       content: JSON.stringify({ elements: [] }),
       updatedAt: new Date('2026-01-01T00:00:00.000Z'),
@@ -105,9 +87,6 @@ describe('shutdown', () => {
     dbMock.canvasRoom.findUnique.mockResolvedValue(null);
     dbMock.file.updateManyAndReturn.mockResolvedValue([]);
 
-    // `process.exit` is the last statement of `shutdown()`; replacing it lets
-    // the sequence run to completion and be observed instead of killing the
-    // test worker.
     exit = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
   }, 30_000);
 
@@ -117,9 +96,6 @@ describe('shutdown', () => {
     vi.clearAllMocks();
   });
 
-  // One test, and it is the only one: `shutdown()` sets `shuttingDown` for the
-  // life of the module and a second import after `vi.resetModules()` would
-  // leave two `SIGTERM` listeners racing over one process.
   it('attempts the final save before releasing the lease, and exits non-zero when it fails', async () => {
     const client = new WebSocket(`ws://127.0.0.1:${port}/?ticket=shutdown-owner`, {
       headers: { Origin: 'http://localhost:3000' },
@@ -135,8 +111,6 @@ describe('shutdown', () => {
     client.send(JSON.stringify({ type: 'join', roomId: 'shutdown-room', displayName: 'A' }));
     await sync;
 
-    // An edit that has not reached the database: the debounce is 2s and the
-    // shutdown happens first.
     const applied = new Promise<void>(resolve => {
       client.on('message', raw => {
         if ((JSON.parse(raw.toString()) as { type?: string }).type === 'pong') resolve();
@@ -164,8 +138,6 @@ describe('shutdown', () => {
     dbMock.canvasRoom.updateManyAndReturn.mockClear();
 
     const closed = new Promise<number>(resolve => client.once('close', resolve));
-    // Not a real signal: `process.on('SIGTERM', ...)` is invoked directly, which
-    // is the same listener a supervisor would reach.
     process.emit('SIGTERM');
 
     await vi.waitFor(() => {
@@ -173,8 +145,6 @@ describe('shutdown', () => {
     });
     expect(await closed).toBe(1001);
 
-    // The room was written to before the lease went back: a peer that takes the
-    // room over immediately must find this process's last edit already there.
     expect(dbMock.file.updateManyAndReturn).toHaveBeenCalled();
     const writeOrder = vi.mocked(dbMock.file.updateManyAndReturn).mock.invocationCallOrder[0] ?? 0;
     const releaseOrder =
@@ -184,8 +154,6 @@ describe('shutdown', () => {
       'dripl:room-owner:shutdown-room',
       expect.any(String)
     );
-    // A save that failed is not a clean exit: the supervisor has to see a
-    // non-zero code, or the loss is invisible.
     expect(exit).toHaveBeenCalledWith(1);
     expect(dbMock.$disconnect).toHaveBeenCalled();
   });

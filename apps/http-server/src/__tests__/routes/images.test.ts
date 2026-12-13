@@ -8,16 +8,6 @@ import { join } from 'node:path';
 import { signToken } from '@dripl/utils/auth';
 import type { StructuredLogger } from '@dripl/utils/logger';
 
-// `authMiddleware` resolves the token's stored generation through `@dripl/db`,
-// and the upload/revocation paths use the image ownership row. Stubbing both
-// keeps the routes from depending on a live PostgreSQL. `fakeRevocation`
-// supplies the production resolution itself, so this suite is not running its
-// own version arithmetic. `vi.hoisted` rather than a plain `vi.fn`, because
-// both `vi.mock` factories and the suite's `beforeEach` (which calls
-// `vi.restoreAllMocks()`) are hoisted above ordinary top-level bindings. The
-// alternative -- re-asserting the resolved value in every `beforeEach` -- is how
-// `clearAllMocks` silently turns a version check into a 401 three assertions
-// later.
 const { userFind, imageCreate, imageFindFirst, imageDeleteMany } = vi.hoisted(() => ({
   userFind: vi.fn(async () => ({ tokenVersion: 0 })),
   imageCreate: vi.fn(async () => ({})),
@@ -40,18 +30,8 @@ vi.mock('@dripl/db', async () => {
 
 const PNG_BYTES = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 0]);
 
-// Signed lazily inside each test, after `JWT_SECRET` is stubbed: a token
-// minted at module load would be signed with whatever secret the runner had,
-// and every authenticated case would answer 401.
 const auth = (): string => `Bearer ${signToken('user-1', 0)}`;
 
-/**
- * The three pre-existing tests below are the route's original contract, kept
- * byte-for-byte: same assertions, same stubs, same `IMAGE_STORAGE_DIR` fixture.
- * They are the regression guard for "the default path still works", and they are
- * only meaningful because the S3 driver was added alongside them rather than
- * in place of them.
- */
 describe('image routes — filesystem driver (the default)', () => {
   let storageDir: string;
   let app: express.Application;
@@ -70,9 +50,6 @@ describe('image routes — filesystem driver (the default)', () => {
     await rm(storageDir, { recursive: true, force: true });
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    // `restoreAllMocks` also resets the hoisted stubs above, so their defaults
-    // are re-asserted here. Without the user stub every authenticated case in
-    // this file answers 401; without the image stubs the next upload fails.
     userFind.mockResolvedValue({ tokenVersion: 0 });
     imageCreate.mockReset().mockResolvedValue({});
     imageFindFirst.mockReset().mockResolvedValue(null);
@@ -308,8 +285,6 @@ describe('image routes — filesystem driver (the default)', () => {
   });
 
   it('does not create the storage directory until an image is written', async () => {
-    // `mkdtemp` already created the parent, so assert on a directory the store
-    // is pointed at rather than on the fixture itself.
     const unwritten = join(storageDir, 'images');
     vi.stubEnv('IMAGE_STORAGE_DIR', unwritten);
 
@@ -374,8 +349,6 @@ describe('image routes — filesystem driver (the default)', () => {
       .send(PNG_BYTES);
 
     expect(response.status).toBe(500);
-    // The put succeeded, so only the compensating delete can explain the empty
-    // directory. Without it the bytes would be public and unrevokable.
     expect(await readdir(storageDir)).toEqual([]);
   });
 
@@ -457,8 +430,6 @@ describe('image routes — filesystem driver (the default)', () => {
   });
 
   it('keeps the ownership row when storage deletion fails', async () => {
-    // A directory at the object path makes `unlink` fail with EISDIR, which the
-    // filesystem driver reports as an `ImageStoreError`.
     await mkdir(join(storageDir, 'abcdef12.png'));
     imageFindFirst.mockResolvedValue({ id: 'abcdef12.png' });
 
@@ -468,15 +439,10 @@ describe('image routes — filesystem driver (the default)', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.message).toBe('Failed to delete image');
-    // The row stays so the owner can retry once the store recovers.
     expect(imageDeleteMany).not.toHaveBeenCalled();
   });
 });
 
-/**
- * The same route against the S3 driver, with `globalThis.fetch` replaced by a
- * recorder. Nothing about the HTTP surface changes; only where the bytes went.
- */
 describe('image routes — S3 driver', () => {
   const ACCESS_KEY = 'AKIAIOSFODNN7EXAMPLE';
   const SECRET = 'wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY';
@@ -515,9 +481,6 @@ describe('image routes — S3 driver', () => {
     vi.stubEnv('IMAGE_S3_SECRET_ACCESS_KEY', SECRET);
     vi.stubGlobal('fetch', fetchStub);
     vi.resetModules();
-    // The logger must come from the SAME fresh module registry the route will
-    // load, otherwise the spy sits on a different instance than the one that
-    // writes the line under test.
     ({ logger } = await import('../../logger'));
     vi.spyOn(logger, 'warn').mockImplementation(() => {});
     vi.spyOn(logger, 'error').mockImplementation(() => {});
@@ -532,8 +495,6 @@ describe('image routes — S3 driver', () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
-    // Same reason as the filesystem suite: `restoreAllMocks` resets the hoisted
-    // stubs the revocation and ownership paths read through.
     userFind.mockResolvedValue({ tokenVersion: 0 });
     imageCreate.mockReset().mockResolvedValue({});
     imageFindFirst.mockReset().mockResolvedValue(null);
@@ -554,7 +515,6 @@ describe('image routes — S3 driver', () => {
     expect(uploaded.body.id).toMatch(/^[a-f0-9-]+\.png$/);
     expect(uploaded.body.url).toMatch(/\/api\/images\/[a-f0-9-]+\.png$/);
 
-    // The image went to the bucket, and to nothing else.
     expect(requests).toHaveLength(1);
     expect(requests[0]!.init.method).toBe('PUT');
     expect(requests[0]!.url).toBe(
@@ -589,9 +549,6 @@ describe('image routes — S3 driver', () => {
 
     expect(revalidated.status).toBe(304);
     expect(revalidated.text).toBe('');
-    // The origin still reads the object to know it exists; the saving is the
-    // response body, not the storage round trip. A 304 must never be guessed
-    // from the id alone after the owner has revoked the object.
     expect(requests).toHaveLength(2);
     expect(requests[1]!.init.method).toBe('GET');
   });
@@ -674,9 +631,6 @@ describe('image routes — S3 driver', () => {
       message: 'Failed to read image',
       statusCode: 500,
     });
-    // One attempt at the bucket, zero reads of the local directory. A silent
-    // fallback would answer 200 or 404 from local disk here and leave the
-    // operator with two sources of truth and no error.
     expect(requests).toHaveLength(1);
   });
 
@@ -708,8 +662,6 @@ describe('image routes — S3 driver', () => {
       call => (call[0] as { event?: string }).event === 'image_store_failure'
     );
     expect(storageFailure).toBeDefined();
-    // Serializing the whole call, not just the record: an interpolated secret
-    // in the message argument would be caught here too.
     const record = JSON.stringify(storageFailure);
     expect(record).toContain('unreachable');
     expect(record).not.toContain(SECRET);

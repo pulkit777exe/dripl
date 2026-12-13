@@ -98,8 +98,6 @@ describe('translateElements', () => {
     const after = useCanvasStore.getState();
     const movedShape = after.elementsById.get('shape');
     expect(movedShape?.x).toBe(20);
-    // The arrow stayed attached: it was recomputed (version bump) and its
-    // start endpoint re-anchored onto the moved shape's render bounds.
     const movedArrow = after.elementsById.get('arrow-1') as unknown as {
       x: number;
       points: Array<{ x: number; y: number }>;

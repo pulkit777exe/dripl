@@ -58,8 +58,6 @@ export interface LocalSceneOrigin {
   roomId: string;
   userId: string;
   ws: WebSocket;
-  /** Authz boundary. Must be called by commit for defense in depth; handlers
-   * also call it first for grep-visible authz. */
   rejectReadOnlyMutation: () => boolean;
 }
 
@@ -115,13 +113,9 @@ function commitAccepted(
     return { status: 'no-change', changed: false };
   }
 
-  // Canonical commit-effect order: mutate state has already happened in
-  // admission primitives; now make it durable-schedulable and fan it out.
   ports.markDirty(room.roomId);
   ports.scheduleSave(room.roomId);
   ports.broadcast(room, compact, origin?.userId);
-  // Fire-and-forget: dispatcher awaits handlers, so awaiting Redis would
-  // serialize room throughput behind one REST round-trip per mutation.
   void ports.publish(room.roomId, compact);
 
   return { status: 'accepted', changed: true, delta: compact };
@@ -190,7 +184,6 @@ function commitSceneUpdate(
     return rejectCapacity(origin, ports);
   }
 
-  // Dedup before admission/fence: preserves pinned retry semantics.
   if (noteClientMsgId(room, command.clientMsgId)) {
     return ackDedup(origin, ports);
   }
@@ -210,7 +203,6 @@ function commitSceneDelta(
 ): CommitReceipt {
   if (origin.rejectReadOnlyMutation()) return { status: 'read-only', changed: false };
 
-  // Dedup before admission/fence: preserves pinned retry semantics.
   if (noteClientMsgId(room, command.clientMsgId)) {
     return ackDedup(origin, ports);
   }
@@ -310,8 +302,6 @@ export function commitLocalSceneCommand(
           (command.updated?.length ?? 0) === (delta?.updated?.length ?? 0) &&
           (command.deleted?.length ?? 0) === (delta?.deleted?.length ?? 0) &&
           (command.moved?.length ?? 0) === (delta?.moved?.length ?? 0);
-        // Only the origin receives this in-memory receipt. Peers already got
-        // the accepted delta, and room durability runs on the save schedule.
         resolved.send(origin.ws, {
           type: 'scene-ack',
           clientMsgId: command.clientMsgId,
@@ -345,12 +335,6 @@ function acceptRemoteRaw(
   return true;
 }
 
-/**
- * Remote fan-in commit. Trust boundary: parses/fences untrusted Redis payloads.
- * Accepts legacy wire types for deploy/handover compatibility. Never replies to
- * a sender, never dedups clientMsgId, never publishes (message came from Redis).
- * Returns filtered accepted delta; caller broadcasts it to local users.
- */
 export function applyRemoteSceneMessage(
   room: RoomState,
   msg: Record<string, unknown>,

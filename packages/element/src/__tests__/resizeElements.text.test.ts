@@ -4,13 +4,6 @@ import type { DriplElement } from '@dripl/common';
 
 import { resizeSingleElement, resizeSingleTextElement } from '../resizeElements';
 
-/**
- * A font metric that is exactly derivable by hand: every character is
- * `fontSize * CHAR_ADVANCE` wide, and the font size is read back off `ctx.font`
- * the way a real 2D context exposes it. jsdom has no canvas backend, so the
- * measurement surface is stubbed; the arithmetic under test is the caller's, and
- * this keeps the expectations independent of any font library.
- */
 const CHAR_ADVANCE = 0.5;
 
 beforeEach(() => {
@@ -55,9 +48,6 @@ describe('side-handle text resize reports a usable height', () => {
     const result = resizeSingleTextElement(element, element, 'e', false, 60, 24);
 
     expect(result.text).toBe('aaaa\nbbbb\ncccc\ndddd');
-    // 4 lines at 20px with a 1.2 multiplier is 96 device pixels. `lineHeight`
-    // on an element is a unitless multiplier, so multiplying only by it would
-    // yield 4.8 — a box 4.8px tall that no longer contains its own glyphs.
     expect(result.height).toBeCloseTo(4 * 20 * 1.2, 9);
     expect(result.height).toBe(96);
   });
@@ -80,9 +70,6 @@ describe('side-handle text resize reports a usable height', () => {
   });
 
   it('keeps the reported height equal to the rendered line pitch', () => {
-    // The app's own text renderer lays lines out at `fontSize * 1.25`. If the
-    // resize path disagreed, the box the resize commits to and the box the
-    // renderer fills would drift apart with every wrap.
     const element = textElement({ fontSize: 16, lineHeight: 1.25 });
     const result = resizeSingleTextElement(element, element, 'e', false, 70, 24);
     const lineCount = (result.text as string).split('\n').length;
@@ -101,9 +88,6 @@ describe('side-handle text re-wrapping', () => {
   it('never loses or duplicates a word', () => {
     fc.assert(
       fc.property(
-        // Non-space words only: a whitespace-only "word" cannot survive a
-        // whitespace-normalising round trip, so including it would assert a
-        // property of the generator rather than of the wrapper.
         fc.array(
           fc
             .string({ minLength: 1, maxLength: 8, unit: 'grapheme-ascii' })
@@ -132,9 +116,6 @@ describe('side-handle text re-wrapping', () => {
   });
 
   it('will not shrink below one glyph plus its padding', () => {
-    // 'A' at 20px is 10px under this metric, so the floor is 18px. Asking for
-    // less must clamp, or the box collapses to nothing and the text is
-    // unreachable.
     const element = textElement({ fontSize: 20 });
     const result = resizeSingleTextElement(element, element, 'e', false, 2, 24);
     expect(result.width).toBe(18);
@@ -146,8 +127,6 @@ describe('side-handle text re-wrapping', () => {
   });
 
   it('wraps from the original text, not from an already-wrapped copy', () => {
-    // `text` is the wrapped form; `originalText` is the source. Wrapping the
-    // wrapped form would accumulate newlines on every gesture frame.
     const element = textElement({
       text: 'aaaa\nbbbb\ncccc\ndddd',
       originalText: 'aaaa bbbb cccc dddd',
@@ -169,8 +148,6 @@ describe('side-handle text re-wrapping', () => {
 
 describe('north and south handle text resize', () => {
   it('reports the aspect-preserving width derived from the gesture', () => {
-    // `origWidth * nextHeight / origHeight`: a 400x24 box dragged to 48 tall
-    // doubles its height, so its width must double too.
     const element = textElement({ width: 400, height: 24 });
     for (const handle of ['n', 's', 'ne', 'se', 'nw', 'sw'] as const) {
       const result = resizeSingleTextElement(element, element, handle, false, 400, 48);
@@ -197,10 +174,6 @@ describe('north and south handle text resize', () => {
   });
 
   it('picks the largest font size whose measured text still fits', () => {
-    // The search runs from 200 downwards and stops at the first size that fits,
-    // so it must be *maximal*: one step larger has to overflow. This is the
-    // exact contract of the loop, and an off-by-one in the comparison or the
-    // direction of the scan would break it without changing the clamp.
     fc.assert(
       fc.property(
         fc.double({ min: 8, max: 200, noNaN: true }),
@@ -216,8 +189,6 @@ describe('north and south handle text resize', () => {
 
           expect(chosen).toBeGreaterThanOrEqual(8);
           expect(chosen).toBeLessThanOrEqual(200);
-          // The 8px floor is returned unconditionally when nothing fits, so it
-          // is the one size allowed to overflow.
           if (chosen > 8) {
             expect(fits(chosen)).toBeLessThanOrEqual(metricsWidth);
           }
@@ -231,8 +202,6 @@ describe('north and south handle text resize', () => {
   });
 
   it('keeps the font size finite when the gesture-start box has zero height', () => {
-    // A degenerate gesture-start height makes the derived target width
-    // infinite, so the very first candidate fits. The clamp still has to hold.
     const element = textElement({ width: 400, height: 0 });
     const result = resizeSingleTextElement(element, element, 'n', false, 400, 48);
     expect(Number.isFinite(result.fontSize as number)).toBe(true);
@@ -248,7 +217,6 @@ describe('resizeSingleElement dispatch for text', () => {
     for (const handle of ['n', 's', 'e', 'w', 'ne', 'se', 'nw', 'sw'] as const) {
       const result = resizeSingleElement(60, 48, element, element, handle);
       expect(Object.keys(result).length).toBeGreaterThan(0);
-      // x and y are deliberately left to the pointer handler.
       expect(result).not.toHaveProperty('x');
       expect(result).not.toHaveProperty('y');
     }

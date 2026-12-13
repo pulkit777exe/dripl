@@ -1,6 +1,3 @@
-/**
- * Apply line dash pattern based on stroke style.
- */
 export function applyStrokeStyle(
   ctx: CanvasRenderingContext2D,
   strokeStyle: string | undefined
@@ -14,9 +11,6 @@ export function applyStrokeStyle(
   }
 }
 
-/**
- * Create a canvas (OffscreenCanvas with fallback to HTMLCanvasElement).
- */
 export function createCanvas(
   width: number,
   height: number
@@ -34,9 +28,6 @@ export function createCanvas(
   return { canvas, ctx: canvas.getContext('2d') };
 }
 
-/**
- * Compute bounding box from an array of elements.
- */
 export function computeBoundingBox(
   elements: Array<{ x: number; y: number; width: number; height: number }>
 ): { minX: number; minY: number; maxX: number; maxY: number } {
@@ -53,9 +44,6 @@ export function computeBoundingBox(
   return { minX, minY, maxX, maxY };
 }
 
-/**
- * Download a blob as a file.
- */
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

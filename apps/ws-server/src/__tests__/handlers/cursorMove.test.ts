@@ -69,9 +69,6 @@ describe('cursorMoveHandler', () => {
     const ctx = makeCtx();
     const msg = { type: 'cursor_move' as const, x: 10, y: 20, userName: 'Alice' };
 
-    // `Handler.apply` is `void | Promise<void>` because the dispatcher awaits
-    // every handler; these tests must await it too, or a rejecting handler
-    // fails the run as an unhandled rejection instead of as a test failure.
     await cursorMoveHandler.apply(msg, ctx);
 
     expect(ctx.room.cursors.get('user-1')).toEqual({ x: 10, y: 20 });

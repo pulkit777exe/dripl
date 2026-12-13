@@ -1,22 +1,3 @@
-/**
- * `applyRemoteSceneMessage` — the Redis fan-out trust boundary.
- *
- * Every other admission path in this server is reached from a socket that ran
- * `messageSchema` first. This one is not: it parses whatever arrived on the
- * `dripl:room:*` channel, from any peer instance, with no prior validation. It
- * had no test at all.
- *
- * Two properties matter beyond "it stores elements":
- *
- *   1. It applies before it forwards. `index.ts` only broadcasts a remote
- *      mutation if this returns changed, because a replica that forwards without
- *      applying keeps a stale authoritative scene and resurrects the older copy
- *      on the next join or save. Fan-out carries the filtered accepted delta.
- *   2. Capacity is decided *before* any element is stored, so an over-capacity
- *      remote batch is dropped whole rather than partially applied. A partial
- *      apply is not a recoverable state: the room is now over its cap and no
- *      local client can add anything to it until the peers' next save.
- */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const dbMock = vi.hoisted(() => ({
@@ -56,16 +37,11 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   afterEach(() => {
-    // Real debounce timers: clear them so a suite-level timer never fires
-    // against a room from a finished test.
     for (const timeout of saveTimeouts.values()) clearTimeout(timeout);
     saveTimeouts.clear();
   });
 
   it('ignores message types it does not relay and leaves the room clean', () => {
-    // Regression: an unknown or non-scene type (a cursor, a presence ping, a
-    // future protocol message) must not mark the room dirty. Marking it dirty
-    // would schedule a fenced Postgres write for a change that never happened.
     const room = getOrCreateRoom('remote-unknown');
     expect(applyRemoteSceneMessage(room, { type: 'user-join', roomId: 'remote-unknown' })).toEqual({
       changed: false,
@@ -76,9 +52,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('drops a malformed remote add rather than storing it', () => {
-    // The channel is untrusted: any instance (or anything that can reach Redis)
-    // can publish here. An unparseable element must be discarded, not stored
-    // into the authoritative copy and then persisted.
     const room = getOrCreateRoom('remote-bad');
     expect(applyRemoteSceneMessage(room, { type: 'add_element', element: { nope: true } })).toEqual({
       changed: false,
@@ -94,10 +67,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('drops a remote add that would exceed scene capacity', () => {
-    // Capacity must be enforced on this path too: this instance is the
-    // authoritative writer for the room, so a peer's over-cap delta that
-    // landed here would put the room over its cap with no local client able to
-    // add anything afterwards.
     const room = getOrCreateRoom('remote-cap');
     for (let i = 0; i < MAX_SCENE_ELEMENTS; i++) {
       room.elements.set(`full-${i}`, el(`full-${i}`) as unknown as DriplElement);
@@ -110,9 +79,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('treats a delete of an id this room never had as a no-op', () => {
-    // A peer's delete arriving after the element was already removed here. No
-    // tombstone may be written for an absent element, or the id is suppressed
-    // from legitimate re-adds for 24h for no reason.
     const room = getOrCreateRoom('remote-del-missing');
     expect(applyRemoteSceneMessage(room, { type: 'delete_element', elementId: 'ghost' })).toEqual({
       changed: false,
@@ -159,9 +125,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('applies a remote scene-update as additions, never as a replacement', () => {
-    // The non-destructive `init`/`update` contract: a snapshot from a newly
-    // connected peer may legitimately be incomplete, so ids absent from it must
-    // survive. Treating it as a replacement would erase the room.
     const room = getOrCreateRoom('remote-scene-update');
     room.elements.set('existing', el('existing', 5) as unknown as DriplElement);
     const result = applyRemoteSceneMessage(room, { type: 'scene-update', elements: [el('fresh')] });
@@ -176,9 +139,6 @@ describe('applyRemoteSceneMessage', () => {
   it('applies a stale remote delta element through the freshness fence only', () => {
     const room = getOrCreateRoom('remote-fence');
     room.elements.set('a', el('a', 7) as unknown as DriplElement);
-    // Everything in the batch loses the fence, so nothing changed: reporting
-    // `true` would broadcast the batch onward and mark the room dirty for a
-    // scene that did not move.
     expect(
       applyRemoteSceneMessage(room, {
         type: 'scene-delta',
@@ -191,9 +151,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('does not resurrect an element a peer deleted on itself', () => {
-    // The tombstone fence on the remote path: a peer's in-flight add for an id
-    // this room deleted must lose, or the delete silently un-happens on this
-    // replica and gets persisted over the winner.
     const room = getOrCreateRoom('remote-tomb');
     room.elements.set('x', el('x', 2) as unknown as DriplElement);
     deleteWithTombstone(room, 'x');
@@ -205,9 +162,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('rejects an over-capacity remote delta whole, without applying its deletes', () => {
-    // The all-or-nothing property. Applying the deletes and then refusing the
-    // adds would commit half a peer transaction: elements destroyed, the room
-    // left over capacity, and no way for a client to recover.
     const room = getOrCreateRoom('remote-delta-cap');
     for (let i = 0; i < MAX_SCENE_ELEMENTS; i++) {
       room.elements.set(`full-${i}`, el(`full-${i}`) as unknown as DriplElement);
@@ -225,8 +179,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('counts added and updated together against capacity', () => {
-    // A peer splitting a large move across `added` and `updated` must not get
-    // two independent capacity budgets.
     const room = getOrCreateRoom('remote-delta-cap-2');
     for (let i = 0; i < MAX_SCENE_ELEMENTS - 1; i++) {
       room.elements.set(`full-${i}`, el(`full-${i}`) as unknown as DriplElement);
@@ -242,8 +194,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('applies a remote delete as a versioned tombstone, not a bare map delete', () => {
-    // The delete must be versioned so a stale concurrent edit from anywhere
-    // loses instead of resurrecting the element.
     const room = getOrCreateRoom('remote-delta-del');
     room.elements.set('x', el('x', 3) as unknown as DriplElement);
     const result = applyRemoteSceneMessage(room, { type: 'scene-delta', deleted: ['x'] });
@@ -264,10 +214,6 @@ describe('applyRemoteSceneMessage', () => {
   });
 
   it('survives non-array fields where the protocol expects arrays', () => {
-    // A peer on a different revision, or a hand-published payload. Every field
-    // is checked before use, so none of these may throw out of the fan-out
-    // handler — an exception here runs from Upstash's dispatch, not from a
-    // try/catch this server controls.
     const room = getOrCreateRoom('remote-junk-fields');
     expect(applyRemoteSceneMessage(room, { type: 'scene-update', elements: 'nope' })).toEqual({
       changed: false,

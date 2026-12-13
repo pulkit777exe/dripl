@@ -59,8 +59,6 @@ describe('element bitmap dependencies', () => {
   });
 
   it('rejects the cache when a label version moved', () => {
-    // This is the case the old eager scan used to handle by walking every
-    // cached element. It must still be caught, or an arrow keeps a stale cutout.
     const scene = [rect({ labelId: 'l1' }), text('l1', 4)];
     const owner = scene[0] as DriplElement;
     const recorded = new Map([['l1', 3]]);
@@ -74,8 +72,6 @@ describe('element bitmap dependencies', () => {
   });
 
   it('rejects the cache when the owner gains a new dependency', () => {
-    // The owner now has two dependencies but the cache only recorded one, so
-    // the size check must fail before any version comparison happens.
     const owner = rect({ labelId: 'l1', boundElements: [{ id: 't2' }] as never });
     const scene = [owner, text('l1', 1), text('t2', 1)];
     const recorded = new Map([['l1', 1]]);
@@ -89,9 +85,6 @@ describe('element bitmap dependencies', () => {
   });
 
   it('is cheap for the common case: no dependencies means no map lookups', () => {
-    // The whole point of the change is that per-frame work no longer scales with
-    // the scene. An element with no label or binding must not touch the scene
-    // lookup at all, so this passes an undefined scene and must still succeed.
     const owner = rect();
     expect(dependenciesUnchangedForTest(null, owner, undefined)).toBe(true);
   });
@@ -107,17 +100,11 @@ describe('invalidateElementCache is O(1) and does not drop dependents', () => {
 
     invalidateElementCache('a');
 
-    // The old implementation walked every cached element here and deleted the
-    // bitmaps of anything referencing 'a'. 'b' references nothing, and is now
-    // left alone.
     expect(hasCachedBitmapForTest(a)).toBe(false);
     expect(hasCachedBitmapForTest(b)).toBe(true);
   });
 
   it('leaves a dependent cached, because it rebuilds itself on next draw', () => {
-    // This is the trade: the owner keeps its entry, and the lazy check is what
-    // guarantees correctness. Both halves are asserted so neither can regress
-    // silently.
     const label = text('l1', 1);
     const owner = rect({ id: 'owner', labelId: 'l1' });
     seedCacheEntryForTest(label);
@@ -126,7 +113,6 @@ describe('invalidateElementCache is O(1) and does not drop dependents', () => {
     invalidateElementCache('l1');
 
     expect(hasCachedBitmapForTest(owner)).toBe(true);
-    // Label bumped: the owner must be considered stale on its next draw.
     const bumped = text('l1', 2);
     expect(dependenciesUnchangedForTest(new Map([['l1', 1]]), owner, [owner, bumped])).toBe(false);
   });

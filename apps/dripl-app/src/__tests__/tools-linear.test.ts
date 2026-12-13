@@ -45,17 +45,6 @@ import { createTextElement, updateTextDimensions } from '@/utils/tools/text';
 import { getDefaultFontFamily } from '@/utils/fontPreferences';
 import { baseProps } from './helpers/elements';
 
-/**
- * `utils/tools/shared.ts` is the point-array algebra every point-based tool is
- * built on, and `line.ts` / `arrow.ts` / `freedraw.ts` are the three tools that
- * store points in element-local coordinates.
- *
- * The invariant that ties them together is the local/world round trip: an
- * element stores `points` relative to `(x, y)`, and `getPathPoints` in the
- * renderer adds `(x, y)` back. If these two ever disagree, every arrow and every
- * freehand stroke on the canvas is drawn in the wrong place.
- */
-
 const coord = fc.integer({ min: -5_000_000, max: 5_000_000 }).map(n => n / 1000);
 const pointArb = fc.record({ x: coord, y: coord });
 const pointList = fc.array(pointArb, { minLength: 1, maxLength: 12 });
@@ -80,7 +69,6 @@ describe('getBoundingBox', () => {
   });
 
   it('returns an all-degenerate box for an empty list', () => {
-    // Not an error, but the reason every caller guards on length first.
     expect(getBoundingBox([])).toEqual({
       minX: Infinity,
       minY: Infinity,
@@ -150,8 +138,6 @@ describe('toRelativePoints', () => {
         const box = getBoundingBox(points);
         const relative = toRelativePoints(points);
         relative.forEach((p, i) => {
-          // Subtracting and adding a coordinate is not exactly the identity in
-          // IEEE-754, so this is a tolerance check, not an equality check.
           expect(p.x + box.minX).toBeCloseTo(points[i]!.x, 8);
           expect(p.y + box.minY).toBeCloseTo(points[i]!.y, 8);
         });
@@ -187,11 +173,6 @@ describe('addPoint', () => {
   });
 
   it("stores the caller's point object by reference, not a copy", () => {
-    // `[...state.points, point]` copies the ARRAY but not the point. Every tool
-    // builds a fresh object per pointer event, so nothing is corrupted today,
-    // but a caller that mutates a point after adding it would see the change
-    // reach back into its own object. Pinned as current behaviour; note the
-    // contrast with `getPathPoints`, which does clone.
     const appended = { x: 1, y: 1 };
     const next = addPoint(appended, stateWith([]));
     expect(next.points[0]).toBe(appended);
@@ -217,8 +198,6 @@ describe('insertPointAt', () => {
   });
 
   it('appends for a negative index, because splice counts from the end', () => {
-    // splice(-1, 0, p) puts p before the last element, so this is splice
-    // semantics, not clamping. Pinned so a change is noticed.
     expect(
       insertPointAt(
         -1,
@@ -289,10 +268,6 @@ describe('removePoint', () => {
         fc.nat(),
         (points, index, floor) => {
           const next = removePoint(index, stateWith(points), floor);
-          // The guard is `length <= minPoints`, so a list that STARTS at or below
-          // the floor is returned untouched rather than grown to reach it.
-          // Above the floor, an out-of-range splice removes nothing and an
-          // in-range one removes exactly one, so either length is correct.
           if (points.length <= floor) expect(next.points.length).toBe(points.length);
           else expect([points.length, points.length - 1]).toContain(next.points.length);
         }
@@ -321,9 +296,6 @@ describe('updatePoint', () => {
   });
 
   it('grows a sparse array for an out-of-range index rather than clamping', () => {
-    // `newPoints[5] = p` on a 2-element array leaves holes at 2..4. Callers
-    // must not do this; `getPathPoints` filters holes out, so the visible effect
-    // is a silently dropped point. Pinned as current behaviour.
     const next = updatePoint(
       3,
       { x: 9, y: 9 },
@@ -334,7 +306,6 @@ describe('updatePoint', () => {
     );
     expect(next.points).toHaveLength(4);
     expect(next.points[3]).toEqual({ x: 9, y: 9 });
-    // Indices 0, 1 and 3 exist; index 2 is a hole.
     expect(0 in next.points).toBe(true);
     expect(1 in next.points).toBe(true);
     expect(2 in next.points).toBe(false);
@@ -366,7 +337,6 @@ describe('snapPointToElements', () => {
   });
 
   it('snaps to an edge midpoint inside the threshold', () => {
-    // Left-edge midpoint of a 0,0 100x100 box is (0, 50).
     expect(snapPointToElements({ x: 3, y: 52 }, [box('a', 0, 0)])).toEqual({ x: 0, y: 50 });
   });
 
@@ -377,28 +347,18 @@ describe('snapPointToElements', () => {
   it('picks the NEAREST candidate across elements, not the first one found', () => {
     const near = box('near', 0, 0);
     const far = box('far', 40, 0, 100, 100);
-    // (2, 0) is 2 from near's top-left corner (0,0) and 38 from far's (40,0).
     expect(snapPointToElements({ x: 2, y: 0 }, [far, near])).toEqual({ x: 0, y: 0 });
   });
 
   it('breaks an exact tie towards whichever candidate is scanned first', () => {
-    // The comparison is `distance < minDistance`, so the first candidate to set
-    // the minimum wins and an equal-distance later candidate is rejected. Both
-    // of these are edges of the SAME element, so scan order decides.
-    // Two overlapping boxes: left spans x 0..100, right x 90..190. Their
-    // facing edge midpoints are (100,50) and (90,50), each 5 from a probe at
-    // (95,50) and both inside the default 10px threshold.
     const left = box('left', 0, 0, 100, 100);
     const right = box('right', 90, 0, 100, 100);
     const probe = { x: 95, y: 50 };
-    // `distance < minDistance` is strict, so the candidate that set the minimum
-    // keeps it and the equal-distance one is rejected.
     expect(snapPointToElements(probe, [left, right])).toEqual({ x: 100, y: 50 });
     expect(snapPointToElements(probe, [right, left])).toEqual({ x: 90, y: 50 });
   });
 
   it('respects the threshold, exclusive', () => {
-    // Distance exactly 10 is not < 10.
     expect(snapPointToElements({ x: 10, y: 50 }, [box('a', 0, 0)], undefined, 10)).toEqual({
       x: 10,
       y: 50,
@@ -589,10 +549,6 @@ describe('createLineElement', () => {
   });
 
   it('produces an element the schema REJECTS for a single-point line', () => {
-    // `LineElementSchema` requires `points.min(2)`, but the tool only guards
-    // `length === 0`. Reported as a latent gap, not fixed: the live path seeds
-    // two identical points (`createToolState`), so a one-point line is
-    // unreachable from the UI.
     const element = createLineElement(lineState([{ x: 1, y: 2 }]), baseProps('l') as never);
     expect(element.points).toHaveLength(1);
     expect(DriplElementSchema.safeParse(element).success).toBe(false);
@@ -634,15 +590,6 @@ describe('line state helpers', () => {
   });
 });
 
-/**
- * The per-tool snap wrappers.
- *
- * These have no production callers — the live snapping is `snapPointToGrid` in
- * `hooks/canvas/useCanvasCoordinates.ts` — so they are dead exports rather than
- * live behaviour. They are pinned here only so that their defaults are recorded:
- * the arrow wrapper always uses the 10px default, and the line wrapper exposes
- * it.
- */
 describe('snap wrappers', () => {
   const target = {
     id: 'a',
@@ -655,7 +602,6 @@ describe('snap wrappers', () => {
 
   it('snapLineToElement uses the 10px default threshold', () => {
     expect(snapLineToElement({ x: 5, y: 52 }, [target])).toEqual({ x: 0, y: 50 });
-    // 11px away is outside the default.
     expect(snapLineToElement({ x: 11, y: 50 }, [target])).toEqual({ x: 11, y: 50 });
   });
 
@@ -803,7 +749,6 @@ describe('createArrowElement', () => {
     expect(label!.containerId).toBe(arrow.id);
     expect(label!.text).toBe('yes');
     expect(label!.originalText).toBe('yes');
-    // bbox centre is (50, 20); the label is offset by (-25, -10) and 100x24.
     expect([label!.x, label!.y, label!.width, label!.height]).toEqual([25, 10, 100, 24]);
     expect(label!.fontSize).toBe(14);
     expect(label!.fontFamily).toBe(getDefaultFontFamily());
@@ -1062,9 +1007,6 @@ describe('createFreedrawElement', () => {
   });
 
   it('keeps pressures aligned with kept points when interior points are dropped', () => {
-    // Three points on one straight horizontal line: the middle one is within
-    // the 0.85px simplification threshold, so it is discarded — and its
-    // pressure must go with it, or the renderer discards real pen data.
     const element = createFreedrawElement(
       drawState(
         [
@@ -1081,8 +1023,6 @@ describe('createFreedrawElement', () => {
   });
 
   it('drops near-collinear interior points but always keeps the first and last', () => {
-    // Three points on one straight horizontal line: the middle one is within
-    // the 0.85px simplification threshold, so it is discarded.
     const element = createFreedrawElement(
       drawState([
         { x: 0, y: 0 },
@@ -1132,9 +1072,6 @@ describe('createFreedrawElement', () => {
       baseProps('f') as never
     );
     expect([element.x, element.y, element.width, element.height]).toEqual([5, 5, 0, 0]);
-    // All three survive: with prev == next the chord length is 0, the
-    // simplification branch keeps the point unconditionally, and the first and
-    // last are always kept.
     expect(element.points).toHaveLength(3);
   });
 
@@ -1154,9 +1091,6 @@ describe('createFreedrawElement', () => {
       drawState(points, { pressureValues: [0.1, 0.2, 0.3] }),
       baseProps('f') as never
     );
-    // The collinear middle point is simplified away, and its pressure goes
-    // with it — keeping all three would misalign the arrays and make the
-    // renderer discard real pen data.
     expect(element.points).toHaveLength(2);
     expect(element.pressureValues).toEqual([0.1, 0.3]);
   });
@@ -1211,8 +1145,6 @@ describe('createFreedrawElement', () => {
   });
 
   it('keeps the bbox consistent with the stored relative points, whatever it simplified away', () => {
-    // `optimizePoints` can discard an interior extreme, so this is the invariant
-    // that actually matters: the box describes the points that survived.
     fc.assert(
       fc.property(pointList, points => {
         const element = createFreedrawElement(drawState(points), baseProps('f') as never);
@@ -1321,9 +1253,7 @@ describe('createTextElement', () => {
   });
 
   it('estimates the width as 0.6em per character with a 100px floor', () => {
-    // 5 chars * 16 * 0.6 = 48, below the floor.
     expect(createTextElement(state('Hello'), baseProps('t') as never).width).toBe(100);
-    // 200 chars * 16 * 0.6 = 1920, above the floor.
     expect(createTextElement(state('x'.repeat(200)), baseProps('t') as never).width).toBe(1920);
   });
 
@@ -1334,7 +1264,6 @@ describe('createTextElement', () => {
 
   it('sizes multi-line text by the longest line and the line count', () => {
     const element = createTextElement(state('a\nbb\nccc', 16), baseProps('t') as never);
-    // Longest line 3 chars * 16 * 0.6 = 28.8, below the floor; 3 lines * 20.
     expect(element.width).toBe(100);
     expect(element.height).toBe(60);
     const wide = createTextElement(state(`${'x'.repeat(200)}\nshort`, 16), baseProps('t') as never);
@@ -1349,8 +1278,6 @@ describe('createTextElement', () => {
   });
 
   it('produces a schema-valid element', () => {
-    // `TextElementSchema.fontSize` is `min(1)`, so font size 0 is outside the
-    // schema even though the tool happily computes a zero height from it.
     fc.assert(
       fc.property(fc.string(), fc.integer({ min: 1, max: 200 }), (text, size) => {
         const element = createTextElement(state(text, size), baseProps('t') as never);
@@ -1384,7 +1311,6 @@ describe('updateTextDimensions', () => {
     }) as TextElement;
 
   it('re-estimates with the same formula when no canvas is supplied', () => {
-    // 20 chars * 16 * 0.6 = 192, above the 100px floor.
     const next = updateTextDimensions(element(), 'x'.repeat(20));
     expect(next.width).toBe(192);
     expect(next.height).toBe(20);

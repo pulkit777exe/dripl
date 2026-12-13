@@ -3,11 +3,6 @@ import fc from 'fast-check';
 
 import { createImageCache } from '../image-cache';
 
-/**
- * jsdom provides `Image` but never resolves it. Every test drives the real
- * lifecycle explicitly so the cache's own branching — load, error, timeout —
- * is exercised rather than stubbed out from underneath it.
- */
 class ControlledImage {
   static instances: ControlledImage[] = [];
 
@@ -53,20 +48,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Resolve a `load()` whose image is already in flight. */
 async function settle(times = 1): Promise<void> {
   await vi.advanceTimersByTimeAsync(times);
 }
 
-/** Let every queued microtask (the `await promise` inside `load`) drain. */
 async function drain(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await Promise.resolve();
 }
 
 describe('image cache size ceiling', () => {
   it('defaults to a bound of 100 entries', () => {
-    // The bound is the whole reason this class exists as written: unbounded
-    // decoded bitmaps on a canvas with thousands of pasted images is a tab-killer.
     expect(createImageCache().getStats().maxSize).toBe(100);
   });
 
@@ -98,7 +89,6 @@ describe('image cache size ceiling', () => {
       await pending;
     }
 
-    // Touch 'a' so 'b' becomes the oldest.
     expect(cache.get('a.png')).toBeDefined();
 
     const pending = cache.load('d.png');
@@ -138,10 +128,6 @@ describe('image cache load lifecycle', () => {
   });
 
   it('caches a failed load so the render path stops retrying', async () => {
-    // `drawImageElement` distinguishes "failed" (draw the error tint, stop) from
-    // "pending" (draw the placeholder, kick off a load). Only a cached entry
-    // carries that distinction across frames, so an uncached failure is
-    // re-requested on every single frame.
     const cache = createImageCache();
     const pending = cache.load('bad.png');
     ControlledImage.instances.at(-1)?.fail();
@@ -152,16 +138,10 @@ describe('image cache load lifecycle', () => {
     expect(cache.has('bad.png')).toBe(true);
     expect(cache.isError('bad.png')).toBe(true);
 
-    // The render path polls with `get`, so a cached failure is what stops it.
     expect(cache.get('bad.png')).toBe(cached);
   });
 
   it('caches a timed-out load instead of leaving it pending forever', async () => {
-    // A source that fires neither onload nor onerror is the hang case. If the
-    // timeout result were dropped rather than cached, `get()` would keep
-    // returning undefined and `drawImageElement` would re-issue `load()` on
-    // every frame — a new `Image` and a new timer per frame, per element, for a
-    // request that is never going to succeed.
     const cache = createImageCache({ preloadTimeout: 5000 });
     const pending = cache.load('hung.png');
     await settle(5001);
@@ -172,10 +152,6 @@ describe('image cache load lifecycle', () => {
     expect(cache.has('hung.png')).toBe(true);
     expect(cache.isError('hung.png')).toBe(true);
 
-    // The render path polls with `get`, and a cached terminal result is what
-    // makes it stop issuing new requests. (An explicit `load()` still retries,
-    // exactly as it does for an `onerror` failure; the no-retry guarantee belongs
-    // to the poll, not to `load`.)
     expect(cache.get('hung.png')).toBe(cached);
     expect(ControlledImage.instances).toHaveLength(1);
   });
@@ -219,9 +195,6 @@ describe('image cache load lifecycle', () => {
   });
 
   it('re-requests a failed source when load is called explicitly', async () => {
-    // Distinct from the render path above: an explicit `load()` on a source
-    // whose entry records a failure starts a fresh attempt, so a transient
-    // network blip is recoverable without a page reload.
     const cache = createImageCache();
     const first = cache.load('retry.png');
     ControlledImage.instances.at(-1)?.fail();
@@ -235,8 +208,6 @@ describe('image cache load lifecycle', () => {
   });
 
   it('does not leave the in-flight bookkeeping behind after settling', async () => {
-    // A leaked in-flight entry would make every later load of that source
-    // return the first promise forever, even after `clear()`.
     const cache = createImageCache();
     const first = cache.load('leak.png');
     ControlledImage.instances.at(-1)?.succeed();
@@ -292,9 +263,6 @@ describe('image cache maintenance', () => {
   });
 
   it('remove drops the entry from both the cache and the eviction order', async () => {
-    // If the access-order entry survived, eviction would later try to delete a
-    // key with no cache entry and its loop condition (`accessOrder.size > 0`)
-    // could spin without bound.
     const cache = createImageCache({ maxSize: 2 });
     for (const src of ['s1.png', 's2.png']) {
       const pending = cache.load(src);
@@ -335,8 +303,6 @@ describe('image cache maintenance', () => {
     expect(cache.has('c1.png')).toBe(false);
     expect(cache.get('c1.png')).toBeUndefined();
 
-    // The in-flight map is cleared too, so a later load is a real request and
-    // not the promise of one that has already resolved.
     const second = cache.load('c2.png');
     expect(ControlledImage.instances).toHaveLength(2);
     ControlledImage.instances[1]?.succeed();

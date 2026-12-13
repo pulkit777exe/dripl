@@ -13,25 +13,10 @@ import {
 
 export { rotatePoint } from './geometry';
 
-/**
- * Threshold for determining if the first and last points of a path form a loop.
- * Points within this distance are considered the same point.
- */
 const LINE_CONFIRM_THRESHOLD = 10;
 
-/**
- * Extra pixels beyond half the stroke width that still count as "on" a path
- * element. Shared by `isPointInElement` and `isPointOnElementOutline` so the
- * tolerance and the bounds pre-filter cannot drift apart.
- */
 const PATH_HIT_SLACK = 2;
 
-/**
- * Nominal freedraw outline half-width. A freedraw stroke renders as a filled
- * perfect-freehand outline of width `strokeWidth * 4.25`, so its ink extends
- * ~2.1x further from the centerline than `strokeWidth / 2`. Every bounds and
- * tolerance computation for freedraw must use this, not the stroke width.
- */
 export const FREEDRAW_SIZE_FACTOR = 4.25;
 
 export function freedrawOutlineHalfWidth(strokeWidth?: number): number {
@@ -39,31 +24,15 @@ export function freedrawOutlineHalfWidth(strokeWidth?: number): number {
   return (w * FREEDRAW_SIZE_FACTOR) / 2;
 }
 
-/**
- * Arrowhead length from the stroke width. Single home for the constant the
- * renderer (`@dripl/element` rough-renderer) and all bounds math share, so a
- * head can never outgrow the box computed for it.
- */
 export function arrowHeadLength(strokeWidth?: number): number {
   return 10 + (strokeWidth || 2) * 2;
 }
 
-/**
- * Hit tolerance for a path element: outline half-width for freedraw,
- * stroke half-width otherwise, plus the caller's extra slack.
- */
 export function pathHitTolerance(element: DriplElement, extra: number): number {
   if (element.type === 'freedraw') return freedrawOutlineHalfWidth(element.strokeWidth) + extra;
   return (element.strokeWidth || 0) / 2 + extra;
 }
 
-/**
- * Checks if a background color is considered transparent (i.e., not a visible
- * fill). Matches Excalidraw's `isTransparent`, which parses alpha rather than
- * comparing against a list of spellings: `#ff00`, `#fff00000`,
- * `rgba(0 0 0 / 0)`, `hsla(0 0% 0% / 0)` and `transparent` all mean no fill.
- * Missing/empty colors are transparent because they predate the field.
- */
 function isTransparent(color?: string): boolean {
   if (!color) return true;
   const normalized = color.trim().toLowerCase();
@@ -90,16 +59,6 @@ function isTransparent(color?: string): boolean {
   return Number.isFinite(parsed) && parsed === 0;
 }
 
-/**
- * Determines whether clicking *inside* the element's fill area counts as a hit.
- * Returns false for shapes that should only be hittable on their stroke/outline.
- *
- * Fill-area hit-testing rules:
- * - Arrow: never (stroke only)
- * - Line/Freedraw: only if closed loop AND has non-transparent fill
- * - Rectangle/Diamond/Ellipse/Frame: only if has non-transparent bg or bound text
- * - Text/Image/Ifame: always true
- */
 export function shouldTestInside(element: DriplElement): boolean {
   if (element.type === 'arrow') {
     return false;
@@ -123,10 +82,6 @@ export function shouldTestInside(element: DriplElement): boolean {
   return isDraggableFromInside || isImage;
 }
 
-/**
- * Checks if a freedraw or line element's points form a closed loop.
- * Uses LINE_CONFIRM_THRESHOLD to determine if endpoints are close enough.
- */
 export function isPathALoop(element: FreeDrawElement | LinearElement): boolean {
   const pts = element.points || [];
   if (pts.length < 3) return false;
@@ -160,16 +115,8 @@ interface BoundsCacheEntry {
   points: readonly Point[] | undefined;
 }
 
-// Element updates create new objects and point arrays; the signature check
-// keeps the cache correct for legacy elements that do not carry a version.
 const boundsCache = new WeakMap<DriplElement, BoundsCacheEntry>();
 
-/**
- * Padding from the centerline/box to the true ink extent. Freedraw needs its
- * outline half-width and arrows need head length — `strokeWidth / 2` alone
- * understates both, which showed up as culled arrowheads at viewport edges,
- * marquee misses on tips, and clipped thick strokes in export bounds.
- */
 export function pathBoundsPadding(element: DriplElement): number {
   if (element.type === 'freedraw') return freedrawOutlineHalfWidth(element.strokeWidth);
   if (element.type === 'arrow') {
@@ -263,11 +210,6 @@ export function getElementBounds(element: DriplElement): Bounds {
 
 export const isPointInElement = (point: Point, element: DriplElement): boolean => {
   const bounds = getElementBounds(element);
-  // Path elements are tested against the centreline with a tolerance of
-  // strokeWidth/2 + 2, which is wider than the stroke padding baked into
-  // getElementBounds. Reject on the bounds box inflated by that slack, so the
-  // declared tolerance is actually reachable instead of being clipped away by
-  // this cheap pre-filter. Shape elements need no slack: their tests are exact.
   const isPath = element.type === 'freedraw' || element.type === 'arrow' || element.type === 'line';
   const slack = isPath ? PATH_HIT_SLACK : 0;
   if (
@@ -440,8 +382,6 @@ export const elementIntersectsSegment = (
         start: worldPts[i]!,
         end: worldPts[i + 1]!,
       };
-      // A proper crossing has distance 0 but every endpoint-to-segment
-      // distance is positive, so the crossing has to be tested first.
       if (segmentsIntersect(segment, pathSeg)) return true;
       const d1 = distanceToSegment(segment.start, pathSeg);
       const d2 = distanceToSegment(segment.end, pathSeg);
@@ -464,12 +404,6 @@ export const elementIntersectsSegment = (
   return false;
 };
 
-/**
- * The polygon a rectangle-like, diamond, or ellipse element draws. Unlike
- * `segmentIntersectsPolygon`, callers of the outline-only helper below do not
- * want a segment that merely sits inside the polygon to count: for an unfilled
- * shape the interior is not a hit target.
- */
 function elementOutlinePolygon(element: DriplElement): Point[] | null {
   if (
     element.type === 'rectangle' ||
@@ -529,7 +463,6 @@ function segmentCrossesPolygonOutline(segment: LineSegment, polygon: Point[]): b
   return false;
 }
 
-/** Whether a segment touches the drawn outline of an element, ignoring fill. */
 function outlineIntersectsSegment(element: DriplElement, segment: LineSegment): boolean {
   const polygon = elementOutlinePolygon(element);
   if (polygon) return segmentCrossesPolygonOutline(segment, polygon);
@@ -552,16 +485,6 @@ function outlineIntersectsSegment(element: DriplElement, segment: LineSegment): 
   return false;
 }
 
-/**
- * Marquee hit test with Excalidraw's fill semantics.
- *
- * Bounds intersection alone is not enough: a marquee drawn entirely inside an
- * unfilled rectangle sits in the rectangle's bounding box but touches no ink.
- * The outline is the hit target for those elements, while filled shapes,
- * text, images, frames and embeds are selectable through their interior. A
- * marquee that contains the whole element is always a hit, because it encloses
- * the outline even when the interior is hollow.
- */
 export function elementIntersectsRect(element: DriplElement, rect: Bounds): boolean {
   const bounds = getElementBounds(element);
   const rectMaxX = rect.x + rect.width;
@@ -625,8 +548,6 @@ export function elementIntersectsRect(element: DriplElement, rect: Bounds): bool
     if (outlineIntersectsSegment(element, edge)) return true;
   }
 
-  // A path segment can lie wholly inside the marquee without crossing an
-  // edge; a vertex inside is then the only evidence of the hit.
   if (element.type === 'freedraw' || element.type === 'arrow' || element.type === 'line') {
     const worldPts = ((element as FreeDrawElement | LinearElement).points || []).map(p =>
       elementLocalPointToWorld(element, p)
@@ -659,9 +580,6 @@ export const getFreedrawOutline = (element: FreeDrawElement): Point[] => {
   return world.map(p => rotatePoint(p, cx, cy, angle));
 };
 
-/**
- * Distance from a point to the nearest edge of an element's bounding box.
- */
 export const getDistanceToBounds = (point: Point, element: DriplElement): number => {
   const bounds = getElementBounds(element);
   const nearestX = Math.max(bounds.x, Math.min(point.x, bounds.x + bounds.width));
@@ -671,9 +589,6 @@ export const getDistanceToBounds = (point: Point, element: DriplElement): number
   return Math.sqrt(dx * dx + dy * dy);
 };
 
-/**
- * Whether a point is within tolerance of an element (inside or near its bounds).
- */
 export const isPointNearElement = (
   point: Point,
   element: DriplElement,
@@ -683,11 +598,6 @@ export const isPointNearElement = (
   return getDistanceToBounds(point, element) <= tolerance;
 };
 
-/**
- * Tests if a point is within tolerance of the element's stroke/outline path.
- * Does NOT test the interior — only the drawn stroke.
- * Used for unfilled shapes where only the border should be hittable.
- */
 export function isPointOnElementOutline(
   point: Point,
   element: DriplElement,
@@ -697,7 +607,6 @@ export function isPointOnElementOutline(
   const cx = element.x + element.width / 2;
   const cy = element.y + element.height / 2;
 
-  // Counter-rotate the test point to work in element-local coordinates
   const local = angle ? inverseRotatePoint(point, cx, cy, angle) : point;
 
   if (
@@ -706,7 +615,6 @@ export function isPointOnElementOutline(
     element.type === 'image' ||
     element.type === 'frame'
   ) {
-    // Test distance to each of the 4 sides
     const x1 = element.x;
     const y1 = element.y;
     const x2 = element.x + element.width;
@@ -727,7 +635,6 @@ export function isPointOnElementOutline(
   }
 
   if (element.type === 'diamond') {
-    // Diamond vertices at midpoints of bounding box edges
     const vertices: Point[] = [
       { x: element.x + element.width / 2, y: element.y },
       { x: element.x + element.width, y: element.y + element.height / 2 },
@@ -745,7 +652,6 @@ export function isPointOnElementOutline(
   }
 
   if (element.type === 'ellipse') {
-    // Approximate ellipse with polygon and test distance to each segment
     const rx = element.width / 2;
     const ry = element.height / 2;
     const ecx = element.x + rx;

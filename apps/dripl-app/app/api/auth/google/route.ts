@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   const cookieStore = await cookies();
   cookieStore.set('oauth_state', state, {
     httpOnly: true,
-    maxAge: 600, // 10 minutes
+    maxAge: 600,
     path: '/',
     sameSite: 'lax',
     secure: callbackUrl.protocol === 'https:',

@@ -10,8 +10,8 @@ import {
 export interface FreedrawToolState {
   points: Point[];
   isComplete: boolean;
-  pressure?: number; // 0-1, for variable width based on pressure
-  brushSize?: number; // base brush size
+  pressure?: number;
+  brushSize?: number;
   pressureValues?: number[];
 }
 
@@ -46,7 +46,6 @@ function optimizeKeptIndices(points: Point[], threshold: number = 0.85): number[
 }
 
 function calculatePressure(point: Point, points: Point[]): number {
-  // Simple pressure simulation based on speed
   if (points.length < 2) return 0.5;
 
   const prevPoint = points[points.length - 2];
@@ -56,8 +55,7 @@ function calculatePressure(point: Point, points: Point[]): number {
   const dy = point.y - prevPoint.y;
   const distance = Math.sqrt(dx * dx + dy * dy);
 
-  // Pressure decreases with speed
-  const speed = distance / 16; // assuming 60fps
+  const speed = distance / 16;
   const pressure = Math.max(0.3, Math.min(1, 1 - speed * 0.3));
 
   return pressure;
@@ -74,10 +72,6 @@ export function createFreedrawElement(
     throw new Error('Freedraw must have at least one point');
   }
 
-  // Carry (point, pressure) tuples through the optimize filter so kept
-  // points keep their own pressures. Filtering points alone misaligned
-  // `pressureValues` with the stored points, and the renderer then discarded
-  // real stylus pressure as length-mismatched.
   const pressures =
     state.pressureValues && state.pressureValues.length === state.points.length
       ? state.pressureValues
@@ -87,10 +81,6 @@ export function createFreedrawElement(
 
   let processedPoints = state.points;
   let processedPressures = pressures;
-  // Draft previews rebuild on every frame (O(frames × samples) per stroke),
-  // so they skip the optimize pass; the commit below still simplifies. The
-  // preview box can exceed the committed box by the sub-pixel runs the
-  // simplifier would have dropped — invisible at any zoom.
   if (!options.preview && processedPoints.length > 2) {
     const kept = optimizeKeptIndices(processedPoints, 0.85);
     processedPoints = kept.map(i => processedPoints[i]!);

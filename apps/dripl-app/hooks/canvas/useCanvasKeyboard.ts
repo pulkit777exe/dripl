@@ -25,7 +25,6 @@ interface UseCanvasKeyboardOptions {
   ) => void;
   setDrawingState: (next: boolean) => void;
   cancelDrawing: () => void;
-  /** Roll back the armed gesture without committing; true when one was armed. */
   cancelActiveGesture: () => boolean;
   collectCascadeDeleteIds: (ids: Set<string>) => string[];
   copySelectedToClipboard: () => Promise<void>;
@@ -34,7 +33,6 @@ interface UseCanvasKeyboardOptions {
   fitAllToScreen: () => void;
   copyElementStyle: () => boolean;
   pasteElementStyle: () => boolean;
-  /** PR2: controller owns space-pressed state; optional for compat. */
   controller?: { setSpacePressed: (pressed: boolean) => void } | null;
 }
 
@@ -100,16 +98,11 @@ export function useCanvasKeyboard({
       const key = e.key.toLowerCase();
 
       if (e.code === 'Space') {
-        // Temporary pan rides on the flag alone — the pointer path pans while
-        // it is held without touching `activeTool`, so the toolbar never
-        // flickers and no restore is owed on release.
         if (controller) controller.setSpacePressed(true);
         else interactionRef.current.isSpacePressed = true;
         e.preventDefault();
       }
 
-      // All remaining shortcuts dispatch through the pure precedence table
-      // in lib/canvas/keybindings.ts; the hook only executes the action.
       const resolved = resolveKeybinding({
         key,
         cmdOrCtrl,
@@ -204,10 +197,6 @@ export function useCanvasKeyboard({
           return;
         }
         case 'escape': {
-          // Two-stage like Excalidraw: first Escape rolls back the armed
-          // gesture (pan/drag/resize/rotate/marquee/draw/erase/laser) without
-          // committing it; only a second Escape with nothing armed clears the
-          // selection.
           const gestureArmed = cancelActiveGesture();
           if (!gestureArmed) store.clearSelection();
           setTextInput(null);
@@ -231,9 +220,6 @@ export function useCanvasKeyboard({
 
     const handleKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
-        // The tool never changed on the way down, so release only clears the
-        // flag. The legacy tool-restore below stays as a backstop for a pan
-        // armed before this change took effect.
         if (controller) controller.setSpacePressed(false);
         else interactionRef.current.isSpacePressed = false;
         if (
@@ -247,8 +233,6 @@ export function useCanvasKeyboard({
     };
 
     window.addEventListener('keydown', handleKeyDown as EventListener);
-    // Keep key-up cleanup global so releasing Space after focus moves does not
-    // leave the temporary hand tool active.
     window.addEventListener('keyup', handleKeyUp);
     return () => {
       window.removeEventListener('keydown', handleKeyDown as EventListener);

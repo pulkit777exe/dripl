@@ -1,27 +1,3 @@
-/**
- * Two-client collaboration against a real, migrated PostgreSQL database.
- *
- * `production-integration.test.ts` proves the protocol coordinator works, but it
- * mocks `@dripl/db`, so every query it touches is a stub: nothing here has ever
- * executed the real Prisma calls that decide access and persist a scene. This
- * file closes that gap.
- *
- * What is real here: the database, the seven migrations, Prisma, the room
- * authorization queries, the optimistic-concurrency fence on save, and two real
- * WebSocket clients speaking the wire protocol.
- *
- * What is still stubbed: the ticket exchange with the HTTP server. That is a
- * separate seam covered by the HTTP suite, and stubbing it keeps this file
- * pointed at persistence and authorization. It is named in the describe block so
- * nobody mistakes this for full end-to-end coverage.
- *
- * Opt-in, because it needs a disposable migrated database:
- *
- *   docker run -d --name dripl-pg-test -e POSTGRES_PASSWORD=dripl \
- *     -e POSTGRES_USER=dripl -e POSTGRES_DB=dripl_test -p 55432:5432 postgres:latest
- *   (cd packages/db && DATABASE_URL=... pnpm exec prisma migrate deploy)
- *   RUN_WS_DB_INTEGRATION=true DATABASE_URL=... pnpm --filter ws-server test
- */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fixtureUserTicket } from './fixtureUserTicket';
 import { randomUUID } from 'node:crypto';
@@ -30,7 +6,6 @@ import { WebSocket } from 'ws';
 import type { AddressInfo } from 'node:net';
 import { db, initializeDb } from '@dripl/db';
 
-// The ticket exchange is the one seam left stubbed; see the file header.
 const validateTicket = vi.fn(async (ticket: string) => fixtureUserTicket(ticket));
 vi.mock('../auth', async importOriginal => {
   const actual = await importOriginal<typeof import('../auth')>();
@@ -42,11 +17,6 @@ const describeDb = run ? describe : describe.skip;
 
 const SAVE_DEBOUNCE_MS = 2_000;
 
-/**
- * Tests that wait for a real debounced write to PostgreSQL need longer than
- * Vitest's 5 s default. The budget covers the 2 s save debounce plus the time
- * to poll the column back.
- */
 const SLOW_TEST_TIMEOUT_MS = 20_000;
 
 type Message = Record<string, unknown>;
@@ -72,11 +42,6 @@ function nextMessage(
   });
 }
 
-/**
- * Wait for the debounced save to land by reading the column back. Polling the
- * database rather than sleeping a fixed time is what makes the persistence
- * assertions real: they observe the write, they do not assume it happened.
- */
 async function waitForStoredElement(
   fileId: string,
   elementId: string,
@@ -95,7 +60,6 @@ async function waitForStoredElement(
   }
 }
 
-/** How many times an element id appears in the stored scene. */
 async function storedElementCount(fileId: string, elementId: string): Promise<number> {
   const file = await db.file.findUnique({ where: { id: fileId }, select: { content: true } });
   const parsed = JSON.parse(file?.content ?? '{}') as { elements?: Message[] };
@@ -106,11 +70,6 @@ function rectangle(id: string, x: number, version = 1) {
   return { id, type: 'rectangle', x, y: 0, width: 100, height: 80, version, versionNonce: version };
 }
 
-/**
- * A denied join is not an error message; the server closes the socket with 4003.
- * Asserting on the close is what distinguishes "denied" from "the server never
- * answered", so a hang here fails loudly instead of passing vacuously.
- */
 function waitForClose(client: WebSocket, timeoutMs = 5_000): Promise<{ code: number }> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('Timed out waiting for close')), timeoutMs);
@@ -130,10 +89,6 @@ describeDb('collaboration against a real PostgreSQL database', () => {
   beforeAll(async () => {
     vi.stubEnv('NODE_ENV', 'test');
     vi.stubEnv('RUN_WS_DB_INTEGRATION', 'true');
-    // `index.ts` only calls `server.listen()` when NODE_ENV is not 'test' or
-    // RUN_WS_INTEGRATION is set. Without this the socket never listens and the
-    // `listening` await below hangs until the hook timeout. This is the flag the
-    // module already exposes; reusing it keeps the startup gate unchanged.
     vi.stubEnv('RUN_WS_INTEGRATION', 'true');
     vi.stubEnv('JWT_SECRET', 'ws-db-integration-secret');
     vi.stubEnv('INTERNAL_SECRET', 'ws-db-integration-internal-secret');
@@ -145,11 +100,6 @@ describeDb('collaboration against a real PostgreSQL database', () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
 
-    // Deliberately no `vi.resetModules()` here. Resetting would hand the server
-    // a *second* copy of `@dripl/db`, and the copy this test asserts through
-    // would be the first — two Prisma clients, one of them uninitialised. The
-    // dynamic import below is already the first load of the server module, so
-    // env is stubbed by the time `env.ts` parses it.
     await initializeDb();
 
     const module = await import('../index');
@@ -170,11 +120,6 @@ describeDb('collaboration against a real PostgreSQL database', () => {
     vi.unstubAllEnvs();
   });
 
-  /**
-   * Each test gets its own file, and so its own room. Rooms are keyed by id and
-   * live in process memory for the whole file, so sharing one room would let
-   * one test's room state leak into the next.
-   */
   async function seedFile(options: { shareWithViewer?: boolean } = {}) {
     const ownerId = randomUUID();
     const viewerId = randomUUID();
@@ -245,15 +190,10 @@ describeDb('collaboration against a real PostgreSQL database', () => {
 
       client.send(JSON.stringify({ type: 'add_element', element: rectangle('persisted', 40) }));
 
-      // The write itself: read the column back rather than trusting a log line.
       const stored = await waitForStoredElement(fileId, 'persisted');
       expect(stored).toBeDefined();
       expect(stored?.x).toBe(40);
 
-      // A second, independent participant must receive the element that was just
-      // written. The reader is the shared viewer rather than a second socket for
-      // the owner on purpose: a room tracks one socket per user id, so reusing the
-      // owner's ticket would displace the writer instead of adding a reader.
       const reader = await openClient(viewerId);
       open.push(reader);
       const sync = await joinRoom(reader, fileId, 'Viewer');
@@ -273,8 +213,6 @@ describeDb('collaboration against a real PostgreSQL database', () => {
       const viewer = await openClient(viewerId);
       await joinRoom(viewer, fileId, 'Viewer');
       viewer.close();
-      // The room must survive losing a participant rather than resetting to the
-      // last database write.
       owner.send(JSON.stringify({ type: 'add_element', element: rectangle('after-leave', 60) }));
       const stored = await waitForStoredElement(fileId, 'after-leave');
       expect(stored).toBeDefined();
@@ -329,7 +267,6 @@ describeDb('collaboration against a real PostgreSQL database', () => {
       await joinRoom(client, fileId, 'Owner');
 
       client.send(JSON.stringify({ type: 'add_element', element: rectangle('contested', 10, 2) }));
-      // Same id, same version: a replay, which must not overwrite or duplicate.
       client.send(JSON.stringify({ type: 'add_element', element: rectangle('contested', 999, 2) }));
       client.send(JSON.stringify({ type: 'add_element', element: rectangle('settle', 1) }));
 
@@ -376,8 +313,6 @@ describeDb('collaboration against a real PostgreSQL database', () => {
       open.push(client);
       await joinRoom(client, fileId, 'Owner');
 
-      // A concurrent writer bumps the row, invalidating the room's optimistic
-      // `updatedAt` fence. The room's save must lose rather than clobber it.
       await db.file.update({
         where: { id: fileId },
         data: { content: JSON.stringify({ elements: [rectangle('concurrent', 1)] }) },

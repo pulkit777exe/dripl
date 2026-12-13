@@ -20,8 +20,6 @@ export function serializeError(error: unknown): string {
 
 export function isRetryableGeminiError(error: unknown): boolean {
   const status = errorStatus(error);
-  // 429 commonly means exhausted quota/billing on Gemini. Retrying it adds
-  // latency and cost without making the request succeed.
   if (status !== undefined) return [408, 500, 502, 503, 504].includes(status);
   const message = error instanceof Error ? error.message : String(error);
   return /(?:temporar|unavailable|overloaded|timeout|try again|retry)/i.test(message);

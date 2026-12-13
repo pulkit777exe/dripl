@@ -4,15 +4,6 @@ import type { DriplElement } from '@dripl/common';
 import { createImageElement, loadImage, uploadImageToServer } from '@/utils/tools/image';
 import { baseProps } from './helpers/elements';
 
-/**
- * `utils/tools/image.ts` — the canvas-side half of image insertion.
- *
- * `utils/api/images.ts` is the transport and is covered in
- * `utils-api-images.test.ts`; here it is mocked, so these tests pin the tool's
- * own contract: the element it builds, the id-to-url step, and the sizing
- * arithmetic in `loadImage`.
- */
-
 const uploadModule = vi.hoisted(() => ({
   uploadImage: vi.fn<(file: File) => Promise<{ id: string; url: string; size: number }>>(),
   getImageUrl: vi.fn<(id: string) => string>(),
@@ -20,13 +11,6 @@ const uploadModule = vi.hoisted(() => ({
 
 vi.mock('@/utils/api/images', () => uploadModule);
 
-/**
- * A controllable `Image`.
- *
- * jsdom does not decode images, so the constructor is replaced with one that
- * reports a fixed intrinsic size and fires `onload` on a microtask once a src
- * is assigned — the same order a browser uses.
- */
 function stubImage(intrinsic: { width: number; height: number }): { sources: string[] } {
   const sources: string[] = [];
   class StubImage {
@@ -107,8 +91,6 @@ describe('createImageElement', () => {
 
 describe('uploadImageToServer', () => {
   it('turns the stored id into a download url, ignoring the url the server echoed', () => {
-    // The server's echoed `url` is derived from ITS view of NEXT_PUBLIC_API_URL,
-    // which may not be the browser's. The id is the only thing both agree on.
     uploadModule.uploadImage.mockResolvedValue({
       id: 'stored.png',
       url: 'http://localhost:3002/api/images/stored.png',
@@ -154,11 +136,9 @@ describe('loadImage: sizing', () => {
   });
 
   it('scales a wide image by its width', async () => {
-    // 2000x1000 into a 1000px box halves both.
     stubImage({ width: 2000, height: 1000 });
     const result = await loadImage('https://cdn/a.png');
     expect([result.displayWidth, result.displayHeight]).toEqual([1000, 500]);
-    // ...while the intrinsic size is reported untouched.
     expect([result.naturalWidth, result.naturalHeight]).toEqual([2000, 1000]);
   });
 
@@ -197,7 +177,6 @@ describe('loadImage: sizing', () => {
         intrinsic.width / intrinsic.height,
         6
       );
-      // Only ever shrinks.
       expect(result.displayWidth).toBeLessThanOrEqual(intrinsic.width + 1e-9);
       expect(result.displayHeight).toBeLessThanOrEqual(intrinsic.height + 1e-9);
     }
@@ -220,9 +199,6 @@ describe('loadImage: sizing', () => {
 
 describe('loadImage: File sources', () => {
   it('reads the File as a data URL but hands back the object URL', async () => {
-    // The canvas draws the object URL (cheap, no giant base64 string in memory)
-    // and the upload posts the original File, so the returned src must be the
-    // object URL even though the decode went through the data URL.
     const { sources } = stubImage({ width: 40, height: 20 });
     const createObjectURL = vi.fn().mockReturnValue('blob:fake-url');
     vi.stubGlobal('URL', Object.assign(Object.create(URL) as URL, { createObjectURL }));
@@ -236,22 +212,6 @@ describe('loadImage: File sources', () => {
     expect(result.naturalWidth).toBe(40);
   });
 
-  /**
-   * A broken image URL rejects with a real `Error` carrying a usable message.
-   *
-   * `img.onerror = reject` used to hand the DOM event straight to the promise's
-   * reject, so the rejection reason was whatever the event happened to be: an
-   * opaque `Event` with no `message` in a browser, `undefined` under jsdom.
-   * Both callers log the caught value, so the line read
-   * "Failed to upload image: undefined" — and it named the wrong step, because
-   * by this point the upload has already succeeded and the decode is what
-   * failed. A log line that misattributes the failure is worse than no log line.
-   *
-   * These doubles now pass an `Event`, as a browser does. That is what makes
-   * the assertions below non-vacuous: with the argument omitted, a stub that
-   * supplies its own `undefined` will happily satisfy a
-   * `rejects.toBeUndefined()` assertion while production behaves differently.
-   */
   it('rejects with a descriptive Error when the image fails to load', async () => {
     class FailingImage {
       onload: (() => void) | null = null;
@@ -283,9 +243,6 @@ describe('loadImage: File sources', () => {
       }
     }
     vi.stubGlobal('FileReader', FailingReader);
-    // The reader failure is a distinct step from the decode failure and gets its
-    // own message. What matters here is that the promise settles carrying a real
-    // Error, rather than hanging or rejecting with `undefined`.
     await expect(loadImage(new File(['x'], 'a.png'))).rejects.toThrow(
       /^Failed to read image: File\(a\.png, /
     );

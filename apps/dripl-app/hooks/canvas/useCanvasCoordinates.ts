@@ -15,42 +15,15 @@ interface UseCanvasCoordinatesOptions {
   gridSize: number;
 }
 
-/**
- * Pointer → canvas coordinate helpers.
- *
- * DOM hit resolution plus grid snapping. Pure mapping logic — no store
- * writes, no socket. The canvas origin is read once per animation frame and
- * the viewport transform is held in a ref, so per-frame pointer traffic pays
- * one layout and mints no new callbacks while pan/zoom churn.
- */
 export function useCanvasCoordinates({
   containerRef,
   viewport,
   gridEnabled,
   gridSize,
 }: UseCanvasCoordinatesOptions) {
-  /**
-   * The viewport transform is read at event time, not render time. The
-   * viewport object is rebuilt on every pan/zoom commit, so closing over it
-   * would mint a new `getCanvasCoordinates` — and downstream a new
-   * `handlePointerMove` and a new InteractiveCanvas `onPointerMove` prop — on
-   * every frame of a gesture. The ref keeps the callback (and everything
-   * memoized on it) stable while always applying the latest transform.
-   */
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
 
-  /**
-   * Canvas origin, cached for the remainder of the current animation frame.
-   *
-   * `getBoundingClientRect` forces layout, and the canvas box does not move
-   * within a frame: viewport changes are applied as a canvas draw transform,
-   * not as DOM movement. A freehand stroke replays every coalesced sample in
-   * one frame, so reading per sample paid one layout per sample for the same
-   * box. The entry self-clears on the next frame, so a resize between frames
-   * is never served stale — and every sample in a frame shares one origin,
-   * which is the consistent reading anyway.
-   */
   const originCacheRef = useRef<{ canvas: HTMLCanvasElement; left: number; top: number } | null>(
     null
   );
@@ -96,10 +69,6 @@ export function useCanvasCoordinates({
       const pixelY = e.clientY - rect.top;
       return screenToCanvas(pixelX, pixelY, viewportRef.current);
     },
-    // The viewport transform is read from a ref at event time, so the callback
-    // stays stable while pan/zoom churn. Depending on the viewport object would
-    // mint a new callback (and, downstream, a new pointer-move handler and a new
-    // InteractiveCanvas `onPointerMove` prop) on every frame of a pan or zoom.
     [containerRef, readCanvasOrigin]
   );
 

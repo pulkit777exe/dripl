@@ -12,12 +12,6 @@ import {
 } from 'lucide-react';
 import type { ExportFormat } from './exportTypes';
 
-/**
- * Export action rows: one download button per document format plus
- * copy-to-clipboard and JSON import. Rows share the same chrome; only the
- * icon, copy, subtitle, handler, and busy state differ.
- */
-
 interface ExportActionRowProps {
   icon: React.ReactNode;
   title: React.ReactNode;

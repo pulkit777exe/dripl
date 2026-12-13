@@ -7,7 +7,6 @@ export type SharePermission = 'view' | 'edit';
 
 export interface ShareLinkState {
   url: string | null;
-  /** ISO timestamp from the server; every share now has a bounded TTL. */
   expiresAt: string | null;
   permission: SharePermission | null;
   isLoading: boolean;
@@ -18,12 +17,6 @@ export interface ShareLinkState {
   reset: () => void;
 }
 
-/**
- * Generates and manages a shareable deep link for a file at a given
- * permission. The owner-scoped HTTP API returns the durable URL; keeping
- * that URL intact preserves its server-issued token and encryption-key
- * fragment.
- */
 export function useShareLink(
   fileId: string,
   createSnapshotLink?: () => Promise<string>

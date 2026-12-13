@@ -1,18 +1,3 @@
-/**
- * The room-scoped messages the socket suite never sent, and the guards that
- * apply to messages sent before a room exists.
- *
- * Two distinct properties:
- *
- *   1. Messages with no room are dropped, not applied against some other room.
- *      `currentRoomId` is the only thing that scopes a mutation, and every
- *      handler in the switch re-checks it; a handler that forgot would write a
- *      stranger's element into an arbitrary room's authoritative scene.
- *   2. Element locks and follow state are room-wide in this design (ADR-002),
- *      so the dispatch of `element-lock`, `element-unlock`,
- *      `element-lock-heartbeat`, `viewport-update`, `follow-user`, and
- *      `unfollow-user` is protocol surface, not plumbing.
- */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fixtureUserTicket } from './fixtureUserTicket';
 import { once } from 'node:events';
@@ -146,11 +131,6 @@ describe('room-scoped messages', () => {
   });
 
   describe('before any room is joined', () => {
-    // A mutation sent on an authenticated socket that has not joined must be
-    // dropped. `rooms.size` is the strongest form of that assertion: a handler
-    // that forgot its `currentRoomId` guard would have to invent a room to write
-    // into, and an invented room is an authoritative copy of a room nobody here
-    // owns.
     const mutations = [
       { type: 'add_element', element: rect('no-room-add') },
       { type: 'update_element', element: rect('no-room-add', 2) },
@@ -177,14 +157,6 @@ describe('room-scoped messages', () => {
       expect(roomState.userToRoomMap.size).toBe(0);
       expect(client.readyState).toBe(WebSocket.OPEN);
 
-      // Each one is answered with the *read-only* error rather than silence.
-      // Pinned because it is wrong in a way that matters to a client: a
-      // reconnecting tab that optimistically replays a queued mutation before
-      // its `join` is answered is told it has lost write access, which reads as
-      // a revoked share rather than as a message sent too early. See the task
-      // report — `refreshRoomAccess` reaches its `canEdit` branch with
-      // `currentRoomAccess` still at its initial `{allowed: false}` because
-      // `revalidateRoomAccess` short-circuits on `!currentRoomId`.
       expect(seen).toHaveLength(mutations.length);
       for (const message of seen) {
         expect(message).toEqual({
@@ -197,9 +169,6 @@ describe('room-scoped messages', () => {
     });
 
     it('answers the room-scoped non-mutations with complete silence', async () => {
-      // Cursors, viewports, follow state, and leave are not gated by the
-      // read-only check, so they take the `!currentRoomId` early return with no
-      // reply at all. A reply here would be noise the client has to interpret.
       const client = await open('no-room-quiet');
       const seen: Message[] = [];
       client.on('message', raw => {
@@ -237,11 +206,6 @@ describe('room-scoped messages', () => {
       owner.send(JSON.stringify({ type: 'element-lock', elementId: 'el-1' }));
       expect((await taken).elementId).toBe('el-1');
 
-      // The heartbeat deliberately broadcasts nothing: it is a liveness ping on
-      // a lock the peers were already told about. Refresh and unlock are relayed.
-      // The stored timestamp is rewound first so the assertion is on the
-      // dispatch happening, not on two `Date.now()` calls landing in different
-      // milliseconds.
       const room = roomState.rooms.get('lock-room');
       if (!room) throw new Error('room missing');
       const held = room.elementLocks.get('el-1');
@@ -303,8 +267,6 @@ describe('room-scoped messages', () => {
 
   describe('viewport and follow', () => {
     it('records a viewport without relaying it to anyone', async () => {
-      // Viewport state is per-user and used to drive "jump to where they are
-      // looking"; it is not scene state and must not be persisted or broadcast.
       const owner = await open('viewport-user');
       const peer = await open('viewport-peer');
       await join(owner, 'viewport-room');
@@ -345,8 +307,6 @@ describe('room-scoped messages', () => {
     });
 
     it('drops a follow when the leader disconnects', async () => {
-      // Otherwise the follower keeps chasing a userId nobody holds, and every
-      // viewport mirror resolves to a departed socket.
       const leader = await open('follow-exit-leader');
       const follower = await open('follow-exit-follower');
       await join(leader, 'follow-exit-room');

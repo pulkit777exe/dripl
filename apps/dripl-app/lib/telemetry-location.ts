@@ -5,7 +5,6 @@ export function redactTelemetryPath(pathname: string): string {
   return pathname.replace(IDENTIFYING_PATH_SEGMENT, '$1/:token');
 }
 
-/** Accept the relative, absolute, and HTTP method-prefixed URLs the SDK records. */
 export function redactTelemetryLocation(value: string | undefined): string | undefined {
   if (!value) return value;
   const match = /^((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) )?(?=\/|(?:https?|wss?):\/\/)/i.exec(

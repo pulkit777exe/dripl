@@ -11,42 +11,6 @@ import { createRasterHost, diffSurfaces, type Surface } from './raster';
 import { cropMagnified, decodePng, encodePng } from './png';
 import { makeScene } from './scene';
 
-/**
- * Pixel-level render-path comparison.
- *
- * WHAT THIS IS FOR
- * ----------------
- * `bench/counting-canvas.ts` says how much work the render path does. This says
- * whether the work produces the same image. Those are different questions, and
- * for one specific candidate — dropping the per-element `save`/`restore` around
- * a cached-bitmap blit — only the second one decides whether the change is
- * allowed.
- *
- * It drives the real `renderStaticScene` over scenes chosen to cover every state
- * the candidate touches: rotated elements (transform), partial opacity
- * (`globalAlpha`), the grid drawn *before* elements in a *later* frame (state
- * that would leak across a frame boundary if `restore` stopped doing its job),
- * deferred elements drawn as placeholders, a hi-DPI device pixel ratio, and an
- * arrow whose label is cut out of its own bitmap with `destination-out`.
- *
- * Two properties make the result worth something:
- *
- * 1. **The rasterizer refuses to guess.** Any canvas operation it does not model
- *    throws (see `bench/raster.ts`), so a run that completes has modelled every
- *    operation the render path actually issued.
- * 2. **The harness is checked against a real difference before it is trusted.**
- *    `--selftest` shifts the whole image by one device pixel, by half a device
- *    pixel, changes one element's alpha, drops one element, and requires each to
- *    be detected — and requires an identical re-render to be byte-identical. A
- *    diff harness that cannot fail is worse than none.
- *
- * USAGE
- * -----
- *   tsx bench/pixel-diff.ts --selftest
- *   tsx bench/pixel-diff.ts --out <dir>            # write <name>.png per scene
- *   tsx bench/pixel-diff.ts --out <dir> --compare <baselineDir>
- */
-
 const VIEWPORT = { width: 1280, height: 720 } as const;
 
 interface SceneViewport {
@@ -62,13 +26,6 @@ interface SceneSpec {
   elements: DriplElement[];
   viewport: SceneViewport;
   config: Omit<StaticSceneConfig, 'zoom' | 'elements' | 'visibleElements'>;
-  /**
-   * Frames to render onto the *same* context before the pixels are kept.
-   *
-   * More than one matters: canvas state that survives a frame is exactly what a
-   * removed `save`/`restore` would corrupt, and it can only be observed on a
-   * later frame.
-   */
   frames: number;
 }
 
@@ -90,14 +47,6 @@ function withOpacity(elements: DriplElement[]): DriplElement[] {
   })) as DriplElement[];
 }
 
-/**
- * Arrows whose labels are drawn into their own bitmaps as a cut-out.
- *
- * `points` are relative to the element origin (`toRelativePoints` in the app
- * enforces that convention), and the label has to sit inside the element's own
- * bounds for the `destination-out` cut-out to land in the bitmap instead of off
- * the edge of it. A gap in the shaft is the evidence that this path really ran.
- */
 function arrowLabelScene(): DriplElement[] {
   const elements: DriplElement[] = [];
   for (let index = 0; index < 4; index += 1) {
@@ -144,13 +93,6 @@ function arrowLabelScene(): DriplElement[] {
   return elements;
 }
 
-/**
- * The scenes under comparison.
- *
- * Sized for turnaround rather than for coverage of the whole product: each is
- * big enough that a per-element change lands on hundreds of pixels, and small
- * enough that a full rasterized run stays interactive while iterating.
- */
 function scenes(): SceneSpec[] {
   return [
     {
@@ -182,9 +124,6 @@ function scenes(): SceneSpec[] {
       frames: 1,
     },
     {
-      // Grid plus two frames: the grid is drawn before any element touches
-      // `globalAlpha`, so it only stays opaque if the previous frame's last
-      // element did not leave a reduced alpha behind.
       name: 'grid-two-frames',
       elements: withOpacity(makeScene(150, 'mixed')),
       viewport: viewport(0.7),
@@ -192,9 +131,6 @@ function scenes(): SceneSpec[] {
       frames: 2,
     },
     {
-      // A small per-frame allocation budget leaves a mix of placeholders and
-      // real bitmaps in the frame, which is the state a cold dense scene is in
-      // for its first several frames.
       name: 'deferred',
       elements: makeScene(400, 'mixed'),
       viewport: viewport(0.5),
@@ -223,31 +159,6 @@ interface FrameOutcome {
   offscreen: Record<string, number>;
 }
 
-/**
- * Pin `Math.random` to a fixed sequence for the duration of `body`.
- *
- * WHY THIS IS NECESSARY, AND IT IS NOT THE HARNESS BEING SLOPPY
- * -----------------------------------------------------------
- * The render path is genuinely nondeterministic today, and the harness has to
- * deal with that rather than pretend it away. `bench/tmp-determinism` work
- * showed two identical renders of the same 150-element scene differing in 14-19
- * pixels, every one of them inside an **arrow**.
- *
- * The cause is `drawArrowhead` in `packages/element/src/rough-renderer.ts`: it
- * builds Rough options with no `seed`. Rough's `Randomizer` falls back to
- * `Math.random()` when its seed is `0`, so an arrow's *arrowhead* is redrawn with
- * fresh randomness on every bitmap generation, while the arrow body (which does
- * carry the element seed) stays stable. Confirmed by instrumenting
- * `Math.random`: 720 draws per cold render, and the differing pixels are
- * exactly the arrowhead pixels.
- *
- * That is a rendering bug, and it is reported rather than fixed — fixing it
- * changes what gets drawn. Here it only means the comparison has to pin the
- * sequence so that a difference in the pixels is attributable to the change
- * under test. Pinning is also the conservative direction: a change that alters
- * *how many* random draws happen before a given element shifts the sequence and
- * shows up as a diff to be explained, rather than cancelling out silently.
- */
 function withDeterministicRandom<T>(body: () => T): T {
   const real = Math.random;
   let state = 0x2f6e2b1;
@@ -262,7 +173,6 @@ function withDeterministicRandom<T>(body: () => T): T {
   }
 }
 
-/** Render a scene's frames onto one context and keep the last one's pixels. */
 function renderPixels(spec: SceneSpec): FrameOutcome {
   return withDeterministicRandom(() => {
     resetElementBitmapCacheForTest();
@@ -287,13 +197,6 @@ function renderPixels(spec: SceneSpec): FrameOutcome {
   });
 }
 
-/**
- * Render the same scene through the counting host instead.
- *
- * The two hosts must agree on every call. That is the check that the rasterizer
- * modelled all the work: if it skipped an operation the counter saw, the tallies
- * diverge here rather than the pixel comparison quietly reporting "no change".
- */
 interface CountedOutcome {
   visible: Record<string, number>;
   offscreen: Record<string, number>;
@@ -316,10 +219,6 @@ function renderCounted(spec: SceneSpec): CountedOutcome {
           visibleElements: spec.elements,
         });
       }
-      // Kept per surface rather than merged. Both tallies share operation names
-      // (`save`, `restore`, `translate`, `scale`), and merging them lets the
-      // larger offscreen count silently mask a change on the visible canvas —
-      // which is exactly the change worth reporting.
       return { visible: { ...host.visible }, offscreen: { ...host.offscreen } };
     } finally {
       host.dispose();
@@ -333,22 +232,12 @@ function sameTally(a: Record<string, number>, b: Record<string, number>): boolea
   return true;
 }
 
-// ─── Self-test ────────────────────────────────────────────────────────────────
-
 interface Check {
   name: string;
   expect: 'same' | 'different';
   diff: ReturnType<typeof diffSurfaces>;
 }
 
-/**
- * Prove the harness can detect a real difference, and can agree when there is
- * none.
- *
- * The mutations are deliberately tiny: one device pixel of pan, half a device
- * pixel, one element's alpha, one missing element. A harness that only notices a
- * dropped element is not a harness, it is a scene counter.
- */
 function selfTest(): Check[] {
   const base: SceneSpec = {
     name: 'selftest',
@@ -368,8 +257,6 @@ function selfTest(): Check[] {
 
   const shift = (devicePixels: number): SceneSpec => ({
     ...base,
-    // A pan of 1/zoom world pixels is exactly `devicePixels` device pixels at
-    // this zoom, because the viewport transform divides pan by zoom.
     viewport: { ...base.viewport, x: devicePixels / base.viewport.zoom },
   });
 
@@ -391,10 +278,6 @@ function selfTest(): Check[] {
       renderPixels({ ...base, elements: base.elements.slice(1) }).surface
     ),
   });
-  // Indices 0 and 7 are inside the viewport at this zoom; index 40 is 5,600
-  // world pixels to the right of the origin and therefore off-canvas. Getting
-  // that distinction right is the point of the last two checks: a harness that
-  // reported a difference for an off-canvas element would be reporting noise.
   checks.push({
     name: 'one on-canvas element alpha 1 -> 0.99 is detected',
     expect: 'different',
@@ -432,7 +315,6 @@ function selfTest(): Check[] {
           const copy = [...base.elements];
           const a = copy[10] as DriplElement;
           const b = copy[11] as DriplElement;
-          // Same positions, opposite draw order.
           copy[10] = { ...b, x: a.x, y: a.y } as DriplElement;
           copy[11] = { ...a } as DriplElement;
           return copy;
@@ -442,8 +324,6 @@ function selfTest(): Check[] {
   });
   return checks;
 }
-
-// ─── CLI ──────────────────────────────────────────────────────────────────────
 
 function main(): void {
   const args = process.argv.slice(2);
@@ -488,8 +368,6 @@ function main(): void {
   for (const spec of scenes()) {
     const rendered = renderPixels(spec);
     const counted = renderCounted(spec);
-    // Per surface: a merged comparison would hide a visible-canvas difference
-    // behind a larger offscreen count of the same operation.
     const talliesAgree =
       sameTally(counted.visible, rendered.visible) &&
       sameTally(counted.offscreen, rendered.offscreen);
@@ -498,7 +376,6 @@ function main(): void {
     const file = join(outDir, `${spec.name}.png`);
     writeFileSync(file, encodePng(rendered.surface));
 
-    // The encoder is only evidence if it round-trips.
     const roundTrip = decodePng(readFileSync(file));
     const encodedFaithful =
       roundTrip.width === rendered.surface.width && roundTrip.height === rendered.surface.height;
@@ -556,7 +433,6 @@ function countPainted(surface: Surface): number {
   return painted;
 }
 
-/** Before in greyscale, differing pixels in magenta: the diff, visible. */
 function diffImage(before: Surface, after: Surface): Surface {
   const data = new Uint8ClampedArray(before.data.length);
   for (let pixel = 0; pixel < before.width * before.height; pixel += 1) {

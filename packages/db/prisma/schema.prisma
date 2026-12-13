@@ -14,14 +14,6 @@ model User {
   password      String?
   image         String?
   emailVerified Boolean  @default(false)
-  /// Generation counter for session tokens. `signToken` stamps the current
-  /// value into the `ver` claim and `verifyToken` refuses any token whose
-  /// value is not the stored one, so one `increment` revokes every token ever
-  /// issued to this account -- on logout, on a password change, on a reset.
-  /// Monotonic by construction, which is why equality (not `>=`) is the check:
-  /// a stored version never moves backwards, so a token claiming a version
-  /// ahead of storage can only be a stale read or a forgery, and both should
-  /// fail closed. See `20261003140000_add_user_token_version`.
   tokenVersion  Int      @default(0)
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
@@ -50,7 +42,7 @@ model Team {
 
 model TeamMember {
   id        String   @id @default(cuid())
-  role      String   @default("MEMBER") // OWNER, ADMIN, MEMBER
+  role      String   @default("MEMBER")
   userId    String
   teamId    String
   createdAt DateTime @default(now())
@@ -162,7 +154,7 @@ model ShareLink {
   id          String   @id @default(cuid())
   token       String   @unique
   roomId      String
-  permission  String   @default("VIEW") // VIEW, EDIT
+  permission  String   @default("VIEW")
   expiresAt   DateTime
   createdById String
   createdAt   DateTime @default(now())
@@ -175,12 +167,6 @@ model ShareLink {
   @@index([expiresAt])
 }
 
-/// A public share snapshot of a canvas scene.
-///
-/// `data` holds the serialized, already-validated element array. The
-/// `CanvasSnapshot_data_bytes` CHECK constraint in
-/// `20261002133016_add_canvas_snapshot` caps it at the same 2 MiB the write
-/// path enforces; the two must move together.
 model CanvasSnapshot {
   id        String   @id
   canvasId  String?
@@ -188,9 +174,7 @@ model CanvasSnapshot {
   createdAt DateTime @default(now())
   expiresAt DateTime
 
-  // Listing filters by canvas and orders newest-first.
   @@index([canvasId, createdAt])
-  // Expiry sweep and the live-snapshot capacity count.
   @@index([expiresAt])
 }
 
@@ -214,10 +198,6 @@ model EmailVerificationToken {
   @@index([email])
 }
 
-/// Ownership record for an uploaded image. The `id` is the storage key
-/// (`<uuid>.<ext>`) and the public download capability; the row exists so the
-/// owner can revoke that capability, not to authorize reads. Images uploaded
-/// before this table existed have no row and therefore cannot be revoked.
 model Image {
   id        String   @id
   userId    String

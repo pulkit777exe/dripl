@@ -26,9 +26,6 @@ describe('shape cache hit and miss', () => {
   });
 
   it('returns the identical object it was given, not a copy', () => {
-    // The whole point of caching a Rough.js drawable is object identity: the
-    // per-element bitmap is blitted from it, and a fresh object per frame would
-    // re-run the generator, which is the most expensive thing on the path.
     const shape = drawable('first');
     const target = element();
     setShapeInCache(target, shape, 'light');
@@ -53,7 +50,6 @@ describe('shape cache hit and miss', () => {
     const target = element();
     setShapeInCache(target, shape);
     expect(getShapeFromCache(target)).toBe(shape);
-    // Reading it back as light is a different question, and a miss.
     expect(getShapeFromCache(target, 'light')).toBeUndefined();
   });
 });
@@ -63,12 +59,9 @@ describe('shape cache staleness', () => {
     const target = element({ version: 4 });
     setShapeInCache(target, drawable('old'), 'light');
 
-    // `mutateElement` produces a new object, so this models a mutation that was
-    // applied in place — the defensive path that the WeakMap key cannot catch.
     const mutated = { ...target, version: 5 };
     expect(getShapeFromCache(mutated, 'light')).toBeUndefined();
 
-    // And the miss must be sticky, not a re-read of the stale value.
     expect(getShapeFromCache(mutated, 'light')).toBeUndefined();
   });
 
@@ -76,15 +69,10 @@ describe('shape cache staleness', () => {
     const target = element();
     setShapeInCache(target, drawable('light-shape'), 'light');
     expect(getShapeFromCache(target, 'dark')).toBeUndefined();
-    // Reading it back as light now misses too: the entry was dropped, not kept.
     expect(getShapeFromCache(target, 'light')).toBeUndefined();
   });
 
   it('caches an element that carries no version, on both sides reading 0', () => {
-    // Not a miss: `undefined` reads as 0 on the write and on the read, so a
-    // versionless element is cacheable. Pinned because the `?? 0` appears twice
-    // and a one-sided change would silently disable the cache for imported
-    // legacy elements — a performance regression with no other symptom.
     const legacy = { ...element(), version: undefined } as unknown as DriplElement;
     const shape = drawable('legacy');
     setShapeInCache(legacy, shape, 'light');
@@ -124,11 +112,6 @@ describe('shape cache invalidation', () => {
   });
 
   it('cannot reach a mutated element through a clear on the pre-mutation object', () => {
-    // `mutateElement` clears the cache on the object it was given, but the
-    // post-mutation object is a different WeakMap key, so that clear cannot
-    // touch its entry. The version comparison in `getShapeFromCache` is the
-    // defence that actually applies; this pins the shape of that arrangement
-    // so the two are not confused for one mechanism.
     const before = element({ version: 4 });
     const after = { ...before, version: 5 };
     const shape = drawable('new');
@@ -137,7 +120,6 @@ describe('shape cache invalidation', () => {
     clearShapeFromCache(before);
 
     expect(getShapeFromCache(after, 'light')).toBe(shape);
-    // The pre-mutation object is a separate key and does miss.
     expect(getShapeFromCache(before, 'light')).toBeUndefined();
   });
 });

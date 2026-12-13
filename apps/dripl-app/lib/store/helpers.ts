@@ -3,7 +3,7 @@ import { generateKeyBetween } from 'fractional-indexing';
 import { compareZOrder, repairFractionalIndexes, sortElementsByZIndex } from '@/utils/zIndexUtils';
 
 export const MAX_HISTORY = 100;
-export const MAX_HISTORY_BYTES = 10 * 1024 * 1024; // 10 MB budget for undo history
+export const MAX_HISTORY_BYTES = 10 * 1024 * 1024;
 
 export type DrawingLifecycle = 'idle' | 'drawing';
 
@@ -11,12 +11,6 @@ export interface RemoteUser {
   userId: string;
   userName: string;
   color: string;
-  /**
-   * Last proof of presence (join, sync, or cursor-move). The cursor sweeper
-   * evicts users unseen for much longer than the cursor TTL, so a missed
-   * user-leave cannot pin an avatar (or a 0,0 collaborator) forever, while
-   * an idle-but-connected reader keeps theirs.
-   */
   lastSeenAt: number;
 }
 
@@ -110,10 +104,6 @@ export function sortedInsert(elements: DriplElement[], newElement: DriplElement)
 }
 
 function estimateSnapshotBytes(snapshot: readonly DriplElement[]): number {
-  // Rough estimate: base overhead per element plus payload for variable-length
-  // arrays. Points/pressures run ~30B+/point serialized, so a 2000-point
-  // stroke is ~100KB — counting it as 250B let stroke-heavy scenes blow past
-  // the budget with 100 deep snapshots.
   let bytes = 0;
   for (const element of snapshot) {
     bytes += 250;
@@ -126,18 +116,6 @@ function estimateSnapshotBytes(snapshot: readonly DriplElement[]): number {
   return bytes;
 }
 
-/**
- * Whether two snapshots hold the same scene state, without cloning.
- *
- * Fast path first: reference-equal elements are trivially equal. Otherwise an
- * element counts as unchanged when its identity and all three freshness
- * markers match — every mutation through `mutateElement` bumps `version` and
- * mints a new `versionNonce`, so markers that agree mean the app's own sync
- * layer would also call the pair identical. Elements carrying none of the
- * markers (legacy/imported scenes, and several unit fixtures) fall back to a
- * JSON comparison for that pair only, so a real change can never hide behind
- * absent markers.
- */
 function snapshotsEqual(a: readonly DriplElement[], b: readonly DriplElement[]): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
@@ -168,10 +146,6 @@ export function pushPast(
   past: readonly DriplElement[][],
   snapshot: readonly DriplElement[]
 ): DriplElement[][] {
-  // Skip no-op pushes: a snapshot identical to the latest entry would create
-  // an undo step that restores exactly what is already on screen (≈8 ms of
-  // structuredClone at 5k elements for zero effect). Undo depth only shrinks
-  // by steps that were never steps — `canUndo` still answers past.length > 0.
   const last = past[past.length - 1];
   if (last && snapshotsEqual(last, snapshot)) {
     return [...past];
@@ -179,12 +153,10 @@ export function pushPast(
 
   const next = [...past, cloneElements(snapshot)];
 
-  // Enforce count limit
   if (next.length > MAX_HISTORY) {
     return next.slice(next.length - MAX_HISTORY);
   }
 
-  // Enforce byte budget — trim oldest snapshots first
   let totalBytes = 0;
   let trimIndex = 0;
   for (let i = 0; i < next.length; i++) {

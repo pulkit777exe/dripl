@@ -158,7 +158,6 @@ describe('CommandPalette execution', () => {
 
     fireEvent.keyDown(search, { key: 'Enter' });
 
-    // Nothing performed, and the palette stays open so the query can be fixed.
     expect(screen.queryByRole('dialog')).toBeInTheDocument();
   });
 
@@ -167,12 +166,10 @@ describe('CommandPalette execution', () => {
     const search = screen.getByPlaceholderText('Search commands...');
     fireEvent.change(search, { target: { value: 'zoom' } });
 
-    // Two matches: "Zoom in" and "Reset zoom to 100%".
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'ArrowDown' });
     fireEvent.keyDown(search, { key: 'Enter' });
 
-    // Clamped at the last entry rather than wrapping to the first.
     expect(useCanvasStore.getState().zoom).toBe(1);
   });
 

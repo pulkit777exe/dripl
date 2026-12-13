@@ -1,27 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-/**
- * `lib/api.ts` is the browser's only door to the http-server.
- *
- * Everything that can go wrong between the two — a non-2xx response, a body
- * that is not JSON, a 204, a transport throw, an abort, an expired CSRF token,
- * a missing session cookie — is either handled here or silently becomes an
- * unhandled rejection somewhere in a React effect. So the emphasis in this file
- * is deliberately on the failure paths and on the two invariants callers rely
- * on: a rejection is an `Error` carrying `.status`, and a `Response` never
- * escapes the module.
- *
- * `apiClient` is a module-level singleton with cached CSRF state, so each test
- * re-imports it with `vi.resetModules()` to get a clean client.
- */
-
-/**
- * One recorded request.
- *
- * Headers are flattened to a lower-cased record: the client hands `fetch` a real
- * `Headers` object, whose entries live in internal slots and are not enumerable,
- * and whose names are case-insensitive.
- */
 interface FetchCall {
   url: string;
   init: RequestInit;
@@ -30,7 +8,6 @@ interface FetchCall {
 
 const originalApiUrl = process.env.NEXT_PUBLIC_API_URL;
 
-/** Records every fetch and answers from a queue of scripted responses. */
 function stubFetch(...responses: Array<Response | Error | (() => Response | Error)>) {
   const calls: FetchCall[] = [];
   const queue = [...responses];
@@ -42,9 +19,6 @@ function stubFetch(...responses: Array<Response | Error | (() => Response | Erro
     calls.push({ url: String(url), init: { ...init }, headers });
     const next = queue.length > 1 ? queue.shift()! : queue[0]!;
     const value = typeof next === 'function' ? next() : next;
-    // Distinguish a transport failure from a response by shape, not by
-    // `instanceof Error`: jsdom's `DOMException` is NOT an Error, and an abort
-    // is exactly the case this has to model.
     if (typeof (value as Response).ok !== 'boolean') throw value as Error;
     return value as Response;
   });
@@ -52,7 +26,6 @@ function stubFetch(...responses: Array<Response | Error | (() => Response | Erro
   return { mock, calls };
 }
 
-/** Minimal Response stand-in covering exactly what the client reads. */
 function res(body: unknown, init: { status?: number; text?: string } = {}): Response {
   const status = init.status ?? 200;
   const text = init.text ?? (typeof body === 'string' ? body : JSON.stringify(body));
@@ -67,7 +40,6 @@ function res(body: unknown, init: { status?: number; text?: string } = {}): Resp
   } as unknown as Response;
 }
 
-/** A fresh, isolated `apiClient`. */
 async function loadClient() {
   vi.resetModules();
   const apiModule = await import('@/lib/api');
@@ -79,16 +51,6 @@ type Client = Awaited<ReturnType<typeof loadClient>>;
 const CSRF_URL = '/api/backend/csrf-token';
 const csrf = (token = 'tok-1') => res({ token });
 
-/** A client whose CSRF token is already warm, so tests exercise one request. */
-/**
- * The raw strings written to `document.cookie`, plus a tiny jar of what a
- * browser would hand back.
- *
- * jsdom exposes cookie ATTRIBUTES nowhere, so `Secure`, `SameSite` and `max-age`
- * can only be checked by intercepting the writes; and `getSessionToken` reads
- * `document.cookie` as one `name=value; name=value` string, which the jar
- * reproduces exactly.
- */
 let cookieWrites: string[];
 
 function installCookieJar(): void {
@@ -118,13 +80,11 @@ beforeEach(() => {
 afterEach(() => {
   if (originalApiUrl === undefined) delete process.env.NEXT_PUBLIC_API_URL;
   else process.env.NEXT_PUBLIC_API_URL = originalApiUrl;
-  // Drop the own property so jsdom's Document.prototype accessor comes back.
   delete (document as unknown as Record<string, unknown>).cookie;
   vi.unstubAllGlobals();
   vi.resetModules();
 });
 
-/** The error the client threw, as `Error & { status?: number }`. */
 async function rejection(promise: Promise<unknown>): Promise<Error & { status?: number }> {
   const error = await promise.then(
     () => {
@@ -170,17 +130,6 @@ describe('URL composition', () => {
     );
   });
 
-  /**
-   * `getSharedFile` is the one token path that does NOT encode.
-   *
-   * `getShareWsTicket` and `getSharedRoom` both call `encodeURIComponent`;
-   * this one interpolates raw. It is latent rather than live only because the
-   * server mints tokens with `randomBytes(24).toString('base64url')`
-   * (`apps/http-server/src/services/shareService.ts:26`), whose alphabet is
-   * `A-Za-z0-9-_` — all URL-safe. A token from any other source, or a future
-   * change to the alphabet, would break the route. Pinned as-is so a fix is
-   * noticed.
-   */
   it('encodes file share tokens as a single path segment', async () => {
     const client = await loadClient();
     stubFetch(res({ file: {}, permission: 'view', encryptedPayload: null, elements: null }));
@@ -241,8 +190,6 @@ describe('credentials and headers', () => {
   it('does not overwrite a Content-Type the caller set', async () => {
     const client = await loadClient();
     const { calls } = stubFetch(csrf(), res({}));
-    // No public method takes custom headers, so this exercises the helper the
-    // way a future caller would.
     await (
       client as unknown as { request: (p: string, i: RequestInit) => Promise<unknown> }
     ).request('/x', {
@@ -362,7 +309,6 @@ describe('CSRF token handling', () => {
     const { mock } = stubFetch(res({}, { status: 500 }));
     await expect(client.getCsrfToken()).rejects.toThrow('Failed to initialize security token');
     await expect(client.getCsrfToken()).rejects.toThrow('Failed to initialize security token');
-    // Both attempts actually went to the network rather than replaying a cache.
     expect(mock.mock.calls.filter(c => String(c[0]) === CSRF_URL)).toHaveLength(2);
   });
 
@@ -488,9 +434,6 @@ describe('CSRF recovery on 403', () => {
   });
 
   it('reports the RETRY failure, not the first one, so a stale token does not mask the real error', async () => {
-    // `parseError` reads a `clone()`, so the 403 that triggered the retry does
-    // not consume the body. Getting this wrong would surface "CSRF token
-    // missing" for an unrelated second failure.
     const client = await loadClient();
     stubFetch(
       csrf('a'),
@@ -504,8 +447,6 @@ describe('CSRF recovery on 403', () => {
   });
 
   it('recognises the CSRF message sent in the `error` field too', async () => {
-    // `parseError` reads `message ?? error`, and the server happens to put the
-    // sentence in `message`, but a proxy might not.
     const client = await loadClient();
     const { calls } = stubFetch(
       csrf('a'),
@@ -552,7 +493,6 @@ describe('error mapping', () => {
   it('handles a JSON array body without crashing', async () => {
     const client = await loadClient();
     stubFetch(res([], { status: 400 }));
-    // `parsed.message` on an array is undefined, so it falls through.
     expect((await rejection(client.me())).message).toBe('Request failed');
   });
 
@@ -564,7 +504,6 @@ describe('error mapping', () => {
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBe(response);
     for (const leaked of ['json', 'clone', 'bodyUsed', 'headers', 'status'] as const) {
-      // `status` is copied onto the error deliberately; everything else is not.
       if (leaked === 'status') continue;
       expect((error as unknown as Record<string, unknown>)[leaked]).toBeUndefined();
     }
@@ -683,16 +622,6 @@ describe('success bodies', () => {
     await expect(client.deleteFile('f')).resolves.toBeUndefined();
   });
 
-  /**
-   * The one gap in the error contract.
-   *
-   * A 2xx with a body that is not JSON rejects with a raw `SyntaxError` from
-   * `response.json()`, so `.status` is `undefined` and callers that branch on
-   * it cannot tell "the server sent something odd" from "the network is down".
-   * The server always sends JSON, so this is a robustness gap rather than a
-   * live failure; reported rather than fixed, because wrapping it would change
-   * what a 2xx-with-HTML currently rejects with.
-   */
   it('rejects with a status-less SyntaxError on a 2xx with an unparseable body', async () => {
     const client = await loadClient();
     stubFetch(res('', { text: '<!doctype html><title>proxy</title>' }));
@@ -818,8 +747,6 @@ describe('method and path table', () => {
       expect(request.url, name).toBe(
         path.startsWith('app:') ? path.slice(4) : `/api/backend${path}`
       );
-      // Safe methods are sent with no `method` at all, which `fetch` defaults
-      // to GET; the table records the verb the server will see.
       expect(request.init.method ?? 'GET', name).toBe(method);
     }
   });
@@ -1009,7 +936,6 @@ describe('session cookie lifecycle', () => {
     const { mock } = stubFetch(csrf('t'), res({ ok: true }), res({ ok: true }));
     await client.logout();
     await client.register({ email: 'a@b.c', password: 'p' });
-    // One token fetch across both mutations: logout is not a cache flush.
     expect(mock.mock.calls.filter(c => String(c[0]) === CSRF_URL)).toHaveLength(1);
   });
 });
@@ -1037,8 +963,6 @@ describe('createCanvasRoom compatibility shim', () => {
   });
 
   it('returns undefined rather than throwing when the response has no room', async () => {
-    // The deprecated field reads `response.room.slug`, which throws on a
-    // malformed body. Pinned so the shape of the failure is recorded.
     const client = await loadClient();
     stubFetch(csrf('t'), res({}));
     await expect(client.createCanvasRoom()).rejects.toBeDefined();
@@ -1055,8 +979,6 @@ describe('client is reusable after every kind of failure', () => {
   });
 
   it('keeps working after a CSRF retry storm', async () => {
-    // Attempt 1: stale token -> retry -> stale again -> gives up.
-    // Attempt 2: fresh token -> succeeds, so the client is not poisoned.
     const client = await loadClient();
     const { mock } = stubFetch(
       csrf('a'),
@@ -1068,8 +990,6 @@ describe('client is reusable after every kind of failure', () => {
     await expect(client.register({ email: 'a@b.c', password: 'p' })).rejects.toThrow(
       'CSRF token missing'
     );
-    // The second attempt reuses the token cached by the failed attempt's retry,
-    // so it needs no third token fetch and succeeds.
     await expect(client.register({ email: 'a@b.c', password: 'p' })).resolves.toEqual({ ok: true });
     expect(mock.mock.calls.filter(c => String(c[0]) === CSRF_URL)).toHaveLength(2);
     expect(mock).toHaveBeenCalledTimes(5);

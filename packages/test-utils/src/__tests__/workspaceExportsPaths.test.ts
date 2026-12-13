@@ -1,53 +1,3 @@
-/**
- * Repository invariant: every hand-maintained `@dripl/*` entry in a tsconfig
- * `paths` map must name a subpath that some workspace package really exports,
- * must resolve to a file that exists, and must resolve to the same file that
- * the package's `exports` map names under `dist`.
- *
- * WHY THIS NEEDS A TEST AND NOT A REVIEW. `@dripl/*` has to be mapped to
- * workspace source in several tsconfigs so that `tsc` and `tsx` resolve to
- * `src/` instead of each package's `exports` map, whose `types` condition points
- * at `dist/*.d.ts` files that do not exist until `pnpm build` has run. Those
- * maps are hand-written and no compiler stands behind them. They fail in two
- * opposite ways:
- *
- *   - A MISSING entry is loud and useful: TS2307 on the import that needed it,
- *     pointing straight at the omission.
- *   - A PHANTOM entry — a `paths` key that names no real export — type-checks
- *     perfectly, because nothing imports it, and then fails at bundle or
- *     runtime. `@dripl/element` and `@dripl/math` declare no `"."` export at
- *     all, so a `@dripl/element` or `@dripl/math` key reads as coverage while
- *     being dead weight. An earlier draft of apps/dripl-app/tsconfig.check.json
- *     carried both, and review was the only thing that caught them.
- *
- * Nothing downstream can catch the second kind. scripts/bundle-server.mjs
- * resolves `@dripl/<pkg>[/<subpath>]` by convention rather than through
- * `exports`, so the bundler is deliberately free to disagree with `tsc`. That
- * independence is the design; this test is the thing that keeps the two in
- * agreement anyway.
- *
- * LOCATION. `@dripl/test-utils` is the repo's shared test-infrastructure
- * package, and a repository-wide invariant check is squarely in its remit.
- * Concretely it is the only home that works without new wiring:
- *
- *   - It already has a `test` script and a `vitest.config.ts`, so
- *     `turbo run test` picks this file up unchanged and the repo-wide task
- *     count stays where it is. A test at the repository root would not run at
- *     all: pnpm-workspace.yaml lists only apps/*, packages/* and tooling/*, so
- *     turbo never sees a root `test` task.
- *   - Its build tsconfig already excludes test files, so `tsc -b` can never
- *     compile this checker into `dist/`.
- *   - `tsconfig.check.json` leaves `types` unset, so Node's `node:fs` /
- *     `node:path` / `node:url` declarations resolve. This is a hard
- *     requirement, not a preference: `@dripl/common`, `@dripl/element` and
- *     `@dripl/math` all inherit `"types": []` from the shared node/server
- *     config and cannot see those modules at all, so a checker there fails
- *     `pnpm check-types` with TS2307 on its own imports.
- *
- * DIST-FREE BY CONSTRUCTION. Everything below is read out of `package.json` and
- * tsconfig files. Nothing consults `dist`, so this test is meaningful on a tree
- * that has never been built — the same tree `pnpm check-types` must pass on.
- */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -66,7 +16,6 @@ function findRepoRoot(): string {
 
 const repoRoot = findRepoRoot();
 
-/** Directories that can never hold a hand-written source tsconfig. */
 const IGNORED_DIRS = new Set([
   '.git',
   '.next',
@@ -93,7 +42,6 @@ function collectFiles(
   return found;
 }
 
-/** Repo-relative, forward slashes, so failure messages read the same everywhere. */
 const posix = (abs: string): string => relative(repoRoot, abs).split(sep).join('/');
 
 type Manifest = {
@@ -115,11 +63,6 @@ type RawConfig = {
 
 const readManifest = (abs: string): Manifest => JSON.parse(readFileSync(abs, 'utf8')) as Manifest;
 
-/**
- * tsconfigs are JSONC — most of them in this repo carry long `//` explanations.
- * TypeScript's own parser is the honest way to read them; `JSON.parse` throws on
- * the first comment.
- */
 function readRawConfig(abs: string): RawConfig {
   const parsed = ts.parseConfigFileTextToJson(abs, readFileSync(abs, 'utf8'));
   if (parsed.error) {
@@ -129,10 +72,6 @@ function readRawConfig(abs: string): RawConfig {
   }
   return (parsed.config ?? {}) as RawConfig;
 }
-
-// ---------------------------------------------------------------------------
-// The truth: what every workspace package actually exports
-// ---------------------------------------------------------------------------
 
 const manifestsByDir = new Map<string, Manifest>(
   collectFiles(repoRoot, name => name === 'package.json').map(abs => [
@@ -146,18 +85,11 @@ for (const [dir, manifest] of manifestsByDir) {
   if (manifest.name) packageDirByName.set(manifest.name, dir);
 }
 
-/**
- * `packages/*` are the shipped libraries. `tooling/*` are configuration
- * packages consumed through `extends`, never through `import`, so they are
- * deliberately not subject to the completeness rule below even though
- * `@dripl/typescript-config` has an `exports` map of its own.
- */
 const isLibraryPackage = (name: string): boolean =>
   dirname(packageDirByName.get(name) ?? '') === join(repoRoot, 'packages');
 
-/** `"."` becomes `@dripl/pkg`; `"./types/element"` becomes `@dripl/pkg/types/element`. */
 function specifierFor(packageName: string, exportKey: string): string | undefined {
-  if (exportKey.includes('*')) return undefined; // a wildcard names no single specifier
+  if (exportKey.includes('*')) return undefined;
   return exportKey === '.' ? packageName : `${packageName}/${exportKey.slice(2)}`;
 }
 
@@ -172,13 +104,6 @@ function exportTarget(value: unknown): string | undefined {
   return undefined;
 }
 
-/**
- * `./dist/encryption/index.js` -> `src/encryption/index.ts`.
- *
- * Only meaningful for packages that ship compiled `dist` output; returns
- * undefined for anything else, in which case the "right file" check is skipped
- * rather than guessed at.
- */
 function sourceModuleFor(target: string | undefined): string | undefined {
   if (!target?.startsWith('./dist/')) return undefined;
   const withoutExtension = target.slice('./dist/'.length).replace(/\.d\.ts$|\.js$/, '');
@@ -188,7 +113,6 @@ function sourceModuleFor(target: string | undefined): string | undefined {
 type ExportInfo = {
   packageName: string;
   exportKey: string;
-  /** Repo-relative POSIX path of the source file this export compiles from. */
   sourceRel: string | undefined;
 };
 
@@ -212,16 +136,6 @@ for (const [dir, manifest] of manifestsByDir) {
   exportsByPackage.set(manifest.name, specifiers.sort());
 }
 
-// ---------------------------------------------------------------------------
-// The thing under test: every tsconfig in the repo that hand-writes @dripl paths
-// ---------------------------------------------------------------------------
-
-/**
- * `paths` targets resolve against `baseUrl` when one is set, and otherwise
- * against the tsconfig that declares them. Only in-repo `extends` chains are
- * walked — `@dripl/typescript-config` cannot be read from here and never
- * declares `baseUrl` anyway.
- */
 function resolvePathsBase(configAbs: string, config: RawConfig, seen = new Set<string>()): string {
   const own = config.compilerOptions?.baseUrl;
   if (typeof own === 'string') return resolve(dirname(configAbs), own);
@@ -240,7 +154,6 @@ type PathEntry = { specifier: string; targets: string[] };
 
 type ScannedConfig = {
   abs: string;
-  /** Directory that `paths` targets are resolved against. */
   baseDir: string;
   entries: PathEntry[];
 };
@@ -258,7 +171,6 @@ function scanConfig(abs: string): ScannedConfig | undefined {
   return { abs, baseDir: resolvePathsBase(abs, config), entries };
 }
 
-/** Globbed, never hardcoded: a tsconfig added after this test was written is covered too. */
 const scannedConfigs: ScannedConfig[] = collectFiles(
   repoRoot,
   name => name.startsWith('tsconfig') && name.endsWith('.json')
@@ -267,14 +179,6 @@ const scannedConfigs: ScannedConfig[] = collectFiles(
   .filter((config): config is ScannedConfig => config !== undefined)
   .sort((a, b) => posix(a.abs).localeCompare(posix(b.abs)));
 
-/**
- * `tsconfig.check.json` and `tsconfig.dev.json` exist to make a workspace's
- * entire `@dripl/*` surface resolve to source, so a map in one of them has to
- * be complete for every library package that workspace depends on. Lint-only
- * configs are deliberately exempt: they exist to type the files `eslint .`
- * reads, so a deliberate subset is correct there — but they are still subject to
- * the phantom, existence and target-identity checks below.
- */
 const FULL_MAP_CONFIGS = new Set(['tsconfig.check.json', 'tsconfig.dev.json']);
 
 function nearestManifest(dir: string): Manifest | undefined {
@@ -287,7 +191,6 @@ function nearestManifest(dir: string): Manifest | undefined {
   }
 }
 
-/** `@dripl/*` library packages the owning workspace declares, deps and devDeps alike. */
 function libraryDependenciesOf(configAbs: string): string[] {
   const manifest = nearestManifest(dirname(configAbs));
   if (!manifest) return [];
@@ -304,9 +207,6 @@ const driplImportPattern = /from '@dripl\/[^']*'/;
 
 describe('tsconfig @dripl/* paths maps agree with package exports', () => {
   it('finds every workspace that imports @dripl/* and still has a map for it', () => {
-    // The non-vacuity guard. It is derived independently of the tsconfig glob
-    // on purpose: if a map is deleted outright, or the glob stops matching, this
-    // still fails instead of quietly shrinking to zero configs.
     const workspaces = [...manifestsByDir.keys()]
       .filter(
         dir =>
@@ -368,7 +268,7 @@ describe('tsconfig @dripl/* paths maps agree with package exports', () => {
         const wrong: string[] = [];
         for (const entry of config.entries) {
           const info = exportsIndex.get(entry.specifier);
-          if (!info?.sourceRel) continue; // not a compiled dist package
+          if (!info?.sourceRel) continue;
           const expected = resolve(repoRoot, info.sourceRel);
           if (!entry.targets.some(target => resolve(config.baseDir, target) === expected)) {
             wrong.push(

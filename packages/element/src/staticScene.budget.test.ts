@@ -27,9 +27,6 @@ function rect(id: string): DriplElement {
   } as DriplElement;
 }
 
-// jsdom has no canvas backend. The stub is wrapped in a proxy so any method
-// Rough.js reaches for is a no-op, rather than this test breaking whenever
-// Rough.js draws a new primitive.
 function tolerantContext(): CanvasRenderingContext2D {
   const base = createMockCanvasContext() as unknown as Record<string, unknown>;
   return new Proxy(base, {
@@ -107,8 +104,6 @@ describe('per-frame bitmap allocation budget', () => {
   });
 
   it('still draws every candidate when the budget is exhausted', () => {
-    // Deferred elements are drawn directly rather than skipped, so the frame is
-    // complete. Dropping them would blank the scene.
     const elements = Array.from({ length: 12 }, (_, index) => rect(`e${index}`));
     const stats = renderFrame(elements, 3);
 
@@ -125,7 +120,6 @@ describe('per-frame bitmap allocation budget', () => {
     expect(first.bitmapsGenerated).toBe(4);
     expect(first.bitmapsDeferred).toBe(5);
 
-    // A later frame re-draws everything; the already-cached ones are blits.
     const second = renderFrame(elements, 4);
     expect(second.bitmapsReused).toBe(4);
     expect(second.bitmapsGenerated).toBe(4);
@@ -142,8 +136,6 @@ describe('per-frame bitmap allocation budget', () => {
       rect(`d${index}`)
     );
     const stats = renderFrame(elements, Number.POSITIVE_INFINITY);
-    // Called explicitly with an unbounded budget, so nothing is deferred; this
-    // documents that an unbounded budget still completes rather than stalling.
     expect(stats.bitmapsDeferred).toBe(0);
     expect(stats.elementsDrawn).toBe(elements.length);
   });

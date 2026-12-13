@@ -63,18 +63,13 @@ function CanvasContent() {
     try {
       anonymousId = localStorage.getItem('dripl_anon_id') || anonymousId;
       localStorage.setItem('dripl_anon_id', anonymousId);
-    } catch {
-      // An in-memory id still lets the local editor open when storage is blocked.
-    }
+    } catch { /* storage unavailable */ }
     anonymousIdRef.current = anonymousId;
     setUserId(anonymousId);
   }, [user?.id, setUserId]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Help is `?`; Ctrl+/ belongs to the command palette (TopBar + Menu both
-      // advertise it, and CommandPalette opens on that dispatch). Binding Ctrl+/
-      // here too opened Help *and* the palette on one chord.
       if (
         e.key === '?' &&
         !(

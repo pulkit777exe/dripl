@@ -34,7 +34,6 @@ describe('drawGlobeGlyph', () => {
     expect(ctx.ellipse).toHaveBeenCalledWith(100, 50, 12 * 0.45, 12, 0, 0, Math.PI * 2);
     expect(ctx.moveTo).toHaveBeenCalledWith(88, 50);
     expect(ctx.lineTo).toHaveBeenCalledWith(112, 50);
-    // Three strokes: rim, meridian, equator.
     expect(ctx.stroke).toHaveBeenCalledTimes(3);
   });
 

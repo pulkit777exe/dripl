@@ -2,22 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { trackEvent } from '@/utils/analytics';
 
-/**
- * Two things are pinned here, and the first one is the reason this file exists.
- *
- * `trackEvent` used to put `window.location.href` straight into the payload. That
- * is a **leak**, not a stylistic problem: this repository carries the E2EE
- * decryption key in the URL fragment (`#key=...`, written by `appendKeyToUrl` in
- * `@dripl/utils/encryption`). A fragment is never sent to a server by ordinary
- * navigation, which is exactly why it is safe there — but it *is* part of the href
- * string, so posting the href anywhere hands over the key for every encrypted
- * shared canvas. `/share/<token>` is a public capability link in the same string.
- *
- * The second is the transport. `logInfo` is `console.info`, which the production
- * build strips via `removeConsole`, so before this change tracked events reached
- * no data path at all in a production bundle.
- */
-
 const localStorageMock = (() => {
   let store: Record<string, string> = {};
   return {
@@ -36,7 +20,6 @@ Object.defineProperty(window, 'localStorage', { value: localStorageMock });
 const ENDPOINT = 'https://ingest.example/v1/events';
 const SECRET_KEY = 'c2VjcmV0LWRlY3J5cHRpb24ta2V5LW1hdGVyaWFs';
 
-/** Point `window.location` at an arbitrary URL. */
 function setLocation(href: string): void {
   const url = new URL(href);
   Object.defineProperty(window, 'location', {
@@ -52,7 +35,6 @@ function setLocation(href: string): void {
   });
 }
 
-/** The payload most recent delivery handed to the network. */
 function sentBody(fetchMock: ReturnType<typeof vi.fn>): string {
   return String(fetchMock.mock.calls[0]?.[1]?.body ?? '');
 }

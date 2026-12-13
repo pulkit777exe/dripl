@@ -20,8 +20,6 @@ type RoomFrame = {
   delta?: { added?: SceneElement[] };
 };
 
-// The API answers in its standard envelope (`{ data: ... }`), pinned by
-// http-server's roomRoutes contract tests.
 type RoomResponse = { data: { room: { isPublic: boolean; content: string } } };
 
 test('persists a private drawing and revokes its open socket after sign-out', async ({ page }) => {
@@ -67,13 +65,9 @@ test('persists a private drawing and revokes its open socket after sign-out', as
   await expect.poll(acceptedRectangle).toMatchObject({ id: expect.any(String), type: 'rectangle' });
   const rectangle = acceptedRectangle()!;
 
-  // The acknowledgement checks the live room. The owner-scoped REST read checks
-  // the separate scheduled database write before rejoining the editor.
   const roomApiPath = `/rooms/${encodeURIComponent(slug)}`;
   const publicApi = new URL(api);
   if (publicApi.hostname !== new URL(frontend).hostname) {
-    // With separate cookie hosts, only the first-party request can use the
-    // signed-in session. The API must reject the browser's direct request.
     const direct = await page.request.get(`${api.replace(/\/$/, '')}${roomApiPath}`);
     expect(direct.status()).toBe(401);
   }
@@ -109,7 +103,6 @@ test('persists a private drawing and revokes its open socket after sign-out', as
     headers: { Origin: new URL(frontend).origin },
   });
   expect(logout.status()).toBe(200);
-  // The page stays open so the server has to revoke the already-open socket.
   await expect
     .poll(
       () =>

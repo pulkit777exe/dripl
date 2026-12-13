@@ -4,7 +4,6 @@ import express, { type Express, type Request, type Response, type NextFunction }
 import jwt from 'jsonwebtoken';
 import type { AuthRequest } from '../../middlewares/authMiddleware';
 
-// Mock the rate limiter so tests don't hit a real Redis instance.
 vi.mock('@upstash/ratelimit', () => ({
   Ratelimit: class {
     static slidingWindow() {
@@ -27,8 +26,6 @@ vi.mock('@dripl/db', async () => {
       findUnique: vi.fn(),
       updateMany: vi.fn(),
     },
-    // `shareRouter` mounts `authMiddleware`, which resolves the token's stored
-    // generation through this before the route runs.
     user: { findUnique: vi.fn(async () => ({ tokenVersion: 0 })) },
   };
   return { db, ...(await fakeRevocation(db as never)) };
@@ -78,11 +75,6 @@ function tokenFor(userId: string): string {
   return jwt.sign({ userId }, JWT_SECRET, { expiresIn: '1h' });
 }
 
-// `POST /api/share` delegates to `ShareService.upsertShareToken`, so the row
-// `findFirst` is stubbed with is the `upsertShareToken` select -- six columns out
-// of a 12-column `File`. Deriving it from the select (rather than from
-// `db.file.findFirst`, whose generic erases to the full row) means changing that
-// select is a compile error here instead of a runtime `undefined`.
 type UpsertShareFileRow = Prisma.FileGetPayload<{
   select: {
     id: true;
@@ -94,17 +86,12 @@ type UpsertShareFileRow = Prisma.FileGetPayload<{
   };
 }>;
 
-// The ws-ticket route has its own, narrower `findUnique` select.
 type WsTicketFileRow = Prisma.FileGetPayload<{
   select: { id: true; sharePermission: true; shareExpiresAt: true };
 }>;
 
-// Fixed so the optimistic-concurrency fence is assertable by value rather than
-// only by type. Must be a real Date: the service puts it in the `where` clause.
 const UPDATED_AT = new Date('2026-01-01T00:00:00.000Z');
 
-// Complete rows: every selected column has a default, so nothing reaches the code
-// under test as `undefined` by accident.
 const fileMock = (overrides: Partial<UpsertShareFileRow> = {}): UpsertShareFileRow => ({
   id: 'file-1',
   userId: 'user-1',
@@ -115,13 +102,6 @@ const fileMock = (overrides: Partial<UpsertShareFileRow> = {}): UpsertShareFileR
   ...overrides,
 });
 
-/**
- * `vi.mocked()` erases each Prisma method's generic to its no-select constraint,
- * so `mockResolvedValue` still demands the full 12-column `File` row even when
- * the code under test selected three or six. These are the single places that
- * gap is bridged: each cast widens the selected columns back to the full row,
- * and the selected subset is all the code under test reads.
- */
 const givenFile = (row: UpsertShareFileRow | null): void => {
   mockFindFirst.mockResolvedValue(row as Awaited<ReturnType<typeof db.file.findFirst>>);
 };
@@ -134,10 +114,6 @@ describe('POST /api/share', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockUpdateMany.mockResolvedValue({ count: 1 });
-    // Re-asserted after `clearAllMocks`, which drops the `vi.fn` implementation.
-    // The token these cases present is signed at generation 0.
-    // `select` narrows the row Prisma returns, so the stub has to carry the whole
-    // shape the revocation check reads back -- not just the column under test.
     mockUserFindUnique.mockResolvedValue({
       id: 'user-1',
       email: 'user-1@example.com',
@@ -217,7 +193,6 @@ describe('POST /api/share', () => {
       data: { token: expect.any(String), expiresAt: expect.any(String) },
     });
     expect(res.body.data.token.length).toBeGreaterThanOrEqual(24);
-    // The rotate path is fenced on the row it read and writes the default TTL.
     expect(mockUpdateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
@@ -287,7 +262,6 @@ describe('POST /api/share', () => {
     expect(res.body).toEqual({
       data: { token: 'kept-token-xyz', expiresAt: laterExpiry.toISOString() },
     });
-    // No rotation and no shortening: no DB update.
     expect(mockUpdateMany).not.toHaveBeenCalled();
   });
 

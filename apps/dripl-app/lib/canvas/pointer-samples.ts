@@ -1,13 +1,3 @@
-/**
- * Pointer-sample coalescing — pure helper extracted from
- * `InteractiveCanvas`.
- *
- * Pointer moves are deferred to the next animation frame; a fast stroke
- * can queue more samples than one frame should replay. Past the cap, the
- * samples are evenly decimated with the latest always preserved, so
- * freehand curves keep their endpoints and stay smooth.
- */
-
 export const MAX_POINTER_SAMPLES_PER_FRAME = 64;
 export const MAX_PENDING_POINTER_SAMPLES = 128;
 

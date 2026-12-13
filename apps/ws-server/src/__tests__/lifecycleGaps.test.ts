@@ -1,11 +1,3 @@
-/**
- * The sweep branches that only run once a room has already survived a failure —
- * a reconciliation write that still failed, and a room collected while Redis is
- * configured.
- *
- * Both were unreachable from `lifecycle.test.ts`, which mocks `isRedisAvailable`
- * to `false` and only asserts that a write was *attempted*.
- */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
 
@@ -75,14 +67,9 @@ describe('sweep recovery branches', () => {
   });
 
   it('keeps a diverged room for the next tick when its repair write also fails', async () => {
-    // Reconciliation found divergence and tried to repair it; the repair failed.
-    // The room must stay dirty and stay in memory — dropping it here would lose
-    // the divergence permanently, because nothing else holds the knowledge that
-    // memory and the row disagree.
     const room = watched('recon-still-failing');
     room.elements.set('mine', el('mine'));
     dbMock.file.findUnique.mockResolvedValue({ content: JSON.stringify({ elements: [] }) });
-    // Fence lost, and the winning row is gone too, so the merge cannot run.
     dbMock.file.updateManyAndReturn.mockResolvedValue([]);
     dbMock.file.findUnique.mockResolvedValueOnce({
       content: JSON.stringify({ elements: [] }),
@@ -97,9 +84,6 @@ describe('sweep recovery branches', () => {
   });
 
   it('unsubscribes from the fan-out channel of a room it collects', async () => {
-    // A collected room must stop receiving fan-out. Left subscribed, a mutation
-    // published for that room would find a registered handler against a room
-    // this process no longer serves.
     const releaseSpy = vi.spyOn(await import('../roomOwnership'), 'releaseRoom');
     const room = getOrCreateRoom('gc-with-redis');
     room.dirty = false;
@@ -116,11 +100,8 @@ describe('sweep recovery branches', () => {
   it('does not release a lease it never acquired', async () => {
     const releaseSpy = vi.spyOn(await import('../roomOwnership'), 'releaseRoom');
     await runPeriodicSave();
-    // Nothing was collected, so nothing may be handed back.
     expect(releaseSpy).not.toHaveBeenCalled();
     releaseSpy.mockRestore();
-    // And the exported helper is a no-op rather than a delete, which is what
-    // makes it safe to call from the GC for every room.
     await expect(releaseRoom('gc-with-redis')).resolves.toBeUndefined();
   });
 });

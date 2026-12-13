@@ -65,10 +65,6 @@ function makeCtx(overrides: Partial<HandlerCtx> = {}): HandlerCtx {
   };
 }
 
-// `Handler.apply` is declared `void | Promise<void>` because the dispatcher
-// awaits every handler, so calling one without awaiting is a genuinely
-// floating promise. These three handlers are synchronous today; awaiting is
-// what keeps these tests honest if that ever changes.
 describe('elementLockHandler', () => {
   beforeEach(() => {
     vi.clearAllMocks();

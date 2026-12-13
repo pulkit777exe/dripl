@@ -19,7 +19,6 @@ describe('capPointerSamples', () => {
     expect(out).toHaveLength(MAX_POINTER_SAMPLES_PER_FRAME);
     expect(out[0]).toBe(0);
     expect(out[out.length - 1]).toBe(999);
-    // Even spacing: consecutive outputs differ by ~3 input steps.
     for (let i = 1; i < out.length - 1; i++) {
       expect(out[i]! - out[i - 1]!).toBeGreaterThanOrEqual(2);
       expect(out[i]! - out[i - 1]!).toBeLessThanOrEqual(4);

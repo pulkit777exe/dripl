@@ -1,10 +1,5 @@
 import type { DriplElement } from './types/element';
 
-/**
- * Collect all element IDs that should be deleted when seedIds are deleted.
- * Handles cascade: arrows with labels, text bound to containers.
- * Returns deduplicated array of IDs.
- */
 export function collectCascadeDeleteIds(
   seedIds: Iterable<string>,
   elements: readonly DriplElement[]

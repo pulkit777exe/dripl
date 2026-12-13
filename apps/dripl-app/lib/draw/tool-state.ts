@@ -11,14 +11,6 @@ import type { FreedrawToolState } from '@/utils/tools/freedraw';
 import type { FrameToolState } from '@/utils/tools/frame';
 import type { WebEmbedToolState } from '@/utils/tools/webEmbed';
 
-/**
- * Drawing tool state machine — pure logic extracted from `useDrawingTools`.
- *
- * The hook owns the active ref, the draft store sync, and the commit; every
- * state transition (start/update/finish guards/binding detection) is a
- * closed-form function here, unit-tested without stores or gestures.
- */
-
 export type ActiveToolState =
   | { type: 'rectangle'; state: RectangleToolState; id: string; seed: number }
   | { type: 'ellipse'; state: EllipseToolState; id: string; seed: number }
@@ -62,25 +54,14 @@ export interface ToolUpdateOptions {
   altKey?: boolean;
   pressure?: number;
   pointerType?: string;
-  /**
-   * True for mouse/touch pointers: derive pressure from velocity instead of
-   * storing the constant 0.5 the hardware reports (Excalidraw parity — only
-   * pen pressure is real).
-   */
   simulatePressure?: boolean;
 }
 
 export interface ToolStart {
   toolState: ActiveToolState | null;
-  /**
-   * Arrow bind mode derived from Alt (orbit by default, inside with Alt).
-   * Null for other tools — the hook leaves the ref untouched for those,
-   * matching the historical behavior.
-   */
   bindMode: 'orbit' | 'inside' | null;
 }
 
-/** Initial tool state for a pointer-down; null for non-shape tools. */
 export function createToolState(
   tool: ToolTypeName,
   point: Point,
@@ -186,7 +167,6 @@ export function createToolState(
   return { toolState, bindMode };
 }
 
-/** Advance tool state for a pointer-move; returns a new wrapper. */
 export function advanceToolState(
   toolState: ActiveToolState,
   point: Point,
@@ -248,9 +228,6 @@ export function advanceToolState(
     case 'freedraw': {
       const samples = toolState.state.points;
       const last = samples[samples.length - 1];
-      // Coincident samples bloat points/pressures (history, broadcast,
-      // IndexedDB) without changing the outline — streamline already masks
-      // them at render. Drop them at capture.
       if (last && getDistance(last, point) < MIN_FREEDRAW_SAMPLE_PX) return toolState;
       const pressure = options.simulatePressure
         ? last
@@ -272,10 +249,6 @@ export function advanceToolState(
 
 const TINY_SHAPE_PX = 5;
 
-/**
- * Discard guard for accidental clicks: tiny boxes and sub-5px strokes
- * never commit. Mirrors the inline finish checks exactly.
- */
 export function isTinyPreview(preview: DriplElement): boolean {
   const isTinyShape =
     (preview.type === 'rectangle' ||
@@ -305,7 +278,6 @@ export interface DetectedArrowBindings {
   endMatch: ArrowBindingMatch | null;
 }
 
-/** Detect shape bindings for a finished arrow's endpoints. */
 export function detectArrowBindings(
   preview: DriplElement,
   elements: DriplElement[],
@@ -341,10 +313,6 @@ export function detectArrowBindings(
   return { preview: next, startMatch, endMatch };
 }
 
-/**
- * Update bound shapes' reverse index so a committed arrow follows its
- * targets when dragged. Pure list transform; the caller commits to state.
- */
 export function bindCommittedArrow(
   committed: DriplElement,
   startMatch: ArrowBindingMatch | null,
@@ -375,25 +343,17 @@ export function bindCommittedArrow(
   return next;
 }
 
-/** Smooth a finished freedraw stroke before preview (RDP, 0.8px). */
 export function smoothFinishedPoints(points: Point[]): Point[] {
   return simplifyRdp(points, 0.8);
 }
 
-/** Minimum world-space spacing between captured freedraw samples. */
 export const MIN_FREEDRAW_SAMPLE_PX = 1.25;
 
-/** Velocity-derived pressure in 0.3–1: fast moves are light, slow moves heavy. */
 export function velocityPressure(from: Point, to: Point): number {
   const speed = getDistance(from, to) / 16;
   return Math.max(0.3, Math.min(1, 1 - speed * 0.3));
 }
 
-/**
- * RDP simplification returning kept indices instead of points, so parallel
- * arrays (pressures) can be filtered identically. Same predicate as
- * `simplifyRdp` (keep when deviation exceeds epsilon).
- */
 export function rdpKeptIndices(points: Point[], epsilon: number): number[] {
   const n = points.length;
   if (n === 0) return [];
@@ -429,12 +389,6 @@ export function rdpKeptIndices(points: Point[], epsilon: number): number[] {
   return indices;
 }
 
-/**
- * Joint point+pressure smoothing for finished strokes. RDP drops points but
- * the old code left `pressureValues` at full length, so every smoothed stroke
- * length-mismatched and the renderer silently discarded real stylus pressure.
- * Filtering both arrays by the same kept indices keeps them aligned.
- */
 export function smoothFinishedStroke(
   points: Point[],
   pressures: number[]

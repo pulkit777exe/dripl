@@ -1,12 +1,5 @@
 import type { DriplElement, Point } from '@dripl/common';
 
-/**
- * Scene composer types — shared by the render engine (`elements.ts`,
- * `overlays.ts`) and its callers (`InteractiveCanvas`, `DualCanvas`).
- * Kept in one place so the renderer split does not scatter the wire
- * surface; `interactiveScene.ts` re-exports everything.
- */
-
 export interface SceneViewport {
   x: number;
   y: number;

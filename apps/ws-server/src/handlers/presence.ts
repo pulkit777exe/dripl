@@ -16,7 +16,6 @@ export const viewportUpdateHandler: Handler<typeof viewportUpdateSchema, Viewpor
       panY: msg.panY,
       zoom: msg.zoom,
     });
-    // Broadcast only to followers of this user
     for (const [followerId, leaderId] of ctx.room.following) {
       if (leaderId === ctx.userId && followerId !== ctx.userId) {
         const follower = ctx.room.users.get(followerId);
@@ -39,7 +38,6 @@ export const followUserHandler: Handler<typeof followUserSchema, FollowUser> = {
   schema: followUserSchema,
   apply(msg, ctx) {
     ctx.room.following.set(ctx.userId, msg.targetUserId);
-    // Send current viewport of target to follower
     const targetViewport = ctx.room.viewports.get(msg.targetUserId);
     if (targetViewport) {
       send(ctx.ws, {

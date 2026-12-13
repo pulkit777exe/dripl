@@ -89,13 +89,6 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
         return;
       }
 
-      // This early return is load-bearing, not just an optimisation: PDF has no
-      // writer in `utils/export/serialization.ts`, so `ExportModal` owns it
-      // (PNG in, jsPDF out). `exportCanvas` takes the narrower union without
-      // `'pdf'`, which is what keeps TypeScript on this side of the branch — and
-      // it also rejects any format it does not handle at runtime, so if this
-      // branch is ever moved, reordered, or lifted into a helper, `'pdf'` fails
-      // loudly instead of being serialised as JSON and downloaded as `*.pdf`.
       if (format === 'pdf') {
         const pngBlob = await Promise.resolve(
           exportCanvas(
@@ -190,10 +183,6 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
         );
         const imported = importFromJson(raw, elements, replace ? 'replace' : 'merge');
         setElements(imported.elements);
-        // A merge keeps the user's existing canvas, so a partially-readable
-        // file is worth loading — but only if we say what went missing.
-        // Reporting a clean success while elements were discarded would tell
-        // the user their file loaded when it did not.
         setExportSuccess(
           imported.dropped > 0
             ? `Canvas imported, but ${imported.dropped} element(s) in the file could not be read and were skipped.`

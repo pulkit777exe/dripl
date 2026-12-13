@@ -22,21 +22,12 @@ function seed(
   });
 }
 
-/** The cursors are rAF-interpolated, so a cursor needs frames to reach its target. */
 function settle(frames = 40) {
   act(() => {
     for (let i = 0; i < frames; i++) vi.advanceTimersToNextFrame();
   });
 }
 
-/**
- * Publish a cursor and let it arrive at (x, y).
- *
- * `useInterpolatedCursors` seeds its ref at the incoming position and only
- * emits a new map from a frame in which some cursor moved, so a cursor must
- * travel at least once to be rendered — hence the two-step move here. See the
- * defect note at the bottom of this file.
- */
 function arrive(id: string, x: number, y: number, userName = 'Ada') {
   const merge = (next: RemoteCursor) => {
     const map = new Map(useCanvasStore.getState().remoteCursors);
@@ -49,7 +40,6 @@ function arrive(id: string, x: number, y: number, userName = 'Ada') {
   settle();
 }
 
-/** The cursor wrapper carries z-50; the name label inside it is z-agnostic. */
 function markers(container: HTMLElement): HTMLElement[] {
   return Array.from(container.querySelectorAll<HTMLElement>('div.z-50'));
 }
@@ -72,7 +62,6 @@ describe('RemoteCursors positioning', () => {
     const marker = markers(container)[0]!;
     expect(marker.style.left).toBe('210px');
     expect(marker.style.top).toBe('95px');
-    // The glyph is centred on the reported point, not anchored at its corner.
     expect(marker.style.transform).toBe('translate(-50%, -50%)');
     expect(marker).toHaveTextContent('Ada');
   });
@@ -89,8 +78,6 @@ describe('RemoteCursors positioning', () => {
     });
 
     const after = markers(container)[0]!;
-    // 100 * 4 - 300 = 100; 50 * 4 + 12 = 212. The world point is unchanged;
-    // only its screen mapping moves with the viewport.
     expect(after.style.left).toBe('100px');
     expect(after.style.top).toBe('212px');
   });
@@ -147,8 +134,6 @@ describe('RemoteCursors positioning', () => {
     expect(container).toHaveTextContent('Ada');
     expect(container).toHaveTextContent('Bo');
 
-    // Bo leaves while Ada keeps moving, so the frame loop is still running and
-    // the removal does reach the screen.
     act(() => {
       const map = new Map(useCanvasStore.getState().remoteCursors);
       map.delete('other');
@@ -162,33 +147,11 @@ describe('RemoteCursors positioning', () => {
   });
 });
 
-/**
- * Real defects, documented rather than papered over. Both live in
- * `hooks/useInterpolatedCursors.ts`, outside the area this suite owns.
- *
- * `setInterpolatedCursors` is called from exactly one place: inside the
- * animation frame, and only when `hasChanges` is true — that is, when some
- * cursor is still more than 0.1px from its target. Two consequences:
- *
- * 1. A cursor that arrives and stops moving never publishes, so an idle peer
- *    is invisible on the shared canvas until they twitch the mouse. Every
- *    newly-joined collaborator goes through exactly this path.
- *
- * 2. The frame loop returns early when `remoteCursors.size === 0`, so the
- *    removal of the last cursor also never publishes: a collaborator who
- *    leaves keeps a frozen ghost cursor on everyone's canvas until the page
- *    reloads.
- *
- * The fix is to publish whenever the published map would differ from the
- * current one (first frame with a cursor, and any frame that adds or removes
- * one), not only on frames with movement.
- */
 describe('RemoteCursors interpolation publish gaps', () => {
   it('does not render a collaborator who has not moved their cursor', () => {
     seed([]);
     const { container } = render(<RemoteCursors />);
 
-    // A cursor arrives at (10, 10) in a single update and stays there.
     act(() => {
       useCanvasStore.setState({
         remoteCursors: new Map([['peer', cursor(10, 10)]]),
@@ -198,7 +161,6 @@ describe('RemoteCursors interpolation publish gaps', () => {
 
     expect(container).toBeEmptyDOMElement();
 
-    // One pixel of movement and the cursor finally appears.
     act(() => {
       useCanvasStore.setState({
         remoteCursors: new Map([['peer', cursor(11, 10)]]),

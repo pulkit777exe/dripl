@@ -1,11 +1,3 @@
-/**
- * THE AUTHORISATION BOUNDARY OF THE FOLDER API, and the folder/file pair.
- *
- * `folders.ts` is where a hierarchy bug becomes a data-loss bug: the cascade
- * delete walks a tree and then deletes files. So these cases are written
- * against two principals with interleaved trees, not one user with a typo.
- */
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -35,20 +27,8 @@ const unguardedApp = buildApp([{ path: '/api/folders', router: foldersRouter }],
   auth: false,
 });
 
-/**
- * Two trees that share a shape:
- *
- *   owner-root ── owner-child
- *   outsider-root ── outsider-child
- *
- * A cascade that forgets to scope its child lookup by `userId` will descend
- * into `outsider-child` only if the ids line up, so the ids are deliberately
- * parallel and the test asserts on both trees afterwards.
- */
 function seedTwoTrees(): void {
   resetFakeDb();
-  // `authMiddleware` refuses a token whose subject has no stored generation, so
-  // both principals need a `User` row for these cases to reach the routes at all.
   seedSessionUser(OWNER_ID);
   seedSessionUser(OUTSIDER_ID);
   fakeDb().seed('folder', {
@@ -116,8 +96,6 @@ describe('folders authorisation — outsider against owner resources', () => {
       'outsider-child',
       'outsider-root',
     ]);
-    // The per-folder file count must also be scoped, or it leaks the owner's
-    // activity to anyone who can guess a folder id.
     const outsiderChild = response.body.data.folders.find(
       (folder: { id: string }) => folder.id === 'outsider-child'
     );
@@ -149,8 +127,6 @@ describe('folders authorisation — outsider against owner resources', () => {
     const response = await del(app, '/api/folders/owner-root', OUTSIDER_ID);
 
     expect(response.status).toBe(404);
-    // Nothing on either tree moved. A delete that reached past the ownership
-    // check would empty both.
     expect(rowOf('folder', 'owner-root')).toBeDefined();
     expect(rowOf('folder', 'owner-child')).toBeDefined();
     expect(rowOf('file', 'owner-file')).toBeDefined();
@@ -176,8 +152,6 @@ describe('folders authorisation — outsider against owner resources', () => {
   });
 
   it('PATCH /api/folders/:id — the owner cannot re-parent into the outsider folder', async () => {
-    // The mirror of the case above: ownership of the folder being moved is not
-    // ownership of the destination.
     const response = await patch(app, '/api/folders/owner-root', OWNER_ID, {
       parentId: 'outsider-root',
     });
@@ -188,9 +162,6 @@ describe('folders authorisation — outsider against owner resources', () => {
   });
 
   it('the cascade delete leaves the other principal tree and files untouched', async () => {
-    // The control: the owner CAN delete their tree, and doing so must remove
-    // exactly their own subtree. Without this, "every delete 404s" would satisfy
-    // the suite while the feature was simply broken.
     const response = await del(app, '/api/folders/owner-root', OWNER_ID);
 
     expect(response.status).toBe(204);
@@ -219,8 +190,6 @@ describe('folders authorisation — the cascade queries are scoped', () => {
   });
 
   it('scopes the descendant walk to the caller', async () => {
-    // `where.parentId.in` is where an unscoped cascade would widen into the
-    // other user's tree. This asserts the userId rides along with it.
     const findMany = vi.spyOn(db.folder, 'findMany');
 
     await del(app, '/api/folders/owner-root', OWNER_ID);

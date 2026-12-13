@@ -29,13 +29,6 @@ vi.mock('@upstash/ratelimit', () => ({
 }));
 vi.mock('@upstash/redis', () => ({ Redis: class {} }));
 
-/**
- * `/api/ai/generate` identifies its caller by resolving the token's stored
- * generation through `@dripl/db`, before it will accept a request at all. Every
- * user id this file signs a token for is listed below at generation 0; an unlisted
- * subject is refused, which is the behaviour `accepts a valid bearer token when a
- * cookie is not available` and its two siblings depend on.
- */
 const KNOWN_USERS = [
   'user-a',
   'user-b',

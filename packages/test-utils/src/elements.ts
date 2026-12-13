@@ -45,12 +45,6 @@ function baseElement(options: ElementFactoryOptions = {}): ElementFactoryOptions
     roughness: options.roughness ?? 1,
     seed: options.seed ?? Math.random() * 1000,
     locked: options.locked ?? false,
-    // Conditional spreads, not `zIndex: options.zIndex`. Under
-    // `exactOptionalPropertyTypes` an optional property means "may be absent",
-    // not "may be undefined", so assigning `number | undefined` is a type
-    // error. It also matters at runtime: an explicit `key: undefined` creates an
-    // own property, so `'zIndex' in element` and `Object.keys` would report a
-    // field the element does not actually have.
     ...(options.zIndex !== undefined && { zIndex: options.zIndex }),
     ...(options.fractionalIndex !== undefined && {
       fractionalIndex: options.fractionalIndex,

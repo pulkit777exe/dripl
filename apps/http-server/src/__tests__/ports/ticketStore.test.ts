@@ -1,13 +1,3 @@
-/**
- * THE MEMORY TICKET STORE, AGAINST A FAKE CLOCK AND STUB IDS.
- *
- * No fake timers, no module re-imports, no waiting: `FakeClock` owns time and
- * `StubIds` owns ticket strings, so every deadline and every eviction below is
- * asserted by advancing a number rather than by sleeping or by racing
- * `Date.now()`. If any of these fail, the store's policy changed — not the
- * machine's clock.
- */
-
 import { describe, expect, it } from 'vitest';
 import {
   MAX_WS_TICKETS,
@@ -102,7 +92,6 @@ describe('createMemoryTicketStore — issue/consume', () => {
     const { clock, store } = setup();
     const ticket = await store.issue(userPrincipal, WS_TICKET_TTL_MS);
 
-    // The store refuses when `expiresAt < now`, so equality is still live.
     clock.advance(WS_TICKET_TTL_MS);
     await expect(store.consume(ticket)).resolves.toEqual(userPrincipal);
   });
@@ -126,8 +115,6 @@ describe('createMemoryTicketStore — issue/consume', () => {
 
     await store.consume(ticket);
 
-    // Otherwise the sweep is the only thing that clears it, and a server whose
-    // sweep interval were raised would accumulate dead entries indefinitely.
     expect(entries.has(ticket)).toBe(false);
   });
 

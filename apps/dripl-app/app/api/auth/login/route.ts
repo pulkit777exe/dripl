@@ -122,7 +122,6 @@ export async function POST(request: NextRequest) {
     const response = NextResponse.json({ user: payload.user });
     const secure = requestIsSecure(request);
 
-    // Browser-facing cookie on the Next.js origin for server components.
     setHttpOnlySessionCookie(response, sessionToken, { secure });
 
     return response;

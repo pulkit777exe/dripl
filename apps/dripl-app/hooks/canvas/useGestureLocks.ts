@@ -2,22 +2,8 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 
-/**
- * How often held gesture locks re-assert while a gesture is active. Must
- * stay comfortably under the server's 10s lock sweep timeout so a slow
- * drag never loses its lock mid-gesture (which would let a remote replica
- * overwrite the element being edited).
- */
 export const GESTURE_LOCK_HEARTBEAT_MS = 5_000;
 
-/**
- * Tracks ids locked by the local in-progress gesture (drag/resize/rotate).
- *
- * Extracted from RoughCanvas: the ref owns the lock set, the callbacks mirror
- * it to the collaboration layer so remote reconciliation (`reconcileScene`)
- * never overwrites an element mid-gesture. While any lock is held, a
- * heartbeat re-asserts each id so the server sweep cannot expire it.
- */
 export function useGestureLocks(
   lockElement: (id: string) => void,
   unlockElement: (id: string) => void,
@@ -44,8 +30,6 @@ export function useGestureLocks(
     }, GESTURE_LOCK_HEARTBEAT_MS);
   }, []);
 
-  // Never leak the interval past unmount; the server sweep expires the
-  // orphaned lock on its own timeout.
   useEffect(() => stopHeartbeat, [stopHeartbeat]);
 
   const lockElementsForGesture = useCallback(

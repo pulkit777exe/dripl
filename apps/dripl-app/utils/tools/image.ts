@@ -10,9 +10,6 @@ export interface ImageToolState {
   displayHeight: number;
 }
 
-/**
- * Create an image element
- */
 export function createImageElement(
   state: ImageToolState,
   baseProps: Omit<DriplElement, 'type' | 'x' | 'y' | 'width' | 'height' | 'src'> & { id: string }
@@ -28,17 +25,11 @@ export function createImageElement(
   };
 }
 
-/**
- * Upload image to server and return the image URL
- */
 export async function uploadImageToServer(file: File): Promise<string> {
   const result = await uploadImage(file);
   return getImageUrl(result.id);
 }
 
-/**
- * Load image and calculate display dimensions
- */
 export async function loadImage(
   file: File | string,
   maxSize: number = 1000
@@ -56,7 +47,6 @@ export async function loadImage(
       let displayWidth = img.width;
       let displayHeight = img.height;
 
-      // Scale down if too large
       if (displayWidth > maxSize || displayHeight > maxSize) {
         const ratio = Math.min(maxSize / displayWidth, maxSize / displayHeight);
         displayWidth *= ratio;
@@ -72,19 +62,11 @@ export async function loadImage(
       });
     };
 
-    // Handing `reject` straight to an event handler is a trap: the rejection
-    // reason becomes whatever the DOM event happens to carry, so callers get
-    // something that is not an `Error`. In a browser that is an opaque `Event`
-    // with no `message`; under jsdom it is `undefined`. Either way
-    // `catch (e) { e.message }` yields nothing — and the log line the caller
-    // writes names the wrong step, because by this point the upload has already
-    // succeeded and it is the decode that failed.
     const describeSource = (): string => {
       const raw =
         typeof file === 'string'
           ? file
           : `File(${file.name || 'unnamed'}, ${file.type || 'unknown type'})`;
-      // A File source is read as a data URL, so never echo an unbounded one.
       return raw.length > 120 ? `${raw.slice(0, 117)}...` : raw;
     };
 

@@ -18,7 +18,6 @@ export function EmbedUrlModal({ isOpen, onClose, onSubmit }: EmbedUrlModalProps)
   const [title, setTitle] = useState('');
   const [error, setError] = useState('');
 
-  // Reset the form once the close animation completes.
   useEffect(() => {
     if (animState === 'closed') {
       setUrl('');

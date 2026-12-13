@@ -2,9 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } fr
 import request from 'supertest';
 import express, { type Express } from 'express';
 
-// Rate limiting is a separate control and is not what this suite observes. The
-// providers are mocked so a developer's real Upstash credentials in the root
-// `.env` cannot decide the outcome of these assertions.
 vi.mock('@upstash/redis', () => ({ Redis: class FakeRedis {} }));
 vi.mock('@upstash/ratelimit', () => ({
   Ratelimit: class FakeRatelimit {
@@ -47,13 +44,6 @@ import { createApp } from '../../app';
 import { authRouter } from '../../routes/auth';
 import { AuthService } from '../../services/authService';
 
-/**
- * Two apps, because the two controls under test live in two different places.
- * The zod gate belongs to the route, so it is exercised on a router-only mount
- * where nothing can mask it; the CSRF mount belongs to the composition root, so
- * that one has to go through `createApp()` -- a hand-built app would happily
- * pass a route that the real server never guarded.
- */
 function createRouterOnlyApp(): Express {
   const app = express();
   app.use(express.json());
@@ -71,12 +61,6 @@ const mockSendVerificationEmail = vi.mocked(sendVerificationEmail);
 
 let resendVerificationSpy: MockInstance<typeof AuthService.resendVerification>;
 
-/**
- * The double-submit pattern needs the token twice -- as a readable cookie and
- * as the `x-csrf-token` header -- so each half is settable independently.
- * Omitting the header is what a cross-site request looks like: an attacker can
- * make the victim's browser send the cookie, but can never set the header.
- */
 function postResend(
   body: Record<string, unknown>,
   csrf: { header?: string; cookie?: string } = { header: CSRF_TOKEN, cookie: CSRF_TOKEN }
@@ -91,7 +75,6 @@ function postResendUnguarded(body: Record<string, unknown>) {
   return request(routerOnlyApp).post('/api/auth/resend-verification').send(body);
 }
 
-/** Asserts a rejected request never got far enough to touch user data or mail. */
 function expectNoServiceOrMailerCall() {
   expect(resendVerificationSpy).not.toHaveBeenCalled();
   expect(mockFindUser).not.toHaveBeenCalled();
@@ -123,9 +106,6 @@ describe('POST /api/auth/resend-verification', () => {
     });
 
     it('rejects an oversized but regex-shaped address before it can reach the mailer', async () => {
-      // A bare `z.string().email()` accepts this: the local part matches, so the
-      // value would have reached `AuthService.resendVerification` and nodemailer's
-      // address parser unbounded.
       const res = await postResendUnguarded({ email: `${'a'.repeat(4096)}@example.com` });
 
       expect(res.status).toBe(400);
@@ -166,15 +146,10 @@ describe('POST /api/auth/resend-verification', () => {
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ ok: true });
-      // The service still receives a plain string, so nothing downstream of
-      // validation changed shape.
       expect(resendVerificationSpy).toHaveBeenCalledWith('user@example.com');
     });
 
     it('answers the same ok:true when the address is already verified (non-enumerating)', async () => {
-      // Was 400 INVALID_PAYLOAD 'Email is already verified', which revealed
-      // account existence and verification state. Mail is still sent only when
-      // applicable inside the service; the wire no longer says when that was.
       resendVerificationSpy.mockResolvedValueOnce(false);
 
       const res = await postResendUnguarded({ email: 'verified@example.com' });
@@ -184,8 +159,6 @@ describe('POST /api/auth/resend-verification', () => {
     });
 
     it('answers the same ok:true for an unknown address as for a pending one', async () => {
-      // The forgot-password shape: unknown and pending are wire-identical, so
-      // the endpoint cannot be used to learn which addresses have accounts.
       resendVerificationSpy.mockResolvedValueOnce(true);
       const pending = await postResendUnguarded({ email: 'pending@example.com' });
       resendVerificationSpy.mockResolvedValueOnce(true);

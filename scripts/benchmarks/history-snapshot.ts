@@ -48,8 +48,6 @@ function measure(
 
 const metrics: Record<string, unknown>[] = [];
 for (const count of [1_000, 5_000]) {
-  // Distinct scene per push: a fresh element appended, so every push clones.
-  // A rolling single-entry stack keeps this about push cost, not stack growth.
   let evolving = makeElements(count);
   metrics.push(
     measure(`history-push-distinct-${count}`, 20, () => {
@@ -69,7 +67,6 @@ for (const count of [1_000, 5_000]) {
       pushPast([], evolving);
     })
   );
-  // Identical repeat push: the no-op skip path (equality scan, no clone).
   const steady = makeElements(count);
   const steadyStack = pushPast([], steady);
   metrics.push(
@@ -84,8 +81,6 @@ for (const count of [1_000, 5_000]) {
   );
 }
 
-// This is a CLI reporter, not application code, so it writes to stdout
-// directly rather than through the app logging boundary.
 process.stdout.write(
   `${JSON.stringify(
     {

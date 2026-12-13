@@ -85,9 +85,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await apiClient.logout();
     } finally {
       setUser(null);
-      // The canvas store keeps its own identity copy for locks and cursor
-      // filtering; without this it would keep attributing to the logged-out
-      // user until the next room sync overwrote it.
       useCanvasStore.getState().setUserId(null);
       await clearBrowserCache();
       router.push('/');

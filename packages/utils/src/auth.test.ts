@@ -8,11 +8,6 @@ import {
   type StoredTokenVersion,
 } from './auth';
 
-/**
- * A stored version, fixed. These tests are about signature, claim and expiry
- * handling, so the revocation answer is pinned rather than modelled -- unless a
- * test is specifically about revocation, which supplies its own.
- */
 const stored =
   (version: number): StoredTokenVersion =>
   async () =>
@@ -69,16 +64,6 @@ describe('auth token verification', () => {
   });
 });
 
-/**
- * THE POINT OF THE CHANGE.
- *
- * A seven-day HS256 token used to be valid for seven days no matter what the
- * account did, because "did the account revoke anything" was not a question any
- * caller could answer: there was nowhere to record the answer. Every case below
- * is the same three-step shape -- mint a token, move the stored generation, watch
- * the token stop working -- because that is exactly what logout and a password
- * change do.
- */
 describe('token revocation by generation', () => {
   beforeEach(() => {
     vi.stubEnv('JWT_SECRET', 'a'.repeat(32));
@@ -110,24 +95,12 @@ describe('token revocation by generation', () => {
     expect(await verifyToken(token, stored(9))).toBeNull();
   });
 
-  /**
-   * Equality, not `>=`. The stored generation only increases, so a token
-   * claiming a version *ahead* of storage cannot come from a legitimate mint --
-   * it is a forgery, a stale read, or a token signed against a database this
-   * process cannot see. Answering `null` for all three keeps the failure
-   * indistinguishable to the caller and fails closed.
-   */
   it('rejects a token claiming a version ahead of what is stored', async () => {
     const token = signToken('user-1', 5);
 
     expect(await verifyToken(token, stored(2))).toBeNull();
   });
 
-  /**
-   * A signed token for an account that no longer exists. Before this column it
-   * authenticated for its remaining lifetime, and `POST /api/auth/ws-ticket`
-   * would mint a live collaboration ticket for a subject nothing could resolve.
-   */
   it('rejects a token whose account has no stored version', async () => {
     const token = signToken('deleted-user', 0);
 
@@ -146,7 +119,6 @@ describe('token revocation by generation', () => {
     };
 
     expect(await verifyToken(token, source)).toBeNull();
-    // Nothing to consult: a dead token is dead however the account looks.
     expect(consulted).toBe(false);
   });
 
@@ -162,13 +134,6 @@ describe('token revocation by generation', () => {
     expect(asked).toEqual(['user-1']);
   });
 
-  /**
-   * Deliberately NOT swallowed into a `null`. If the revocation check cannot be
-   * performed, the caller has to decide what that means -- an http-server
-   * middleware answers 401, a Server Component surfaces an error -- and quietly
-   * turning a storage outage into an authentication failure would hide one behind
-   * the other.
-   */
   it('propagates a storage failure rather than reporting it as an invalid token', async () => {
     const token = signToken('user-1', 0);
     const source: StoredTokenVersion = async () => {
@@ -179,16 +144,6 @@ describe('token revocation by generation', () => {
   });
 });
 
-/**
- * The deploy-time question.
- *
- * Every token in circulation when this column shipped carries no `ver` claim.
- * Rejecting them signs every user out the moment the new code deploys; accepting
- * them as "the initial generation" means each is valid until it would have expired
- * anyway, and dies at that account's first logout or password change. The second
- * property is the one that closes the hole, so it is asserted directly: the
- * unversioned token is not a permanent exemption.
- */
 describe('tokens issued before the version column existed', () => {
   beforeEach(() => {
     vi.stubEnv('JWT_SECRET', 'a'.repeat(32));
@@ -213,15 +168,6 @@ describe('tokens issued before the version column existed', () => {
     expect(await verifyToken(unversionedToken('user-1'), stored(1))).toBeNull();
   });
 
-  /**
-   * A replayed stale token costs one indexed primary-key read, and no more.
-   *
-   * Pinned because it is the only per-request cost this change adds, and
-   * because the alternative -- caching the generation to avoid the read -- is
-   * precisely what would turn revocation back into "eventually". Asserting that
-   * the read happens exactly once, for exactly the token subject, is how a future
-   * optimisation is prevented from quietly reintroducing a staleness window.
-   */
   it('costs exactly one read of the token subject, even for a stale token', async () => {
     const reads: string[] = [];
     const source: StoredTokenVersion = async userId => {
@@ -245,13 +191,6 @@ describe('the version claim is read defensively', () => {
     vi.unstubAllEnvs();
   });
 
-  /**
-   * Only this package can write a correctly typed claim, so a wrong *type* means
-   * something is wrong elsewhere. Reading it as the initial generation rather
-   * than throwing means such a token is then compared against storage like any
-   * other value and refused if the account has moved on -- it never gets a reading
-   * of its own that lets it past.
-   */
   for (const [label, claim] of [
     ['a string', '3'],
     ['null', null],

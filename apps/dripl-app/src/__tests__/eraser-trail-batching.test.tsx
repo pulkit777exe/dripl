@@ -6,19 +6,6 @@ import { getElementBounds } from '@dripl/math/intersection';
 import { useCanvasPointerEvents } from '@/hooks/canvas/useCanvasPointerEvents';
 import type { DriplElement } from '@dripl/common';
 
-/**
- * One trail commit per eraser frame.
- *
- * Eraser input preserves every coalesced sample, so a frame can carry
- * several — and the old path committed each one, re-rendering the canvas
- * subtree per sample for a single visible frame. Samples now accumulate in a
- * ref and a trailing-edge flush appends the frame's batch in one
- * `setEraserPath` call; hit-testing rides along in the same flush. Pointer-up
- * drains synchronously, so the erase set is complete even when no frame ran
- * between the last move and the release. The wrapper below counts commits
- * while the real store stays behind it, so the end state is asserted against
- * the same commit the count observes.
- */
 function rect(id: string, x: number): DriplElement {
   return {
     id,
@@ -144,12 +131,6 @@ function setup(elements: DriplElement[]) {
   return { hook: renderHook(() => useCanvasPointerEvents(props)) };
 }
 
-// Trail commits observed, not spied. Spying on a Zustand state function does
-// not survive the store: `set()` copies the mock into every future state
-// object while `restoreAllMocks` only heals the stale one, so the mock — and
-// its call log — leaks across tests. A subscription counts each trail
-// identity change instead, which is also the re-render count, and it detaches
-// cleanly.
 let trailCommits: number;
 let stopWatching: (() => void) | null = null;
 
@@ -205,7 +186,6 @@ describe('eraser trail batching', () => {
     act(() => {
       result.current.handlePointerDown(pointerEvent(50, 40));
     });
-    // The down point commits immediately; the moves below must not.
     expect(trailCommits).toBe(1);
 
     act(() => {
@@ -265,7 +245,6 @@ describe('eraser trail batching', () => {
     act(() => {
       result.current.handlePointerMove(pointerEvent(55, 45));
     });
-    // No frame: release drains synchronously so the erase set is complete.
     act(() => {
       result.current.handlePointerUp(pointerEvent(55, 45));
     });
@@ -274,7 +253,6 @@ describe('eraser trail batching', () => {
     expect(after.elements.map(e => e.id)).toEqual(['b']);
     expect(after.eraserPath).toEqual([]);
 
-    // A late frame must not append the drained batch back onto the cleared path.
     const commitsAfterUp = trailCommits;
     runFrames();
     expect(trailCommits).toBe(commitsAfterUp);
@@ -293,7 +271,6 @@ describe('eraser trail batching', () => {
     act(() => {
       result.current.handlePointerMove(pointerEvent(55, 45));
     });
-    // New stroke before any frame: the stranded sample must not leak into it.
     act(() => {
       result.current.handlePointerDown(pointerEvent(400, 400));
     });

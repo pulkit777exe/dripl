@@ -29,13 +29,6 @@ interface CanvasProps {
   theme: 'light' | 'dark';
   shareToken?: string | null;
   preserveEncryptedBootstrap?: boolean;
-  /**
-   * True only for the unscoped scratch canvas at `/canvas`.
-   *
-   * Rooms and saved files must not inherit local-canvas behaviour: a file page
-   * has `roomSlug === null`, so using that as the local-mode signal made it
-   * overwrite the scratch canvas and show local onboarding over saved files.
-   */
   isLocalCanvas?: boolean;
 }
 
@@ -59,9 +52,6 @@ export default function RoughCanvas({
   const isResizing = useCanvasStore(s => s.isResizing);
   const textInput = useCanvasStore(s => s.textInput);
   const eraserPath = useCanvasStore(state => state.eraserPath);
-  // Tracked only while the eraser is the active tool — see
-  // `selectEraserCursorPosition` for why that is a performance property and not a
-  // convenience, and for why it is a named export rather than a ternary inlined here.
   const cursorPosition = useCanvasStore(selectEraserCursorPosition);
   const marqueeSelection = useCanvasStore(state => state.marqueeSelection);
 
@@ -72,7 +62,6 @@ export default function RoughCanvas({
   const { startDrawing, updateDrawing, finishDrawing, cancelDrawing } = useDrawingTools();
 
   const elements = useCanvasStore(useShallow(state => state.elements));
-  // draftElement lives in Zustand — the single source of truth for the in-progress shape.
   const draftElement = useCanvasStore(state => state.draftElement);
   const activeTool = useCanvasStore(state => state.activeTool);
   const selectedIds = useCanvasStore(useShallow(state => state.selectedIds));
@@ -100,7 +89,6 @@ export default function RoughCanvas({
   const panX = useCanvasStore(state => state.panX);
   const panY = useCanvasStore(state => state.panY);
 
-  // ── Collaboration sync (locks, tombstones, broadcast) ────────────────────
   const {
     lockElementsForGesture,
     unlockGestureElements,
@@ -117,8 +105,6 @@ export default function RoughCanvas({
     elements,
   });
 
-  // ── Persist local canvas ─────────────────────────────────────────────────
-
   useEffect(() => {
     const stored = getOrCreateCollaboratorName();
     setUserName(stored);
@@ -129,7 +115,6 @@ export default function RoughCanvas({
     localStorage.setItem('dripl_username', name);
   };
 
-  // ── Viewport ─────────────────────────────────────────────────────────────
   const viewport: Viewport = useMemo(
     () => ({
       x: panX,
@@ -143,7 +128,6 @@ export default function RoughCanvas({
 
   const { fitAllToScreen, fitElementsToScreen } = useCanvasViewport(containerRef);
 
-  // Listen for dripl:fit-elements event (dispatched by AI generation modal)
   useEffect(() => {
     const handler = (e: Event) => {
       const customEvent = e as CustomEvent<{ elementIds: string[] }>;
@@ -155,13 +139,11 @@ export default function RoughCanvas({
     return () => window.removeEventListener('dripl:fit-elements', handler);
   }, [fitElementsToScreen]);
 
-  // ── Clipboard ────────────────────────────────────────────────────────────
   const { duplicateSelection, copySelectedToClipboard, pasteFromClipboard, findOnCanvas } =
     useCanvasClipboard();
 
   const { spatialIndex, visibleElements } = useSpatialIndex(elements, viewport);
 
-  // ── Coordinate helpers ────────────────────────────────────────────────────
   const { getCanvasCoordinates, snapPointToGrid } = useCanvasCoordinates({
     containerRef,
     viewport,
@@ -171,7 +153,6 @@ export default function RoughCanvas({
 
   const { getElementAtPosition, getElementsAtPosition } = useHitTesting(spatialIndex);
 
-  // ── Canvas actions (ActionManager-lite) ────────────────────────────────────
   const {
     collectCascadeDeleteIdsCallback,
     maybeRevertToSelectTool,
@@ -181,7 +162,6 @@ export default function RoughCanvas({
 
   const { copyElementStyle, pasteElementStyle } = useStyleTransfer();
 
-  // ── Pointer events hook ──────────────────────────────────────────────────
   const {
     interactionRef,
     lastToolBeforeSpaceRef,
@@ -222,14 +202,9 @@ export default function RoughCanvas({
     spatialIndex,
   });
 
-  // Legacy createElement is removed — all element creation goes through
-  // useDrawingTools (startDrawing → updateDrawing → finishDrawing → commitDraft).
-
-  // Resize/rotate gesture entry is owned by the interaction controller (PR3).
   const handleResizeStart = interactionController.beginResize;
   const handleRotateStart = interactionController.beginRotate;
 
-  // ── Context menu ───────────────────────────────────────────────────────────
   const { contextMenuState, setContextMenuState, openContextMenu } = useContextMenu({
     readOnly,
     viewport,
@@ -238,7 +213,6 @@ export default function RoughCanvas({
     setSelectedIds,
   });
 
-  // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useCanvasKeyboard({
     interactionRef,
     lastToolBeforeSpaceRef,
@@ -260,14 +234,10 @@ export default function RoughCanvas({
     controller: interactionController,
   });
 
-  // ── Mouse wheel zoom & momentum ───────────────────────────────────────
   useCanvasWheel({ containerRef, containerReady });
 
   const collaboratorCursors = collaborators;
   const isPanning = useCanvasStore(state => state.isPanning);
-  // Per-tool surface cursor (Excalidraw parity): crosshair for creation
-  // tools, text for text, grab for hand, none where a custom ring/trail
-  // replaces the pointer (eraser ring, laser trail).
   const canvasCursor = useMemo(() => {
     if (isPanning) return 'grabbing';
     switch (activeTool) {

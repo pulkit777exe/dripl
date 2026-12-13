@@ -16,19 +16,6 @@ interface UseCanvasSyncOptions {
   elements: DriplElement[];
 }
 
-/**
- * Collaboration wiring for the canvas (ActionManager-style extraction).
- *
- * Owns everything that used to live inline in RoughCanvas:
- * - gesture lock mirroring (local ref → `element-lock` messages + remote
- *   reconcile guard),
- * - frontend tombstones (local + applied-remote deletes suppress stale
- *   add/update resurrection),
- * - `useCollaboration` callbacks (authoritative full sync, version-fenced
- *   delta merge),
- * - the broadcast-on-local-change effect with remote-echo suppression,
- * - the read-only-until-initial-sync guard.
- */
 export function useCanvasSync({
   roomSlug,
   shareToken = null,
@@ -37,19 +24,11 @@ export function useCanvasSync({
   elements,
 }: UseCanvasSyncOptions) {
   const setElements = useCanvasStore(state => state.setElements);
-  // `elements` reaches this hook through `useShallow` (RoughCanvas), which
-  // hides a publication whose contents are shallow-equal to the previous
-  // scene - the first sync into an empty room is exactly that. The broadcast
-  // effect must still run for it, or its one-shot remote-echo suppression
-  // leaks onto the next local edit and swallows it. `spatialVersion` is bumped
-  // by every `sceneChange`, so it is the precise publication counter to key on.
   const sceneVersion = useCanvasStore(state => state.spatialVersion);
 
   const suppressRemoteBroadcastRef = useRef(false);
   const hasReceivedInitialSyncRef = useRef(false);
   const hasReceivedLiveSceneRef = useRef(false);
-  // Frontend tombstones: ids are scoped to one room scene. A stale remote
-  // add/update for a deleted id is ignored instead of resurrecting it.
   const tombstonesRef = useRef(createTombstoneStore());
   const knownElementsRef = useRef<Map<string, DriplElement> | null>(null);
 
@@ -62,9 +41,6 @@ export function useCanvasSync({
     if (roomSlug) useCanvasStore.getState().clearHistory();
   }, [roomSlug, shareToken]);
 
-  // Gesture-lock guard for remote reconciliation. The collab callbacks are
-  // registered below before the gesture hook exists, so they read through
-  // this holder — published in an effect, never during render.
   const isGestureLockedRef = useRef<(id: string) => boolean>(() => false);
 
   const {
@@ -84,9 +60,6 @@ export function useCanvasSync({
       hasReceivedInitialSyncRef.current = true;
       suppressRemoteBroadcastRef.current = true;
       const localElements = useCanvasStore.getState().elements;
-      // Legacy encrypted-only rows can bootstrap from the decrypted scene
-      // until we see live data. A plaintext or established live room can be
-      // intentionally empty, including after deleting every element remotely.
       const keepShareScene =
         preserveEncryptedBootstrap &&
         !hasReceivedLiveSceneRef.current &&
@@ -144,13 +117,9 @@ export function useCanvasSync({
     if (!roomSlug) return;
     if (suppressRemoteBroadcastRef.current) {
       suppressRemoteBroadcastRef.current = false;
-      // Remote-applied change: refresh the baseline without tombstoning.
-      // Remote deletes are recorded via appliedDeleted in onRemoteElements.
       knownElementsRef.current = new Map(elements.map(el => [el.id, el]));
       return;
     }
-    // Local change: ids that vanished since the last baseline are local
-    // deletes — tombstone them so a racing remote add cannot resurrect them.
     const previous = knownElementsRef.current;
     const next = new Map(elements.map(element => [element.id, element]));
     if (previous) {
@@ -165,9 +134,6 @@ export function useCanvasSync({
 
   useEffect(() => {
     if (roomSlug && !hasReceivedInitialSyncRef.current) {
-      // Do not let a room page create local edits before the authenticated
-      // initial sync. Once sync has arrived, the server's readOnly flag owns
-      // the state and offline edits remain queueable.
       useCanvasStore.getState().setReadOnly(true);
     }
   }, [isConnected, roomSlug, shareToken]);

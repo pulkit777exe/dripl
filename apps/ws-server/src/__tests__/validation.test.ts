@@ -381,9 +381,6 @@ describe('sceneDeltaSchema (single hot-path gate)', () => {
   });
 
   it('rejects a delta containing a malformed element wholesale', () => {
-    // Socket handlers apply validated elements without re-parsing (see
-    // acceptValidated), so the gate must reject — never sanitize — a bad
-    // element. A passing message is proof every element inside is valid.
     const result = sceneDeltaSchema.safeParse({
       type: 'scene-delta',
       added: [validRectangle, { ...validRectangle, id: 'bad', width: -5 }],
@@ -588,9 +585,6 @@ describe('element type validation', () => {
   });
 
   it('accepts element with angle > 360 (radians are unbounded)', () => {
-    // The old wire schema bounded angle to ±360; the canonical schema leaves
-    // it unbounded because angles are radians. Stroke width, by contrast,
-    // stays bounded (max 100) as a renderer-sanity cap — see the test below.
     const result = addElementSchema.safeParse({
       type: 'add_element',
       element: { ...validRectangle, angle: 361 },

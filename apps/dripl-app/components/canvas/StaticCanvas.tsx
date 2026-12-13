@@ -24,14 +24,6 @@ type StaticFrameStatsWindow = Window & {
 const perfEnabled = process.env.NODE_ENV !== 'production';
 const MAX_RECORDED_FRAMES = 300;
 
-/**
- * Record the per-frame counters in development only.
- *
- * Timing a static frame cannot tell you whether the cost was allocating
- * per-element bitmaps or blitting thousands of them, and a single frame cannot
- * show whether viewport culling dropped elements. Recording every frame answers
- * both.
- */
 function publishFrameStats(stats: StaticSceneFrameStats): void {
   if (!perfEnabled || typeof window === 'undefined') return;
   const target = window as StaticFrameStatsWindow;
@@ -48,9 +40,7 @@ function publishFrameStats(stats: StaticSceneFrameStats): void {
 
 interface StaticCanvasProps {
   containerRef?: React.RefObject<HTMLDivElement>;
-  /** Complete scene, retained for relationship-aware rendering. */
   elements: DriplElement[];
-  /** Viewport candidates from the spatial index. */
   visibleElements?: readonly DriplElement[];
   viewport: Viewport;
   gridEnabled?: boolean;
@@ -86,11 +76,6 @@ const StaticCanvas: React.FC<StaticCanvasProps> = ({
   const dprRef = useRef(1);
   const sizeRef = useRef({ width: 0, height: 0 });
   const markDirtyRef = useRef<() => void>(() => undefined);
-  /**
-   * Elements still waiting for a cached bitmap after a frame that hit its
-   * allocation budget. They were drawn directly, so the scene is already
-   * correct; this only tracks that follow-up frames are still owed.
-   */
   const deferredRef = useRef(0);
   const propsRef = useRef({
     elements,
@@ -105,8 +90,6 @@ const StaticCanvas: React.FC<StaticCanvasProps> = ({
   const handleFrameStats = useCallback((stats: StaticSceneFrameStats) => {
     publishFrameStats(stats);
     if (stats.bitmapsDeferred > 0) {
-      // Schedule one more frame so the deferred elements get their cached
-      // bitmaps. The render loop coalesces, so this cannot stack frames.
       deferredRef.current = stats.bitmapsDeferred;
       markDirtyRef.current();
     } else {
@@ -169,12 +152,6 @@ const StaticCanvas: React.FC<StaticCanvasProps> = ({
   ]);
 
   useEffect(() => {
-    // Web fonts (Caveat for handwriting) load asynchronously after first
-    // paint. Text baked into cached bitmaps before that keeps fallback glyphs
-    // until something invalidates it — Excalidraw re-renders on font load for
-    // the same reason. Drop all cached bitmaps (versions are unchanged, so
-    // nothing else would rebuild them) and clear the text metrics cache, whose
-    // widths were measured in the fallback font.
     let cancelled = false;
     if (typeof document !== 'undefined' && document.fonts) {
       void document.fonts.ready.then(() => {
@@ -205,8 +182,6 @@ const StaticCanvas: React.FC<StaticCanvasProps> = ({
 
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
-      // Same rounding as `bootstrapCanvas` (Math.round): disagreeing by 1px at
-      // fractional sizes retriggered a backing-store resize + clear every frame.
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       markDirty();

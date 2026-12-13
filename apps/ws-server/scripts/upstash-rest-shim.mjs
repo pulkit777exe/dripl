@@ -1,29 +1,6 @@
-/**
- * Minimal Upstash-REST-protocol shim in front of a real Redis server.
- *
- * WHY THIS EXISTS: `@upstash/redis` speaks only the Upstash **REST** API, never
- * the Redis wire protocol. That is the whole point of the dependency — it is
- * what makes Upstash work from serverless runtimes — and it also means a plain
- * `redis:6379` container cannot be dropped in as `UPSTASH_REDIS_REST_URL`.
- * To exercise the lease code against a real Redis (real Lua, real SET NX PX,
- * real TTL expiry) this process terminates that REST surface and forwards to a
- * real Redis over TCP.
- *
- * Endpoints implemented, matching https://upstash.com/docs/redis/features/restapi:
- *   POST/GET /<command>/<arg>/<arg>/...   -> {"result": ...} | {"error": "..."}
- *   POST /pipeline                        -> [{"result":...},...]   (non-atomic)
- *   POST /multi-exec                      -> [{"result":...},...]   (atomic)
- *   POST /subscribe/<channel|pattern>     -> SSE stream of message events
- *
- * It also records every command it forwards, so the caller can count Redis
- * commands per scene mutation instead of guessing at it.
- *
- * Not part of the server: run it by hand for verification, never in production.
- */
 import net from 'node:net';
 import http from 'node:http';
 
-/** RESP request encoder: every argument is sent as a bulk string. */
 function encodeCommand(args) {
   const parts = [`*${args.length}\r\n`];
   for (const arg of args) {
@@ -34,7 +11,6 @@ function encodeCommand(args) {
   return parts.join('');
 }
 
-/** Incremental RESP reply parser (sufficient for the reply types Redis returns here). */
 class RespReader {
   constructor() {
     this.buffer = Buffer.alloc(0);
@@ -52,17 +28,9 @@ class RespReader {
       if (!reply) return;
       const waiter = this.waiters.shift();
       if (waiter) waiter(reply);
-      // Replies with no waiter are dropped. `tryParse` returning a reply always
-      // advanced the buffer, so this loop always terminates.
     }
   }
 
-  /**
-   * Parse one reply, or return null if the buffer does not yet hold a complete
-   * one. The snapshot/restore wrapper matters: an array element that is itself
-   * incomplete must leave the buffer exactly as it found it, or the next
-   * `drain()` re-reads from a desynchronised offset and spins forever.
-   */
   tryParse() {
     const snapshot = this.buffer;
     const result = this.tryParseInner();
@@ -71,8 +39,6 @@ class RespReader {
   }
 
   tryParseInner(depth = 0) {
-    // A depth guard turns a parser desync into a diagnosable error instead of a
-    // stack overflow that takes the shim (and with it the proof) down silently.
     if (depth > 16) {
       throw new Error(
         `RESP nesting exceeded 16; first bytes: ${this.buffer.subarray(0, 64).toString('hex')}`
@@ -107,15 +73,11 @@ class RespReader {
         return { kind: 'bulk', value };
       }
       case '*': {
-        // Advance past the array header before reading elements. Without this
-        // every element re-parses the `*N` header itself and recurses forever.
         this.buffer = this.buffer.subarray(headerLength);
         const count = Number(header);
         if (count === -1) {
           return { kind: 'nil', value: null };
         }
-        // A nested array is the reply shape the @upstash/ratelimit Lua returns;
-        // anything beyond a plausible element count is a desync, not a reply.
         if (!Number.isInteger(count) || count < 0 || count > 1_000_000) {
           throw new Error(
             `implausible RESP array length "${header}"; first bytes: ${this.buffer.subarray(0, 64).toString('hex')}`
@@ -143,12 +105,6 @@ class RespReader {
   }
 }
 
-/**
- * One pooled connection per concurrent command stream. A single shared
- * connection would need a demultiplexing reply queue; commands here are issued
- * one at a time per shim request and pub/sub uses its own connection, so a
- * small pool with checkout is both simpler and enough.
- */
 class RedisConnectionPool {
   constructor(host, port) {
     this.host = host;
@@ -188,25 +144,18 @@ class RedisConnectionPool {
   async command(args) {
     const connection = await this.acquire();
     try {
-      // No stale-reply drain: every command below reads exactly one reply, so
-      // an idle connection's reader is always positioned at a reply boundary.
-      // Registering a throwaway waiter *before* writing would instead consume
-      // this command's own reply and hang forever on the next read.
       connection.socket.write(encodeCommand(args));
       const reply = await connection.reader.next();
       return reply;
     } catch (err) {
       connection.broken = true;
       connection.socket.destroy();
-      // Reject so a malformed reply fails the one HTTP request that caused it
-      // instead of desynchronising this connection for every later command.
       return { kind: 'error', value: `${err.message} [cmd: ${String(args[0]).toUpperCase()}]` };
     } finally {
       this.release(connection);
     }
   }
 
-  /** Dedicated connection for a long-lived (pub/sub) command. */
   async subscribe(args, onEvent, onError) {
     const socket = net.connect({ host: this.host, port: this.port });
     const reader = new RespReader();
@@ -217,7 +166,6 @@ class RedisConnectionPool {
       socket.once('error', reject);
     });
     socket.write(encodeCommand(args));
-    // RESP pub/sub pushes unsolicited arrays forever; feed them to the caller.
     for (;;) {
       const reply = await reader.next();
       if (reply.kind === 'error') {
@@ -247,7 +195,6 @@ function replyToJson(reply) {
 
 export function createUpstashRestShim({ redisHost, redisPort, httpPort, quiet = false }) {
   const pool = new RedisConnectionPool(redisHost, redisPort);
-  /** Every forwarded command, in order. The hot-path cost claim is a count of these. */
   const commandLog = [];
   const subscriptions = new Set();
 
@@ -260,8 +207,6 @@ export function createUpstashRestShim({ redisHost, redisPort, httpPort, quiet = 
     commandLog.push(entry);
     if (!quiet) process.stderr.write(`[shim:${source}] > ${args[0]}\n`);
     return pool.command(normaliseForStockRedis(args)).then(reply => {
-      // `done` is what makes a hang diagnosable: an entry with no matching
-      // `done` is a command that never came back from Redis.
       entry.done = true;
       if (!quiet) {
         process.stderr.write(
@@ -272,18 +217,8 @@ export function createUpstashRestShim({ redisHost, redisPort, httpPort, quiet = 
     });
   };
 
-  /**
-   * `@upstash/ratelimit` ships its Lua with an Upstash-only shebang,
-   * `#!lua flags=allow-key-locking`, which stock Redis rejects with
-   * "ERR Unexpected flag in script shebang". The flag only relaxes Upstash's
-   * key-locking restriction; on a real single-node Redis there is nothing to
-   * relax. Strip the shebang line before forwarding, so this shim can stand in
-   * for Upstash without silently becoming a different rate limiter.
-   */
   function normaliseForStockRedis(args) {
     const verb = String(args[0] ?? '').toUpperCase();
-    // EVALSHA carries only a digest (the script was loaded by a prior EVAL), so
-    // there is nothing to rewrite.
     if (verb !== 'EVAL') return args;
     if (typeof args[1] === 'string' && args[1].startsWith('#!')) {
       const body = args[1].split('\n').slice(1).join('\n');
@@ -300,11 +235,6 @@ export function createUpstashRestShim({ redisHost, redisPort, httpPort, quiet = 
         const url = new URL(req.url, 'http://127.0.0.1');
         const body = Buffer.concat(chunks).toString('utf8');
 
-        // --- pub/sub: SSE. `@upstash/redis` uses `POST /subscribe/<channel>` and
-        // `POST /psubscribe/<pattern>` with `Accept: text/event-stream`, and its
-        // frames are COMMA-SEPARATED, not JSON: `pmessage,<pattern>,<channel>,<payload>`.
-        // Getting that framing wrong fails silently — the client just never
-        // receives a message — so it is worth stating explicitly.
         const subscribeMatch = /^\/(p?subscribe)\/(.+)$/.exec(url.pathname);
         if (subscribeMatch) {
           const isPattern = subscribeMatch[1] === 'psubscribe';
@@ -381,8 +311,6 @@ export function createUpstashRestShim({ redisHost, redisPort, httpPort, quiet = 
             return;
           }
 
-          // Single command. Upstash sends it either as path segments or as a
-          // JSON array body, and appends the body as the last argument.
           let args;
           const segments = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
           if (segments.length > 0) {
@@ -423,7 +351,6 @@ function matchPattern(pattern, channel) {
   return new RegExp(`^${source}$`).test(channel);
 }
 
-// Standalone mode: `node scripts/upstash-rest-shim.mjs [httpPort] [redisHost] [redisPort]`
 if (import.meta.url === `file://${process.argv[1]}`) {
   const httpPort = Number(process.argv[2] ?? 8099);
   const redisHost = process.argv[3] ?? '127.0.0.1';

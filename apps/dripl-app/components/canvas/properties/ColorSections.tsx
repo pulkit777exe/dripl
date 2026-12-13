@@ -10,12 +10,6 @@ import {
   type PanelSectionProps,
 } from './PanelPrimitives';
 
-/**
- * Colors are stored theme-neutrally (the same value a saved file carries) and
- * transformed only for display. The picker therefore shows exactly what the
- * canvas will paint in the current theme instead of the stored light-mode
- * value — a white stroke in dark mode previews as the near-black it becomes.
- */
 function useDisplayTheme(): 'light' | 'dark' {
   const { resolvedTheme } = useTheme();
   return resolvedTheme === 'dark' ? 'dark' : 'light';

@@ -72,14 +72,10 @@ describe('DualCanvas layering', () => {
   it('makes the whole wrapper transparent to pointer events', () => {
     const { container } = renderDual();
     const wrapper = container.firstElementChild as HTMLElement;
-    // Individual layers opt back in; the wrapper itself must not swallow
-    // events aimed at the canvas chrome around it.
     expect(wrapper.style.pointerEvents).toBe('none');
   });
 
   it('sizes both backing stores from the container, not the viewport', () => {
-    // The container is 800x600 in this harness; the viewport is deliberately
-    // different. Zoom affects the drawn scene, not the surface size.
     renderDual({ viewport: { x: 25, y: -10, width: 640, height: 480, zoom: 1.5 } });
 
     const canvases = Array.from(document.querySelectorAll<HTMLCanvasElement>('canvas'));
@@ -99,7 +95,6 @@ describe('DualCanvas layering', () => {
       this: HTMLCanvasElement
     ) {
       calls += 1;
-      // Blow up on the interactive layer only, after the static one is fine.
       if (calls === 2) throw new Error('interactive layer exploded');
       return original.call(this, '2d') as CanvasRenderingContext2D | null;
     } as never);
