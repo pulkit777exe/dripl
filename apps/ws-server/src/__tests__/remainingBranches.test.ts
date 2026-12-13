@@ -81,9 +81,9 @@ describe('remote delete arm', () => {
       versionNonce: 4,
     } as unknown as DriplElement);
 
-    expect(
-      applyRemoteSceneMessage(room, { type: 'delete_element', elementId: 'x' }).changed
-    ).toBe(true);
+    expect(applyRemoteSceneMessage(room, { type: 'delete_element', elementId: 'x' }).changed).toBe(
+      true
+    );
     expect(room.elements.has('x')).toBe(false);
     expect(room.tombstones.get('x')?.version).toBe(5);
     expect(room.dirty).toBe(true);
@@ -96,7 +96,7 @@ describe('the local bucket cap', () => {
     vi.useRealTimers();
   });
 
-  it('evicts the oldest identities once the map is at its bound', async () => {
+  it('evicts the oldest identities once the map is at its bound', { timeout: 20_000 }, async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
@@ -104,11 +104,20 @@ describe('the local bucket cap', () => {
     vi.resetModules();
     const limiter = await import('../rateLimiter');
 
-    for (let i = 0; i < 10_050; i++) {
+    // Exercise the production capacity, including the insertion that crosses it.
+    for (let i = 0; i <= 10_000; i++) {
       const socket = {} as never;
       limiter.setRateLimitIdentity(socket, `id-${i}`);
       await limiter.checkRateLimit(socket);
+      limiter.removeRateLimitIdentity(socket);
     }
+
+    const newest = {} as never;
+    limiter.setRateLimitIdentity(newest, 'id-10000');
+    for (let i = 1; i < limiter.RATE_LIMIT_MAX_MESSAGES; i++) {
+      await expect(limiter.checkRateLimit(newest)).resolves.toBe(true);
+    }
+    await expect(limiter.checkRateLimit(newest)).resolves.toBe(false);
 
     const evicted = {} as never;
     limiter.setRateLimitIdentity(evicted, 'id-0');

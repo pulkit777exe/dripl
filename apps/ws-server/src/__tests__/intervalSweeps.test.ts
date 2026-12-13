@@ -39,6 +39,7 @@ vi.mock('../redis', () => ({
 
 const env: Record<string, string> = {
   NODE_ENV: 'test',
+  RUN_WS_INTEGRATION: 'false',
   DATABASE_URL: 'postgres://test:test@127.0.0.1:5432/test',
   INTERNAL_SECRET: 'ws-intervals-internal',
   HTTP_SERVER_URL: 'http://127.0.0.1:3999',
@@ -50,19 +51,27 @@ const env: Record<string, string> = {
   UPSTASH_REDIS_REST_TOKEN: '',
 };
 
-async function importServerWithFakeIntervals(): Promise<{
-  wss: { clients: { size: number } };
-  stopForTests: () => Promise<void>;
-}> {
+let stopImportedServer: (() => Promise<void>) | undefined;
+
+async function importServerWithFakeIntervals(saveInterval = '') {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+  vi.stubEnv('PERIODIC_SAVE_INTERVAL_MS', saveInterval);
   vi.resetModules();
   const module = await import('../index');
-  return { wss: module.wss, stopForTests: module.stopForTests };
+  stopImportedServer = module.stopForTests;
+  return module.wss;
+}
+
+async function stopServer(): Promise<void> {
+  const stop = stopImportedServer;
+  stopImportedServer = undefined;
+  await stop?.();
 }
 
 describe('interval wiring', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    await stopServer();
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllEnvs();
@@ -70,83 +79,69 @@ describe('interval wiring', () => {
   });
 
   it('runs the periodic save sweep on its interval', async () => {
-    vi.stubEnv('PERIODIC_SAVE_INTERVAL_MS', '15000');
-    const { stopForTests } = await importServerWithFakeIntervals();
+    await importServerWithFakeIntervals();
 
-    await vi.advanceTimersByTimeAsync(15_000);
+    vi.advanceTimersByTime(15_000);
     expect(lifecycleSpies.runPeriodicSave).toHaveBeenCalled();
-
-    await stopForTests();
   });
 
   it('honours a configured periodic save interval', async () => {
-    vi.stubEnv('PERIODIC_SAVE_INTERVAL_MS', '3000');
-    await importServerWithFakeIntervals();
+    await importServerWithFakeIntervals('3000');
 
-    await vi.advanceTimersByTimeAsync(2_999);
+    vi.advanceTimersByTime(2_999);
     expect(lifecycleSpies.runPeriodicSave).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
+    vi.advanceTimersByTime(1);
     expect(lifecycleSpies.runPeriodicSave).toHaveBeenCalledTimes(1);
   });
 
   it('runs the lock sweep on its 5s interval', async () => {
-    const { stopForTests } = await importServerWithFakeIntervals();
+    await importServerWithFakeIntervals();
 
-    await vi.advanceTimersByTimeAsync(5_000);
+    vi.advanceTimersByTime(5_000);
     expect(lifecycleSpies.runLockSweep).toHaveBeenCalled();
-
-    await stopForTests();
   });
 
   it('runs the authorization sweep on its 15s interval', async () => {
-    const { stopForTests } = await importServerWithFakeIntervals();
+    await importServerWithFakeIntervals();
 
-    await vi.advanceTimersByTimeAsync(15_000);
+    vi.advanceTimersByTime(15_000);
     expect(lifecycleSpies.runAuthorizationSweep).toHaveBeenCalled();
-
-    await stopForTests();
   });
 
   it('runs the heartbeat sweep with the live client set', async () => {
-    const { wss, stopForTests } = await importServerWithFakeIntervals();
+    const wss = await importServerWithFakeIntervals();
 
-    await vi.advanceTimersByTimeAsync(30_000);
+    vi.advanceTimersByTime(30_000);
 
     expect(lifecycleSpies.runHeartbeatTick).toHaveBeenCalledTimes(1);
     const arg = lifecycleSpies.runHeartbeatTick.mock.calls[0]?.[0];
     expect(arg).toBe(wss.clients);
-
-    await stopForTests();
   });
 
   it('runs the reconciliation sweep on its 60s interval', async () => {
-    const { stopForTests } = await importServerWithFakeIntervals();
+    await importServerWithFakeIntervals();
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    vi.advanceTimersByTime(60_000);
     expect(lifecycleSpies.runReconciliation).toHaveBeenCalled();
-
-    await stopForTests();
   });
 
   it('repeats every sweep on its interval rather than firing once', async () => {
-    const { stopForTests } = await importServerWithFakeIntervals();
+    await importServerWithFakeIntervals();
 
-    await vi.advanceTimersByTimeAsync(15_000 * 3);
+    vi.advanceTimersByTime(15_000 * 3);
 
     expect(lifecycleSpies.runPeriodicSave).toHaveBeenCalledTimes(3);
     expect(lifecycleSpies.runLockSweep).toHaveBeenCalledTimes(9);
     expect(lifecycleSpies.runAuthorizationSweep).toHaveBeenCalledTimes(3);
-
-    await stopForTests();
   });
 
   it('stops every sweep when the server is stopped', async () => {
-    const { stopForTests } = await importServerWithFakeIntervals();
-    await vi.advanceTimersByTimeAsync(30_000);
+    await importServerWithFakeIntervals();
+    vi.advanceTimersByTime(30_000);
     vi.clearAllMocks();
 
-    await stopForTests();
-    await vi.advanceTimersByTimeAsync(120_000);
+    await stopServer();
+    vi.advanceTimersByTime(120_000);
 
     expect(lifecycleSpies.runHeartbeatTick).not.toHaveBeenCalled();
     expect(lifecycleSpies.runPeriodicSave).not.toHaveBeenCalled();
