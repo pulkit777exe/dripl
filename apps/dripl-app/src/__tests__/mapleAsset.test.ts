@@ -3,11 +3,9 @@
  * pre-optimized static file, and none of its usages may route back through the
  * `/_next/image` runtime optimizer.
  *
- * The failure mode was subtle. `AuthShell` marks the image `priority`, which
- * makes it a render-blocking resource. When the same static asset was pushed
- * through the optimizer, that render-blocking request intermittently never
- * responded, so the browser `load` event never fired and e2e timed out on
- * `/login` and `/signup` while `/` passed.
+ * The previous auth hero coupled the browser's load event to an optimizer
+ * request that intermittently stalled. The desktop-only auth artwork now
+ * loads lazily from the same static file.
  */
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
@@ -69,6 +67,16 @@ const USAGES = [
   },
 ];
 
+function mapleAttributes(source: string) {
+  const start = source.indexOf('src="/maple.webp"');
+  expect(start).toBeGreaterThanOrEqual(0);
+  return source
+    .slice(start, source.indexOf('/>', start))
+    .split('\n')
+    .filter(line => !line.trim().startsWith('//'))
+    .join('\n');
+}
+
 describe('maple brand asset', () => {
   it('ships a pre-optimized webp and no longer ships the 1.7MB png', () => {
     const files = readdirSync(PUBLIC_DIR);
@@ -93,40 +101,31 @@ describe('maple brand asset', () => {
   it.each(USAGES)('$label points at the webp and opts out of the optimizer', ({ file }) => {
     const source = readFileSync(file, 'utf-8');
 
-    expect(source).toContain('src="/maple.webp"');
     expect(source).not.toContain('maple.png');
-    // The whole point of the fix: no render-blocking request may depend on
-    // the optimizer for a pre-optimized local asset. Scoped to the maple
-    // element's own attributes, since `next/image` still supports the
-    // optimizer for the other (remote, user-uploaded) images in these files.
-    const start = source.indexOf('src="/maple.webp"');
-    // Comments live inside the JSX attributes, so scan JSX lines only.
-    const mapleBlock = source
-      .slice(start, source.indexOf('/>', start))
-      .split('\n')
-      .filter(line => !line.trim().startsWith('//'))
-      .join('\n');
-    expect(mapleBlock).toContain('unoptimized');
+    const mapleBlock = mapleAttributes(source);
+    expect(mapleBlock).toMatch(/\bunoptimized(?=\s|$)/);
     expect(mapleBlock).not.toContain('_next/image');
   });
 
-  it('AuthShell keeps its preload hint, since the hero genuinely should be preloaded', () => {
-    const authShellUsage = USAGES[1]!;
-    const source = readFileSync(authShellUsage.file, 'utf-8');
-
-    expect(source).toMatch(
-      /unoptimized[\s\S]*?\n\s*className="object-cover pointer-events-none"\n\s*priority/
-    );
+  it('loads the desktop auth artwork lazily', () => {
+    const source = readFileSync(USAGES[1]!.file, 'utf-8');
+    const artwork = mapleAttributes(source);
+    expect(source).toMatch(/<aside className="[^"]*\bhidden\b[^"]*\blg:block\b/);
+    expect(artwork).toContain('loading="lazy"');
+    expect(artwork).not.toMatch(/\b(?:priority|preload)\b/);
   });
 
   it('preserves the layout contract at every usage site', () => {
-    const [page, authShell, sidebar] = USAGES.map(u => readFileSync(u.file, 'utf-8'));
+    const [page, authShell, sidebar] = USAGES.map(u =>
+      mapleAttributes(readFileSync(u.file, 'utf-8'))
+    );
 
-    // 52vw full-bleed heroes keep their sizes + object-cover + pointer-events-none.
+    expect(page).toContain('sizes="52vw"');
+    expect(authShell).toContain('sizes="50vw"');
     for (const source of [page, authShell]) {
-      expect(source).toContain('sizes="52vw"');
-      expect(source).toMatch(/object-cover/);
+      expect(source).toContain('object-cover');
       expect(source).toContain('pointer-events-none');
+      expect(source).toContain('alt=""');
     }
 
     // The landing CTA keeps its blend/opacity treatment.
@@ -136,10 +135,6 @@ describe('maple brand asset', () => {
     expect(sidebar).toContain('sizes="32px"');
     expect(sidebar).toContain('object-contain p-1');
     expect(sidebar).toContain('alt="Workspace icon"');
-
-    // Decorative heroes stay alt="" so assistive tech ignores them.
-    expect(page).toMatch(/src="\/maple\.webp"\n\s*alt=""/);
-    expect(authShell).toMatch(/src="\/maple\.webp"\n\s*alt=""/);
   });
 
   it('the webp is a well-formed, opaque container at the original 3:2 geometry', () => {

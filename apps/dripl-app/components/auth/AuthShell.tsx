@@ -73,7 +73,15 @@ export function AuthShell({ title, subtitle, children, isError, onErrorShake }: 
       </main>
 
       <aside className="relative m-4 ml-0 hidden min-w-0 overflow-hidden rounded-3xl bg-[#24211e] lg:block">
-        <Image src="/maple.webp" alt="" fill sizes="50vw" unoptimized className="object-cover" />
+        <Image
+          src="/maple.webp"
+          alt=""
+          fill
+          sizes="50vw"
+          unoptimized
+          loading="lazy"
+          className="object-cover pointer-events-none"
+        />
       </aside>
     </div>
   );
