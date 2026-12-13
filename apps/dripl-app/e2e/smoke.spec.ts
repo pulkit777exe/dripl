@@ -49,3 +49,20 @@ test.describe('Login Page', () => {
     await expect(page.getByLabel('Email address')).toBeEditable();
   });
 });
+
+test.describe('Unhydrated account forms', () => {
+  test.use({ javaScriptEnabled: false });
+
+  for (const [path, submit] of [
+    ['/login', 'Sign in with email'],
+    ['/signup', 'Sign up with email'],
+  ] as const) {
+    test(`${path} keeps credentials out of the URL before JavaScript loads`, async ({ page }) => {
+      await page.goto(path);
+      const form = page.locator('form');
+      await expect(form).toHaveAttribute('method', 'post');
+      await expect(form.getByLabel('Password')).toBeDisabled();
+      await expect(form.getByRole('button', { name: submit })).toBeDisabled();
+    });
+  }
+});

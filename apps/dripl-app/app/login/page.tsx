@@ -44,6 +44,7 @@ export default function LoginPage(): React.ReactNode {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<ReactNode>('');
   const [callbackError, setCallbackError] = useState('');
+  const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const inFlightRef = useRef(false);
   const router = useRouter();
@@ -57,12 +58,13 @@ export default function LoginPage(): React.ReactNode {
     if (errorParam) {
       setCallbackError(loginErrorMessage(errorParam));
     }
+    setReady(true);
   }, []);
 
   const handleSubmit = async (event?: React.FormEvent) => {
+    event?.preventDefault();
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    if (event) event.preventDefault();
     setError('');
     setCallbackError('');
     setLoading(true);
@@ -99,7 +101,7 @@ export default function LoginPage(): React.ReactNode {
 
       <GoogleAuthLink href={`/api/auth/google?next=${encodeURIComponent(nextPath)}`} />
 
-      <form onSubmit={handleSubmit} className="space-y-3">
+      <form method="post" onSubmit={handleSubmit} className="space-y-3">
         <label htmlFor="login-email" className={authLabelClassName}>
           Email address
         </label>
@@ -112,6 +114,7 @@ export default function LoginPage(): React.ReactNode {
           onChange={event => setEmail(event.target.value)}
           placeholder="Enter your email"
           className={authFieldClassName}
+          disabled={!ready}
           required
         />
         <label htmlFor="login-password" className={authLabelClassName}>
@@ -126,6 +129,7 @@ export default function LoginPage(): React.ReactNode {
           onChange={event => setPassword(event.target.value)}
           placeholder="Password"
           className={authFieldClassName}
+          disabled={!ready}
           required
         />
         <div className="flex justify-end">
@@ -136,7 +140,7 @@ export default function LoginPage(): React.ReactNode {
             Forgot password?
           </Link>
         </div>
-        <button type="submit" disabled={loading} className={authSubmitClassName}>
+        <button type="submit" disabled={!ready || loading} className={authSubmitClassName}>
           {loading ? (
             <>
               <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full motion-safe:animate-spin" />

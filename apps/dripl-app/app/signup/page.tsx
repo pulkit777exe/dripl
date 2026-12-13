@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AuthShell } from '@/components/auth/AuthShell';
@@ -18,15 +18,20 @@ export default function SignupPage(): React.ReactNode {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<ReactNode>('');
+  const [ready, setReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const inFlightRef = useRef(false);
   const router = useRouter();
   const { signup } = useAuth();
 
+  useEffect(() => {
+    setReady(true);
+  }, []);
+
   const handleSubmit = async (event?: React.FormEvent) => {
+    event?.preventDefault();
     if (inFlightRef.current) return;
     inFlightRef.current = true;
-    if (event) event.preventDefault();
     setError('');
     setLoading(true);
 
@@ -61,7 +66,7 @@ export default function SignupPage(): React.ReactNode {
 
       <GoogleAuthLink href="/api/auth/google" />
 
-      <form onSubmit={handleSubmit} className="space-y-3">
+      <form method="post" onSubmit={handleSubmit} className="space-y-3">
         <label htmlFor="signup-name" className={authLabelClassName}>
           Full name
         </label>
@@ -74,6 +79,7 @@ export default function SignupPage(): React.ReactNode {
           onChange={event => setName(event.target.value)}
           placeholder="Full name"
           className={authFieldClassName}
+          disabled={!ready}
         />
         <label htmlFor="signup-email" className={authLabelClassName}>
           Email address
@@ -87,6 +93,7 @@ export default function SignupPage(): React.ReactNode {
           onChange={event => setEmail(event.target.value)}
           placeholder="Enter your email"
           className={authFieldClassName}
+          disabled={!ready}
           required
         />
         <label htmlFor="signup-password" className={authLabelClassName}>
@@ -101,9 +108,10 @@ export default function SignupPage(): React.ReactNode {
           onChange={event => setPassword(event.target.value)}
           placeholder="Password"
           className={authFieldClassName}
+          disabled={!ready}
           required
         />
-        <button type="submit" disabled={loading} className={authSubmitClassName}>
+        <button type="submit" disabled={!ready || loading} className={authSubmitClassName}>
           {loading ? (
             <>
               <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full motion-safe:animate-spin" />
