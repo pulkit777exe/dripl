@@ -34,7 +34,11 @@ export function createRateLimiter(options: {
   if (redisUrl && redisToken) {
     try {
       distributed = new Ratelimit({
-        redis: new Redis({ url: redisUrl, token: redisToken }),
+        redis: new Redis({
+          url: redisUrl,
+          token: redisToken,
+          retry: { retries: 1, backoff: () => 100 },
+        }),
         limiter: Ratelimit.slidingWindow(options.limit, `${Math.ceil(options.windowMs / 1000)} s`),
         prefix: options.prefix,
       });
