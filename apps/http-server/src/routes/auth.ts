@@ -311,7 +311,7 @@ authRouter.post('/google', async (req, res) => {
       res,
       isCode ? 503 : 401,
       isCode ? 'GOOGLE_NOT_CONFIGURED' : 'INVALID_GOOGLE_TOKEN',
-      'Google sign-in is unavailable'
+      isCode ? 'Google sign-in is unavailable' : 'Invalid Google token'
     );
     return;
   }
