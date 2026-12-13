@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { Search } from 'lucide-react';
 import { FileBrowser } from '@/components/dashboard/FileBrowser';
 import { apiClient, type FileSummary } from '@/lib/api';
 
@@ -172,37 +173,25 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
   );
 
   return (
-    <div className="flex h-full w-full bg-[#F0EDE6]">
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top bar */}
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E4E0D9] bg-[#FAFAF7] px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <h1 className="text-[15px] font-semibold text-[#1A1917]">Your Files</h1>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="relative">
-              <input
-                type="search"
-                aria-label="Search files"
-                value={search}
-                onChange={event => handleSearch(event.target.value)}
-                placeholder="Search files..."
-                className="w-56 h-8 rounded-md border border-[#D4D0C9] bg-white px-3 py-1.5 pl-8 text-[13px] text-[#1A1917] placeholder:text-[#9B9890] focus:outline-none focus:border-[#E8462A] transition-colors"
-              />
-              <svg
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#9B9890]"
-                fill="none"
-                stroke="currentColor"
-                viewBox="0 0 24 24"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                />
-              </svg>
-            </div>
+    <div className="flex h-full w-full bg-(--color-background)">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="flex flex-col justify-between gap-4 border-b border-(--color-border) bg-(--color-card) px-4 py-5 sm:flex-row sm:items-center sm:px-6">
+          <h1 className="text-2xl font-semibold tracking-tight text-(--color-foreground)">
+            Your Files
+          </h1>
+          <div className="relative w-full sm:max-w-64">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-(--color-muted-foreground)"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              aria-label="Search files"
+              value={search}
+              onChange={event => handleSearch(event.target.value)}
+              placeholder="Search files..."
+              className="h-11 w-full rounded-xl border border-(--color-border) bg-(--color-background) pr-3 pl-9 text-base text-(--color-foreground) outline-none placeholder:text-(--color-muted-foreground) focus:border-(--color-ring) focus:ring-2 focus:ring-(--color-ring)/25 sm:text-sm"
+            />
           </div>
         </header>
         {(actionError || failedQuery) && (

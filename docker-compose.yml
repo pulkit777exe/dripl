@@ -41,6 +41,7 @@ services:
       BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
+      NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:3002/api}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in the environment}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in the environment}
@@ -120,8 +121,6 @@ services:
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in the environment}
       BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?Set GOOGLE_CLIENT_ID in the environment}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:?Set GOOGLE_CLIENT_SECRET in the environment}
       # Server-side BFF calls use the internal address; browser-facing values
       # remain localhost URLs so they work from the host.
       HTTP_SERVER_URL: http://http-server:3002

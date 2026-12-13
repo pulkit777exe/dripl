@@ -19,12 +19,12 @@ import { Skeleton } from '@/components/ui/LoadingState';
  */
 export default function DashboardLoading() {
   return (
-    <div className="flex h-dvh w-full bg-[#F0EDE6]">
+    <div className="flex h-full w-full bg-(--color-background)">
       <div className="flex-1 flex flex-col min-w-0">
         {/* Same top bar the page renders. */}
-        <header className="flex items-center justify-between border-b border-[#E4E0D9] bg-[#FAFAF7] px-6 py-3">
-          <Skeleton className="h-4 w-24" />
-          <Skeleton className="h-8 w-56" />
+        <header className="flex flex-col justify-between gap-4 border-b border-(--color-border) bg-(--color-card) px-4 py-5 sm:flex-row sm:items-center sm:px-6">
+          <Skeleton className="h-8 w-24" />
+          <Skeleton className="h-11 w-full rounded-xl sm:max-w-64" />
         </header>
 
         {/* Same container, heading row and grid the page renders. */}

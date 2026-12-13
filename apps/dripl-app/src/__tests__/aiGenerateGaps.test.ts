@@ -102,7 +102,6 @@ function makeRequest(
 describe('/api/ai/generate — gate ordering, retry and upstream classification', () => {
   let routeModule: {
     POST: (request: NextRequest) => Promise<Response>;
-    clearAiRateLimitState: () => void;
   };
 
   beforeEach(async () => {
@@ -121,7 +120,6 @@ describe('/api/ai/generate — gate ordering, retry and upstream classification'
     vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
     routeModule = await import('@/app/api/ai/generate/route');
-    routeModule.clearAiRateLimitState();
   });
 
   afterEach(() => {

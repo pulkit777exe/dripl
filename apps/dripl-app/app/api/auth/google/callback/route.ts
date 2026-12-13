@@ -1,3 +1,4 @@
+import { authReturnPath } from '@/lib/auth-return-path';
 import { bffClientHeaders } from '@/lib/server/bff-client';
 import { NextResponse, type NextRequest } from 'next/server';
 import { cookies } from 'next/headers';
@@ -11,7 +12,7 @@ import {
   setHttpOnlySessionCookie,
 } from '@/lib/server/session-cookie';
 import { apiBaseUrl } from '@/lib/server/api-base-url';
-import { getGoogleOAuthConfig } from '../google-config';
+import { googleCallbackUrl } from '../google-config';
 
 export async function GET(request: NextRequest) {
   const code = request.nextUrl.searchParams.get('code');
@@ -20,9 +21,7 @@ export async function GET(request: NextRequest) {
 
   const cookieStore = await cookies();
   const cookieState = cookieStore.get('oauth_state')?.value;
-  const cookieNext = cookieStore.get('oauth_next')?.value;
-  const nextPath =
-    cookieNext?.startsWith('/') && !cookieNext.startsWith('//') ? cookieNext : '/dashboard';
+  const nextPath = authReturnPath(cookieStore.get('oauth_next')?.value);
 
   // Clear the state cookies regardless of outcome
   cookieStore.delete('oauth_state');
@@ -40,74 +39,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/login?error=missing_code', request.url));
   }
 
-  let oauth: { clientId: string; clientSecret: string; frontendUrl: string; redirectUri: string };
   try {
-    oauth = getGoogleOAuthConfig();
-  } catch {
-    logError(JSON.stringify({ level: 'error', event: 'google_oauth_not_configured' }));
-    return NextResponse.redirect(new URL('/login?error=oauth_not_configured', request.url));
-  }
-
-  try {
-    // Exchange authorization code for tokens
-    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        code,
-        client_id: oauth.clientId,
-        client_secret: oauth.clientSecret,
-        redirect_uri: oauth.redirectUri,
-        grant_type: 'authorization_code',
-      }),
-    });
-
-    if (!tokenResponse.ok) {
-      const errorBody = await tokenResponse.text();
-
-      // Google's error class is the only thing that distinguishes the three real
-      // causes, so surface it instead of collapsing them into one string.
-      let googleError: string | undefined;
-      try {
-        googleError = (JSON.parse(errorBody) as { error?: string }).error;
-      } catch {
-        // A non-JSON body (proxy error page, for example) is itself the signal.
-      }
-
-      // `hasClientSecret` used to be reported here and was worse than useless: it
-      // is true for a secret that is present and rejected, so it read as a
-      // success signal. Length and the Google prefix shape actually tell you
-      // something.
-      const secretLooksRight = /^GOCSPX-/.test(oauth.clientSecret ?? '');
-
-      logError(
-        JSON.stringify({
-          level: 'error',
-          event: 'google_token_exchange_failed',
-          status: tokenResponse.status,
-          googleError,
-          body: errorBody,
-          redirectUri: oauth.redirectUri,
-          clientIdPresent: !!oauth.clientId,
-          clientSecretLength: oauth.clientSecret?.length ?? 0,
-          clientSecretLooksWellFormed: secretLooksRight,
-        })
-      );
-
-      // Keep the generic query param the UI already handles, and put the specific
-      // reason in the log so a failure is diagnosable without a code change.
-      return NextResponse.redirect(new URL('/login?error=token_exchange_failed', request.url));
-    }
-
-    const tokens = await tokenResponse.json();
-    const idToken = tokens.id_token as string;
-
-    // Call http-server to verify the token and create/get the user
     const authResponse = await fetch(`${apiBaseUrl()}/auth/google`, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/json', ...bffClientHeaders(request.headers) },
-      body: JSON.stringify({ token: idToken }),
+      body: JSON.stringify({ code, redirectUri: googleCallbackUrl().href }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(15_000),
     });
 
     if (!authResponse.ok) {
@@ -118,13 +57,15 @@ export async function GET(request: NextRequest) {
           status: authResponse.status,
         })
       );
-      return NextResponse.redirect(new URL('/login?error=auth_failed', request.url));
+      const body = await authResponse.json().catch(() => null);
+      let errorCode = 'auth_failed';
+      if (body?.error === 'GOOGLE_TOKEN_EXCHANGE_FAILED') errorCode = 'token_exchange_failed';
+      else if (body?.error === 'GOOGLE_NOT_CONFIGURED') errorCode = 'oauth_not_configured';
+      else if (authResponse.status === 429) errorCode = 'google_rate_limited';
+      else if (authResponse.status >= 500) errorCode = 'google_unavailable';
+      return NextResponse.redirect(new URL(`/login?error=${errorCode}`, request.url));
     }
 
-    // Session transfer is only through Set-Cookie, never a browser-readable
-    // response body or JavaScript-readable session cookie. Keep both an
-    // app-origin HttpOnly cookie (for Next server components) and forward the
-    // API-origin HttpOnly cookie (for browser-to-API requests).
     const sessionSetCookie = namedSetCookie(authResponse.headers, SESSION_COOKIE);
     const sessionToken = sessionSetCookie ? setCookieValue(sessionSetCookie, SESSION_COOKIE) : null;
     if (!sessionSetCookie || !sessionToken) {
@@ -145,6 +86,6 @@ export async function GET(request: NextRequest) {
         error: err instanceof Error ? err.message : String(err),
       })
     );
-    return NextResponse.redirect(new URL('/login?error=google_failed', request.url));
+    return NextResponse.redirect(new URL('/login?error=google_unavailable', request.url));
   }
 }

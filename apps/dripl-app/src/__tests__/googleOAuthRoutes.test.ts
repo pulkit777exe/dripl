@@ -15,7 +15,6 @@ import { NextRequest } from 'next/server';
 const APP_ORIGIN = 'http://localhost:3000';
 const API_ORIGIN = 'http://api.test:3002';
 const GOOGLE_AUTH_HOST = 'accounts.google.com';
-const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 
 const CLIENT_ID = 'client-id-abc.apps.googleusercontent.com';
 const CLIENT_SECRET = 'GOCSPX-super-secret-value';
@@ -98,11 +97,12 @@ describe('Google OAuth routes', () => {
     vi.stubGlobal('fetch', fetchMock);
     vi.stubEnv('NEXT_PUBLIC_APP_URL', APP_ORIGIN);
     vi.stubEnv('HTTP_SERVER_URL', API_ORIGIN);
-    vi.stubEnv('GOOGLE_CLIENT_ID', CLIENT_ID);
-    vi.stubEnv('GOOGLE_CLIENT_SECRET', CLIENT_SECRET);
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'stale-frontend-client');
+    vi.stubEnv('GOOGLE_CLIENT_SECRET', undefined);
 
     fetchMock.mockImplementation(async (url: string) => {
-      if (String(url) === TOKEN_ENDPOINT) return jsonResponse({ id_token: 'google-id-token' });
+      if (String(url) === `${API_ORIGIN}/api/auth/google-config`)
+        return jsonResponse({ clientId: CLIENT_ID });
       if (String(url) === `${API_ORIGIN}/api/auth/google`) {
         const response = jsonResponse({ user: { id: 'u', email: 'e', name: null, image: null } });
         response.headers.append(
@@ -131,9 +131,6 @@ describe('Google OAuth routes', () => {
     const response = await startRoute.GET(startRequest());
 
     const location = new URL(response.headers.get('location') ?? '');
-    // Regression: `getGoogleOAuthConfig` is read lazily per call. A capture at
-    // import time (the bug this module documents) put the literal string
-    // "undefined" in `client_id`, which Google answers with `invalid_client`.
     expect(location.host).toBe(GOOGLE_AUTH_HOST);
     expect(location.searchParams.get('client_id')).toBe(CLIENT_ID);
     expect(location.searchParams.get('redirect_uri')).toBe(
@@ -141,6 +138,8 @@ describe('Google OAuth routes', () => {
     );
     expect(location.searchParams.get('response_type')).toBe('code');
     expect(location.searchParams.get('scope')).toBe('openid email profile');
+    expect(location.searchParams.has('prompt')).toBe(false);
+    expect(location.searchParams.has('access_type')).toBe(false);
 
     // Regression: the callback compares `state` against this cookie and nothing
     // else. If the two diverge the flow is either dead or, worse, unbound.
@@ -181,7 +180,7 @@ describe('Google OAuth routes', () => {
   });
 
   it('refuses to start a sign-in when Google OAuth is not configured', async () => {
-    vi.stubEnv('GOOGLE_CLIENT_ID', undefined);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'GOOGLE_NOT_CONFIGURED' }, 503));
 
     const response = await startRoute.GET(startRequest());
 
@@ -199,6 +198,7 @@ describe('Google OAuth routes', () => {
     ['a same-origin path', '/board/abc', '/board/abc'],
     ['an off-site absolute URL', 'https://attacker.example/steal', '/dashboard'],
     ['a protocol-relative URL', '//attacker.example/steal', '/dashboard'],
+    ['a backslash URL', '/\\attacker.example/steal', '/dashboard'],
     ['no next at all', undefined, '/dashboard'],
   ])('turns %s into the oauth_next cookie', async (_label, next, expected) => {
     const search = next === undefined ? '' : `?next=${encodeURIComponent(next)}`;
@@ -281,18 +281,15 @@ describe('Google OAuth routes', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('answers oauth_not_configured before any network call when the secret is missing', async () => {
-    vi.stubEnv('GOOGLE_CLIENT_SECRET', undefined);
+  it('reports missing API configuration without issuing a session', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'GOOGLE_NOT_CONFIGURED' }, 503));
 
     const response = await callbackRoute.GET(goodCallbackRequest());
 
     expect(new URL(response.headers.get('location') ?? '').searchParams.get('error')).toBe(
       'oauth_not_configured'
     );
-    // Regression: the config check has to precede the token exchange, or the
-    // route posts an empty `client_secret` to Google and reports the result as
-    // `token_exchange_failed` — which sends the operator to the wrong cause.
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(setCookie(response, 'dripl-session')).toBeUndefined();
   });
 
   it('clears the single-use state cookies on every outcome', async () => {
@@ -314,12 +311,7 @@ describe('Google OAuth routes', () => {
    * ------------------------------------------------------------------ */
 
   it('never puts the code, the client secret or the id token in the redirect on a failed exchange', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url) === TOKEN_ENDPOINT) {
-        return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
-      }
-      return jsonResponse({ sessionToken: 'dripl-session-token' });
-    });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'GOOGLE_TOKEN_EXCHANGE_FAILED' }, 401));
 
     const response = await callbackRoute.GET(goodCallbackRequest());
 
@@ -333,30 +325,19 @@ describe('Google OAuth routes', () => {
     expect(location).not.toContain('google-id-token');
   });
 
-  it('fails the same way when Google returns a non-JSON error body', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url) === TOKEN_ENDPOINT) {
-        return new Response('<html>502 from an egress proxy</html>', { status: 502 });
-      }
-      return jsonResponse({ sessionToken: 'dripl-session-token' });
-    });
+  it('shows an unavailable message when the API returns a non-JSON gateway error', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502 }));
 
     const response = await callbackRoute.GET(goodCallbackRequest());
 
-    // Regression: the `JSON.parse` of Google's error body is wrapped in its own
-    // try/catch. Without it an HTML error page from a corporate proxy throws out
-    // of the handler and the user gets a 500 instead of the login error page.
     expect(new URL(response.headers.get('location') ?? '').searchParams.get('error')).toBe(
-      'token_exchange_failed'
+      'google_unavailable'
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('answers auth_failed and sets no session cookie when http-server refuses the id token', async () => {
-    fetchMock.mockImplementation(async (url: string) => {
-      if (String(url) === TOKEN_ENDPOINT) return jsonResponse({ id_token: 'google-id-token' });
-      return jsonResponse({ error: 'invalid token' }, 401);
-    });
+  it('answers auth_failed and sets no session cookie when http-server refuses the Google credential', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'INVALID_GOOGLE_TOKEN' }, 401));
 
     const response = await callbackRoute.GET(goodCallbackRequest());
 
@@ -369,7 +350,7 @@ describe('Google OAuth routes', () => {
     expect(setCookie(response, 'dripl-session')).toBeUndefined();
   });
 
-  it('answers google_failed, without the code, when the token endpoint is unreachable', async () => {
+  it('answers google_unavailable without exposing the code when the API is unreachable', async () => {
     fetchMock.mockImplementation(async () => {
       throw new TypeError('fetch failed');
     });
@@ -377,7 +358,7 @@ describe('Google OAuth routes', () => {
     const response = await callbackRoute.GET(goodCallbackRequest());
 
     const location = response.headers.get('location') ?? '';
-    expect(new URL(location).searchParams.get('error')).toBe('google_failed');
+    expect(new URL(location).searchParams.get('error')).toBe('google_unavailable');
     // Regression: same containment requirement as the `!ok` branch — an outage
     // must not echo the authorization code into a URL.
     expect(location).not.toContain('auth-code-abc');
@@ -456,16 +437,15 @@ describe('Google OAuth routes', () => {
     expect(setCookie(response, 'dripl-session')).toContain('Secure');
   });
 
-  it('sends the Google id token, not the authorization code, to http-server', async () => {
+  it('sends one code exchange request to the API with the original callback URL', async () => {
     await callbackRoute.GET(goodCallbackRequest());
 
-    const authCall = fetchMock.mock.calls.find(
-      call => String(call[0]) === `${API_ORIGIN}/api/auth/google`
-    );
-    expect(authCall).toBeDefined();
-    expect(JSON.parse(String(authCall?.[1]?.body))).toEqual({ token: 'google-id-token' });
-    // Regression: the verification call must carry the exchanged id token. An
-    // implementation detail change that leaked the raw authorization code here
-    // would send a single-use, one-minute credential to the wrong verifier.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, options] = fetchMock.mock.calls[0]!;
+    expect(url).toBe(`${API_ORIGIN}/api/auth/google`);
+    expect(JSON.parse(options.body)).toEqual({
+      code: 'auth-code-abc',
+      redirectUri: `${APP_ORIGIN}/api/auth/google/callback`,
+    });
   });
 });

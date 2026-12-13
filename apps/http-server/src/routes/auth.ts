@@ -15,13 +15,61 @@ import { AuthService } from '../services/authService';
 import { getAllowedOrigins } from '../lib/allowedOrigins';
 import { logger } from '../logger';
 
-function getGoogleAuth(): { client: OAuth2Client; clientId: string } {
-  const clientId = process.env.GOOGLE_CLIENT_ID;
-  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+let googleVerifier: { client: OAuth2Client; clientId: string; clientSecret: string } | undefined;
+
+function getGoogleAuth() {
+  const clientId = process.env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim();
   if (!clientId || !clientSecret) {
     throw new Error('Google OAuth is not configured (missing GOOGLE_CLIENT_ID/SECRET)');
   }
-  return { client: new OAuth2Client(clientId, clientSecret), clientId };
+  // OAuth2Client caches Google's public signing certificates until they expire.
+  if (googleVerifier?.clientId !== clientId || googleVerifier.clientSecret !== clientSecret) {
+    googleVerifier = { client: new OAuth2Client(clientId, clientSecret), clientId, clientSecret };
+  }
+  return googleVerifier;
+}
+
+const googleCredentialSchema = z.union([
+  z.object({ token: z.string().min(1).max(8192) }),
+  z.object({ code: z.string().min(1).max(4096), redirectUri: z.string().max(2048) }),
+]);
+
+function isAllowedGoogleCallback(redirectUri: string): boolean {
+  return getAllowedOrigins().some(origin => redirectUri === `${origin}/api/auth/google/callback`);
+}
+
+async function exchangeGoogleCode(
+  code: string,
+  redirectUri: string,
+  clientId: string,
+  clientSecret: string
+): Promise<string | null> {
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    redirect: 'error',
+    signal: AbortSignal.timeout(8_000),
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      code,
+      client_id: clientId,
+      client_secret: clientSecret,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    }),
+  });
+
+  if (!response.ok) {
+    logger.warn(
+      { event: 'google_token_exchange_failed', status: response.status },
+      'Google rejected the code exchange'
+    );
+    return null;
+  }
+  const parsed = z
+    .object({ id_token: z.string().min(1).max(8192) })
+    .safeParse(await response.json());
+  return parsed.success ? parsed.data.id_token : null;
 }
 
 /**
@@ -200,6 +248,16 @@ authRouter.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => 
   }
 });
 
+authRouter.get('/google-config', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    const { clientId } = getGoogleAuth();
+    res.json({ clientId });
+  } catch {
+    sendError(res, 503, 'GOOGLE_NOT_CONFIGURED', 'Google sign-in is unavailable');
+  }
+});
+
 authRouter.post('/google', async (req, res) => {
   // Same-origin check, the CSRF-equivalent for a route that cannot take the
   // double-submit guard. `POST /api/auth/google` mints a session from a
@@ -232,18 +290,64 @@ authRouter.post('/google', async (req, res) => {
   // Bounded before the value reaches `verifyIdToken` (a network call): an
   // ID token is ~1-2KB, so 8192 is generous and anything larger is hostile.
   // Non-string/missing still answers the same 400 TOKEN_REQUIRED as before.
-  const parsed = z.object({ token: z.string().min(1).max(8192) }).safeParse(req.body);
+  const parsed = googleCredentialSchema.safeParse(req.body);
   if (!parsed.success) {
     sendError(res, 400, 'TOKEN_REQUIRED', 'No token provided');
     return;
   }
-  const { token } = parsed.data;
+  const credential = parsed.data;
+  if ('code' in credential && !isAllowedGoogleCallback(credential.redirectUri)) {
+    sendError(res, 400, 'INVALID_GOOGLE_CALLBACK', 'Invalid Google callback URL');
+    return;
+  }
+
+  let google: ReturnType<typeof getGoogleAuth>;
+  try {
+    google = getGoogleAuth();
+  } catch (error) {
+    logger.error({ event: 'google_oauth_not_configured', error }, 'Google sign-in is unavailable');
+    const isCode = 'code' in credential;
+    sendError(
+      res,
+      isCode ? 503 : 401,
+      isCode ? 'GOOGLE_NOT_CONFIGURED' : 'INVALID_GOOGLE_TOKEN',
+      'Google sign-in is unavailable'
+    );
+    return;
+  }
+
+  let token: string | null;
+  if ('token' in credential) {
+    token = credential.token;
+  } else {
+    try {
+      token = await exchangeGoogleCode(
+        credential.code,
+        credential.redirectUri,
+        google.clientId,
+        google.clientSecret
+      );
+    } catch (error) {
+      logger.warn(
+        {
+          event: 'google_token_exchange_unavailable',
+          errorType: error instanceof Error ? error.name : undefined,
+        },
+        'Google token exchange was unavailable'
+      );
+      sendError(res, 502, 'GOOGLE_UNAVAILABLE', 'Google sign-in is temporarily unavailable');
+      return;
+    }
+    if (!token) {
+      sendError(res, 401, 'GOOGLE_TOKEN_EXCHANGE_FAILED', 'Google sign-in could not be completed');
+      return;
+    }
+  }
 
   try {
-    const { client, clientId } = getGoogleAuth();
-    const ticket = await client.verifyIdToken({
+    const ticket = await google.client.verifyIdToken({
       idToken: token,
-      audience: clientId,
+      audience: google.clientId,
     });
     const payload = ticket.getPayload();
     if (!payload || !payload.email) {

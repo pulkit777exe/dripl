@@ -216,7 +216,7 @@ export default function CookieConsent() {
   return (
     <>
       {showConsent && (
-        <div className="fixed bottom-5 left-5 z-400 w-full max-w-sm">
+        <div className="fixed inset-x-4 bottom-4 z-400 max-w-sm sm:bottom-5 sm:left-5">
           <div
             className="rounded-xl shadow-lg p-4 backdrop-blur-sm"
             style={{ border: '1px solid #E4E0D9', backgroundColor: '#FAFAF7' }}

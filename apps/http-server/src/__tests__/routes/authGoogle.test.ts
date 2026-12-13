@@ -91,7 +91,67 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('an OAuth authorization code', () => {
+  const frontendOrigin = 'https://dripl.example';
+  const redirectUri = `${frontendOrigin}/api/auth/google/callback`;
+
+  beforeEach(() => {
+    vi.stubEnv('FRONTEND_URL', frontendOrigin);
+  });
+
+  it('exchanges and verifies the token with the client advertised by the API', async () => {
+    const config = await request(app).get('/api/auth/google-config');
+    expect(config.body).toEqual({ clientId: CLIENT_ID });
+
+    const exchange = vi.fn().mockResolvedValue(Response.json({ id_token: 'google-id-token' }));
+    vi.stubGlobal('fetch', exchange);
+
+    const response = await postGoogle({ code: 'auth-code', redirectUri });
+
+    expect(response.status).toBe(200);
+    expect(sessionTokenFromResponse(response)).toBeTruthy();
+    expect(exchange).toHaveBeenCalledOnce();
+    expect(exchange.mock.calls[0]?.[0]).toBe('https://oauth2.googleapis.com/token');
+    expect(Object.fromEntries(exchange.mock.calls[0]?.[1].body)).toEqual({
+      code: 'auth-code',
+      client_id: config.body.clientId,
+      client_secret: CLIENT_SECRET,
+      redirect_uri: redirectUri,
+      grant_type: 'authorization_code',
+    });
+    expect(verifyIdToken).toHaveBeenCalledWith({
+      idToken: 'google-id-token',
+      audience: config.body.clientId,
+    });
+  });
+
+  it('rejects an unauthorized callback before contacting Google', async () => {
+    const exchange = vi.fn();
+    vi.stubGlobal('fetch', exchange);
+
+    const response = await postGoogle({
+      code: 'auth-code',
+      redirectUri: 'https://other.example/api/auth/google/callback',
+    });
+
+    expect(response.status).toBe(400);
+    expect(exchange).not.toHaveBeenCalled();
+    expect(verifyIdToken).not.toHaveBeenCalled();
+  });
+
+  it('reuses a verifier for successive requests with the same OAuth credentials', async () => {
+    vi.stubEnv('GOOGLE_CLIENT_ID', 'rotated.apps.googleusercontent.com');
+    const count = constructedWith.length;
+    await postGoogle({ token: 'first-token' });
+    await postGoogle({ token: 'second-token' });
+
+    expect(constructedWith).toHaveLength(count + 1);
+    expect(verifyIdToken).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('a verified Google token', () => {

@@ -1,24 +1,30 @@
+import { authReturnPath } from '@/lib/auth-return-path';
 import { NextRequest, NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { logError } from '@dripl/common';
-import { getGoogleOAuthConfig } from './google-config';
+import { getGoogleClientId, googleCallbackUrl } from './google-config';
 
 export async function GET(request: NextRequest) {
-  let clientId: string;
-  let redirectUri: string;
-  let frontendUrl: string;
+  let clientId: string | null;
   try {
-    ({ clientId, redirectUri, frontendUrl } = getGoogleOAuthConfig());
-  } catch {
+    clientId = await getGoogleClientId();
+  } catch (error) {
+    logError(
+      JSON.stringify({
+        level: 'error',
+        event: 'google_oauth_config_unavailable',
+        error: String(error),
+      })
+    );
+    return NextResponse.redirect(new URL('/login?error=google_unavailable', request.url));
+  }
+  if (!clientId) {
     logError(JSON.stringify({ level: 'error', event: 'google_oauth_not_configured' }));
     return NextResponse.redirect(new URL('/login?error=oauth_not_configured', request.url));
   }
+  const callbackUrl = googleCallbackUrl();
   const state = crypto.randomUUID();
-  const requestedNext = request.nextUrl.searchParams.get('next');
-  const nextPath =
-    requestedNext?.startsWith('/') && !requestedNext.startsWith('//')
-      ? requestedNext
-      : '/dashboard';
+  const nextPath = authReturnPath(request.nextUrl.searchParams.get('next'));
 
   const cookieStore = await cookies();
   cookieStore.set('oauth_state', state, {
@@ -26,23 +32,21 @@ export async function GET(request: NextRequest) {
     maxAge: 600, // 10 minutes
     path: '/',
     sameSite: 'lax',
-    secure: frontendUrl.startsWith('https://'),
+    secure: callbackUrl.protocol === 'https:',
   });
   cookieStore.set('oauth_next', nextPath, {
     httpOnly: true,
     maxAge: 600,
     path: '/',
     sameSite: 'lax',
-    secure: frontendUrl.startsWith('https://'),
+    secure: callbackUrl.protocol === 'https:',
   });
 
   const params = new URLSearchParams({
     client_id: clientId,
-    redirect_uri: redirectUri,
+    redirect_uri: callbackUrl.href,
     response_type: 'code',
     scope: 'openid email profile',
-    access_type: 'offline',
-    prompt: 'consent',
     state,
   });
 

@@ -154,12 +154,6 @@ async function checkRateLimit(userId: string): Promise<RateLimitResult> {
   }
 }
 
-/** Clear the in-process limiter state for graceful shutdowns and tests. */
-export function clearAiRateLimitState(): void {
-  rateLimitMap.clear();
-  aiRateLimit = null;
-}
-
 function getSessionTokens(request: NextRequest): string[] {
   const tokens: string[] = [];
   const cookieToken = request.cookies?.get('dripl-session')?.value;

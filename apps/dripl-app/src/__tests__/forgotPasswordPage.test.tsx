@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 
 /**
  * `/forgot-password` is where someone who cannot sign in goes to ask for a reset link,
@@ -425,7 +425,9 @@ describe('/forgot-password — a link that was sent', () => {
 
     await submit();
 
-    const links = screen.getAllByRole('link');
+    const links = within(screen.getByRole('region', { name: 'Reset password' })).getAllByRole(
+      'link'
+    );
     expect(links).toHaveLength(1);
     expect(links[0]).toHaveAttribute('href', '/login');
     expect(screen.getByRole('link', { name: /back to login/i })).toBeInTheDocument();

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 
 /**
  * `app/verify-email/page.tsx` is where a click on the link in a verification email
@@ -23,15 +23,6 @@ import { act, render, screen, waitFor } from '@testing-library/react';
  * `useAuth`, which memoises it with `useCallback`. That is the load-bearing detail: if
  * the identity were unstable, the effect would re-verify on every render, and
  * `setStatus` would re-render — an unbounded loop of single-use token submissions.
- *
- * One testing hazard, specific to this page: `AuthShell` renders its `title` outside
- * `AnimatePresence` but its `children` inside `<AnimatePresence mode="wait">` keyed on
- * that same `title`. Because this page *changes the title with the status*
- * ('Verifying...' → 'Email verified!' / 'Verification failed'), every status change
- * swaps the keyed subtree, and `mode="wait"` holds the outgoing children on screen
- * until their 0.2s exit animation finishes. So the heading changes instantly while
- * the body lags behind it — asserted below as a deliberate pair of timings — and every
- * assertion about the new *body* has to be reached with `waitFor`.
  *
  * `window.location.search` is the source of `?token=`, so these tests drive the URL
  * with `history.replaceState` — the same approach `loginPage.test.tsx` uses for
@@ -102,8 +93,7 @@ describe('/verify-email — a link with no token', () => {
   /**
    * Regression: the user who lands here clicked a link and nothing visible happened,
    * so the page has to name the reason. "Verifying..." forever is the alternative, and
-   * it reads as a bug rather than as a dead link. The heading is outside
-   * `AnimatePresence`, so it is correct on the very first commit.
+   * it reads as a bug rather than as a dead link. The heading is correct on the first commit.
    */
   it('says the token is invalid instead of spinning forever', async () => {
     visit('');
@@ -165,7 +155,9 @@ describe('/verify-email — while the verification runs', () => {
     expect(screen.getByText('Please wait while we verify your email.')).toBeInTheDocument();
     expect(document.querySelector('.animate-spin')).not.toBeNull();
     // Nothing decided yet: no verdict and no way forward that presumes one.
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(
+      within(screen.getByRole('region', { name: 'Verifying...' })).queryByRole('link')
+    ).not.toBeInTheDocument();
 
     await act(async () => release());
   });
@@ -190,31 +182,16 @@ describe('/verify-email — while the verification runs', () => {
     expect(screen.getByRole('heading', { name: 'Email verified!' })).toBeInTheDocument();
   });
 
-  /**
-   * Regression on the `AuthShell` interaction documented at the top of this file: the
-   * heading is rendered outside `AnimatePresence` and the children inside a keyed
-   * `mode="wait"` block, so a status change updates the two at different times. Here
-   * the heading claims "Verification failed" while the outgoing spinner is still on
-   * screen — the page contradicts itself for one exit animation. Pinned as it behaves
-   * today, and reported rather than fixed: keying the shell on something other than
-   * the title (or a `mode="sync"` block) would make the two change together, and
-   * doing that turns this test red.
-   */
-  it('changes the heading before the body it describes', async () => {
+  it('shows the success heading and sign-in link together', async () => {
     const { release } = pendingVerify();
     render(<VerifyEmailPage />);
     await settle();
 
     await act(async () => release());
 
-    // The heading flips immediately...
-    expect(screen.getByRole('heading', { name: 'Email verified!' })).toBeInTheDocument();
-    // ...while the spinner the heading has already disowned is still spinning.
-    expect(document.querySelector('.animate-spin')).not.toBeNull();
-
-    await waitFor(() => {
-      expect(document.querySelector('.animate-spin')).toBeNull();
-    });
+    const confirmation = within(screen.getByRole('region', { name: 'Email verified!' }));
+    expect(confirmation.getByRole('link', { name: 'Go to login' })).toBeInTheDocument();
+    expect(document.querySelector('.animate-spin')).toBeNull();
   });
 });
 

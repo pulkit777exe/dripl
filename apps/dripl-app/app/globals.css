@@ -47,11 +47,6 @@ h6 {
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-.auth-shell {
-  background-color: var(--color-background);
-  display: flex;
-}
-
 :root {
   --font-ui: 'Inter';
   --font-handwritten: 'Caveat';
@@ -830,6 +825,7 @@ input[type='range']::-moz-range-thumb {
     opacity    var(--revert-dur) ease-out,
     visibility 0s linear var(--revert-dur);
 }
+.auth-shell .t-error-msg,
 .t-input-wrap.is-error .t-error-msg {
   opacity: 1;
   visibility: visible;

@@ -11,11 +11,11 @@ Cloud Run, run `pnpm --filter @dripl/db db:preflight` followed by
 `pnpm --filter @dripl/db exec prisma migrate deploy` against the target
 database before rolling out the application.
 
-| Service | Configuration |
-| --- | --- |
-| Next.js | Set `NEXT_PUBLIC_APP_URL`, the public `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL`, and a reachable `HTTP_SERVER_URL` for server requests. Set `DATABASE_URL` and the same `JWT_SECRET` used by HTTP. Set Google OAuth credentials if offering Google sign-in. |
-| HTTP | Set `DATABASE_URL`, `JWT_SECRET`, `INTERNAL_SECRET`, `FRONTEND_URL`, and the public `NEXT_PUBLIC_API_URL`. Render's service URL is the default on Render. Configure SMTP for registration and password reset. Use durable image storage for replaceable containers. |
-| WebSocket | Set `DATABASE_URL`, `INTERNAL_SECRET`, `FRONTEND_URL`, and `HTTP_SERVER_URL`. `INTERNAL_SECRET` must match HTTP. Use one instance until room routing and distributed tickets are verified in the target topology. |
+| Service   | Configuration                                                                                                                                                                                                                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Next.js   | Set `NEXT_PUBLIC_APP_URL`, the public `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL`, and a reachable `HTTP_SERVER_URL` for server requests. Set `DATABASE_URL` and the same `JWT_SECRET` used by HTTP. Set Google OAuth credentials if offering Google sign-in.    |
+| HTTP      | Set `DATABASE_URL`, `JWT_SECRET`, `INTERNAL_SECRET`, `FRONTEND_URL`, and the public `NEXT_PUBLIC_API_URL`. Render's service URL is the default on Render. Configure SMTP for registration and password reset. Use durable image storage for replaceable containers. |
+| WebSocket | Set `DATABASE_URL`, `INTERNAL_SECRET`, `FRONTEND_URL`, and `HTTP_SERVER_URL`. `INTERNAL_SECRET` must match HTTP. Use one instance until room routing and distributed tickets are verified in the target topology.                                                   |
 
 Use a separate random `BFF_CLIENT_SECRET` shared by Next.js and HTTP. On
 Vercel, the application forwards the platform-provided client address with a
@@ -71,9 +71,11 @@ Without it, server processes fall back to process-local state. Before using
 multiple instances, verify that reconnects reach the room owner, and exercise
 the behavior during Redis failure and ownership handover.
 
-Google OAuth has one more console-side input that is not in `render.yaml`: the
-exact `${NEXT_PUBLIC_APP_URL}/api/auth/google/callback` must be registered for
-the client. A valid id/secret pair is not sufficient — the token endpoint can
+Store the Google OAuth client ID and secret on Render’s `dripl-http-server`.
+Deploy the HTTP API before the frontend so the new client ID endpoint is
+available. Set the frontend’s `HTTP_SERVER_URL` to that API and allowlist the
+frontend origin on the HTTP API. In the Google console, register the exact
+`${NEXT_PUBLIC_APP_URL}/api/auth/google/callback` for the Render client. A valid id/secret pair is not sufficient — the token endpoint can
 report `invalid_grant` for an unregistered callback. `pnpm check:google-oauth`
 probes the authorize endpoint and fails on `redirect_uri_mismatch`. At audit
 time the localhost callback was registered and

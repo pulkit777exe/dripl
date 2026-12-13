@@ -32,4 +32,20 @@ test.describe('Login Page', () => {
     await expect(page.getByLabel('Password')).toBeVisible();
     await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
   });
+
+  test('shows the Google error and keeps both sign-in options visible on mobile', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.goto('/login?error=google_unavailable');
+
+    const alert = page.getByRole('main').getByRole('alert');
+    await expect(alert).toContainText('Google sign-in is temporarily unavailable');
+    await expect(alert).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+    await page.getByRole('button', { name: 'Dismiss cookie notice' }).click();
+    await expect(page.getByRole('link', { name: 'Continue with Google' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign in with email' })).toBeVisible();
+    await expect(page.getByLabel('Email address')).toBeEditable();
+  });
 });

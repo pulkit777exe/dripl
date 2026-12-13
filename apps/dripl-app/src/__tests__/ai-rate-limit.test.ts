@@ -91,7 +91,6 @@ function makeRequest(
 describe('AI rate limiting and identity enforcement', () => {
   let routeModule: {
     POST: (request: NextRequest) => Promise<Response>;
-    clearAiRateLimitState: () => void;
   };
 
   beforeEach(async () => {
@@ -104,7 +103,6 @@ describe('AI rate limiting and identity enforcement', () => {
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
     vi.resetModules();
     routeModule = await import('@/app/api/ai/generate/route');
-    routeModule.clearAiRateLimitState();
     successAI();
   });
 
@@ -184,15 +182,11 @@ describe('AI rate limiting and identity enforcement', () => {
 
     vi.advanceTimersByTime(60 * 60 * 1_000 + 1);
     expect((await routeModule.POST(makeRequest('test', { token }))).status).toBe(200);
-
-    routeModule.clearAiRateLimitState();
-    expect((await routeModule.POST(makeRequest('test', { token }))).status).toBe(200);
   });
 
   it('uses the verified user ID, not the raw JWT, as the distributed limiter identifier', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.example.test');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'redis-token');
-    routeModule.clearAiRateLimitState();
     mockLimit.mockResolvedValue({ success: false, reset: Date.now() + 60_000 });
 
     const token = signToken('distributed-user', 0);
@@ -206,7 +200,6 @@ describe('AI rate limiting and identity enforcement', () => {
   it('fails closed when the configured distributed limiter is unavailable', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://redis.example.test');
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'redis-token');
-    routeModule.clearAiRateLimitState();
     mockLimit.mockRejectedValue(new Error('redis unavailable'));
 
     const response = await routeModule.POST(makeRequest('test'));

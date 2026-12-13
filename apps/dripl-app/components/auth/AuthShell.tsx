@@ -1,95 +1,80 @@
 'use client';
 
-import { useRef, useEffect } from 'react';
-import { PenLine } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useRef } from 'react';
+import { ArrowUpRight, PenLine } from 'lucide-react';
 import Image from 'next/image';
+import Link from 'next/link';
 
 type AuthShellProps = {
   title: string;
   subtitle: string;
   children: React.ReactNode;
-  footer?: React.ReactNode;
   isError?: boolean;
   onErrorShake?: () => void;
 };
 
-export function AuthShell({
-  title,
-  subtitle,
-  children,
-  footer,
-  isError,
-  onErrorShake,
-}: AuthShellProps) {
-  const inputRef = useRef<HTMLDivElement>(null);
+export function AuthShell({ title, subtitle, children, isError, onErrorShake }: AuthShellProps) {
+  const content = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!isError || !inputRef.current) return;
-    const el = inputRef.current;
-    el.classList.remove('is-shaking');
-    void el.offsetWidth;
-    el.classList.add('is-shaking');
-    const shakeMs = 80 * 2 + 60 * 2;
-    setTimeout(() => {
-      el.classList.remove('is-shaking');
+    const form = content.current;
+    if (!isError || !form) return;
+    form.classList.add('is-shaking');
+    const timeout = window.setTimeout(() => {
+      form.classList.remove('is-shaking');
       onErrorShake?.();
-    }, shakeMs + 20);
-  }, [isError]);
+    }, 300);
+    return () => {
+      window.clearTimeout(timeout);
+      form.classList.remove('is-shaking');
+    };
+  }, [isError, onErrorShake]);
 
   return (
-    <div className="flex min-h-dvh w-full overflow-x-hidden overflow-y-auto">
-      {/* Left — Maple image fills entire panel */}
-      <div className="relative hidden w-[52%] lg:block">
-        <Image
-          src="/maple.webp"
-          alt=""
-          fill
-          sizes="52vw"
-          // Pre-optimized local asset served straight from /public. `priority`
-          // preloads it, and that preload must resolve with a plain static file
-          // read rather than a /_next/image optimizer round-trip, or this
-          // render-blocking request can stall the page `load` event.
-          unoptimized
-          className="object-cover pointer-events-none"
-          priority
-        />
-      </div>
+    <div className="auth-shell mx-auto grid min-h-dvh max-w-[1600px] bg-(--color-background) text-(--color-foreground) lg:grid-cols-[1fr_1fr]">
+      <main className="flex min-w-0 flex-col px-5 py-6 sm:px-10 sm:py-9">
+        <header className="mx-auto flex w-full max-w-xl items-center justify-between gap-4">
+          <Link
+            href="/"
+            className="inline-flex items-center gap-2.5 rounded-md text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-ring)"
+          >
+            <span className="grid size-8 place-items-center rounded-lg bg-[#B93B25] text-white">
+              <PenLine className="size-4" aria-hidden="true" />
+            </span>
+            Dripl
+          </Link>
+          <Link
+            href="/canvas"
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-md text-sm font-medium text-(--color-muted-foreground) hover:text-(--color-foreground) focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-ring)"
+          >
+            Open canvas <ArrowUpRight className="size-4" aria-hidden="true" />
+          </Link>
+        </header>
 
-      {/* Right — Form panel */}
-      <div className="flex min-h-dvh w-full flex-col items-center justify-center bg-[#F5F3EE] px-6 py-10 sm:px-12 lg:w-[48%]">
-        <div className="w-full max-w-95">
-          {/* Logo */}
-          <div className="mb-8 flex items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#E8462A] text-white">
-              <PenLine className="h-4 w-4" />
+        <div className="grid flex-1 place-items-center py-9 sm:py-12">
+          <section
+            className="w-full max-w-md rounded-3xl border border-(--color-border) bg-(--color-card) p-5 shadow-sm sm:p-9"
+            aria-labelledby="auth-title"
+          >
+            <h1
+              id="auth-title"
+              className="text-[clamp(1.75rem,4vw,2.35rem)] leading-tight font-semibold tracking-[-0.045em]"
+            >
+              {title}
+            </h1>
+            <p className="mt-2 mb-7 text-sm leading-relaxed text-(--color-muted-foreground)">
+              {subtitle}
+            </p>
+            <div className={`t-input ${isError ? 'is-error' : ''}`} ref={content}>
+              {children}
             </div>
-            <span className="text-lg font-semibold tracking-tight text-[#E8462A]">Dripl</span>
-          </div>
-
-          {/* Heading */}
-          <h1 className="text-xl font-semibold text-[#1A1917] mb-1">{title}</h1>
-          <p className="text-[13px] text-[#6B6860] mb-6">{subtitle}</p>
-
-          {/* Form content */}
-          <div className="t-input-wrap">
-            <div className={`t-input ${isError ? 'is-error' : ''}`} ref={inputRef}>
-              <AnimatePresence mode="wait">
-                <motion.div
-                  key={title}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.2, ease: 'easeOut' }}
-                >
-                  {children}
-                  {footer && <div className="mt-6 pt-5 border-t border-[#E4E0D9]">{footer}</div>}
-                </motion.div>
-              </AnimatePresence>
-            </div>
-          </div>
+          </section>
         </div>
-      </div>
+      </main>
+
+      <aside className="relative m-4 ml-0 hidden min-w-0 overflow-hidden rounded-3xl bg-[#24211e] lg:block">
+        <Image src="/maple.webp" alt="" fill sizes="50vw" unoptimized className="object-cover" />
+      </aside>
     </div>
   );
 }
