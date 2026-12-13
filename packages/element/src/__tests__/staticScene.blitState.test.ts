@@ -11,6 +11,7 @@ import {
 interface TraceEntry {
   op: string;
   alpha: number;
+  smoothing: boolean;
 }
 
 interface InstrumentedContext {
@@ -28,7 +29,7 @@ function instrumentedContext(initialAlpha = 1): InstrumentedContext {
 
   const record = (op: string) => (): undefined => {
     counts[op] = (counts[op] ?? 0) + 1;
-    trace.push({ op, alpha: state.alpha });
+    trace.push({ op, alpha: state.alpha, smoothing: ctx.imageSmoothingEnabled === true });
     return undefined;
   };
 
@@ -175,6 +176,7 @@ interface FrameOptions {
   maxNewBitmapsPerFrame?: number;
   width?: number;
   height?: number;
+  zoom?: number;
 }
 
 function renderFrame(
@@ -184,6 +186,7 @@ function renderFrame(
 ): void {
   const width = options.width ?? 800;
   const height = options.height ?? 600;
+  const zoom = options.zoom ?? 1;
   const budget =
     options.maxNewBitmapsPerFrame === undefined
       ? {}
@@ -191,11 +194,11 @@ function renderFrame(
   renderStaticScene(
     host.canvas,
     elements,
-    { x: 0, y: 0, width, height, zoom: 1 },
+    { x: 0, y: 0, width, height, zoom },
     {
       gridEnabled: options.gridEnabled ?? false,
       gridSize: 20,
-      zoom: 1,
+      zoom,
       theme: 'light',
       dpr: 1,
       ...budget,
@@ -219,6 +222,17 @@ afterEach(() => {
 });
 
 describe('cached-bitmap blit state', () => {
+  it('keeps smoothing when downsampling an unrotated bitmap', () => {
+    const host = installCountingHost();
+    const element = rect({ backgroundColor: 'transparent' });
+    renderFrame(host, [element]);
+    renderFrame(host, [element], { zoom: 0.1 });
+
+    expect(
+      host.trace.filter(entry => entry.op === 'drawImage').map(entry => entry.smoothing)
+    ).toEqual([false, true]);
+  });
+
   it('blits an unrotated element without a save/restore pair', () => {
     const host = installCountingHost();
     renderFrame(host, [rect()]);

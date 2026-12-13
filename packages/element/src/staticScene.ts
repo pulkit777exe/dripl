@@ -564,7 +564,9 @@ function drawElement(
 
   const angle = element.angle ?? 0;
   const rightAngle = Math.abs(angle / (Math.PI / 2) - Math.round(angle / (Math.PI / 2))) < 1e-6;
-  const crispBlit = (angle === 0 || rightAngle) && !shouldCacheIgnoreZoom;
+  const downsampling = config.zoom * config.dpr < entry.pixelsPerUnit;
+  // Nearest-neighbor downsampling can drop thin strokes between sampled pixels.
+  const crispBlit = (angle === 0 || rightAngle) && !shouldCacheIgnoreZoom && !downsampling;
   const prevSmoothing = ctx.imageSmoothingEnabled;
   if (crispBlit) ctx.imageSmoothingEnabled = false;
 
