@@ -89,6 +89,10 @@ Recovering images that predate object storage:
 An image whose instance has already restarted, redeployed or spun down is
 gone; no code in this repository can recover it.
 
+After deploying, `GET /metrics` on the HTTP server reports `imageStorage` as
+`s3`, `firebase`, `filesystem` or `misconfigured`, which is the quickest way to
+confirm the production store without exposing bucket details.
+
 ## Provider requirements
 
 Redis (`UPSTASH_*`) enables shared rate limiting, tickets, and room ownership.

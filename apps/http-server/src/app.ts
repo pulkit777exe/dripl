@@ -11,6 +11,7 @@ import { requestClientIp } from './lib/requestClientIp';
 import { sendError } from './lib/response';
 import { logger } from './logger';
 import { createRateLimiter } from './lib/rateLimiter';
+import { resolveImageStoreConfig } from './storage';
 import { authRouter } from './routes/auth';
 import { createInternalRouter, wsTicketRouter } from './routes/wsTickets';
 import { filesRouter } from './routes/files';
@@ -175,9 +176,16 @@ export function createApp(): Application {
 
   app.get('/metrics', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
+    let imageStorage = 'misconfigured';
+    try {
+      imageStorage = resolveImageStoreConfig().kind;
+    } catch {
+      /* reported as misconfigured; /health keeps the process-level signal */
+    }
     res.json({
       uptime: process.uptime(),
       memoryUsageMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
+      imageStorage,
     });
   });
 

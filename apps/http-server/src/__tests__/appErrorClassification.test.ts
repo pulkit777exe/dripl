@@ -263,7 +263,8 @@ describe('the unauthenticated root and metrics endpoints', () => {
     expect(root.body).toEqual({ service: 'dripl-http', status: 'ok' });
 
     expect(metrics.status).toBe(200);
-    expect(Object.keys(metrics.body).sort()).toEqual(['memoryUsageMB', 'uptime']);
+    expect(Object.keys(metrics.body).sort()).toEqual(['imageStorage', 'memoryUsageMB', 'uptime']);
+    expect(metrics.body.imageStorage).toBe('filesystem');
   });
 
   it('issues a CSRF token the double-submit check accepts on the pair it hands out', async () => {
