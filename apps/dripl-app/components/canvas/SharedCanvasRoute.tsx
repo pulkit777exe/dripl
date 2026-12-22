@@ -119,7 +119,7 @@ export function SharedCanvasRoute({ token, share }: SharedCanvasRouteProps) {
   }
 
   return (
-    <div className="relative h-dvh w-screen overflow-hidden bg-[#f5f0e8]">
+    <div className="relative h-dvh w-screen overflow-clip bg-[#f5f0e8]">
       {!readOnly && <TopBar />}
       {scene === 'pending' ? (
         <div

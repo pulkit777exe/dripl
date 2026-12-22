@@ -15,6 +15,7 @@ interface InteractiveCanvasProps {
   eraserPath: Point[];
   viewport: Viewport;
   theme?: 'light' | 'dark';
+  onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
@@ -61,6 +62,7 @@ const areEqual = (prev: InteractiveCanvasProps, next: InteractiveCanvasProps): b
     prev.localUserId !== next.localUserId ||
     prev.hoveredBindingId !== next.hoveredBindingId ||
     prev.startPointBindingId !== next.startPointBindingId ||
+    prev.onDoubleClick !== next.onDoubleClick ||
     prev.onPointerDown !== next.onPointerDown ||
     prev.onPointerMove !== next.onPointerMove ||
     prev.onPointerUp !== next.onPointerUp ||
@@ -78,6 +80,7 @@ const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
   eraserPath,
   viewport,
   theme = 'dark',
+  onDoubleClick,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -278,6 +281,7 @@ const InteractiveCanvas: React.FC<InteractiveCanvasProps> = ({
       tabIndex={0}
       aria-label="Drawing canvas"
       data-layer="interactive"
+      onDoubleClick={onDoubleClick}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

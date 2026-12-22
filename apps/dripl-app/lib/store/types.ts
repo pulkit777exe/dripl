@@ -11,6 +11,12 @@ export interface HistoryState {
   future: DriplElement[][];
 }
 
+export interface GestureHistory {
+  token: symbol;
+  before: HistoryState;
+  expected: HistoryState;
+}
+
 export interface CanvasSlice {
   elements: DriplElement[];
   elementsById: ReadonlyMap<string, DriplElement>;
@@ -21,6 +27,12 @@ export interface CanvasSlice {
   panX: number;
   panY: number;
   gridEnabled: boolean;
+  wheelZoom: boolean;
+  objectSnap: boolean;
+  penMode: boolean;
+  setPenMode: (enabled: boolean) => void;
+  setWheelZoom: (enabled: boolean) => void;
+  setObjectSnap: (enabled: boolean) => void;
   gridSize: number;
   canvasBackground: string | null;
   marqueeSelectionMode: 'intersecting' | 'contained';
@@ -50,7 +62,10 @@ export interface CanvasSlice {
   eraserPath: Array<{ x: number; y: number }>;
   cursorPosition: { x: number; y: number } | null;
 
-  setElements: (elements: DriplElement[], options?: { skipHistory?: boolean; preserveRemoteHistory?: boolean }) => void;
+  setElements: (
+    elements: DriplElement[],
+    options?: { skipHistory?: boolean; preserveRemoteHistory?: boolean }
+  ) => void;
   addElement: (element: DriplElement) => void;
   addElements: (elements: DriplElement[]) => void;
   updateElement: (id: string, updates: Partial<DriplElement>) => void;
@@ -123,6 +138,8 @@ export interface CanvasSlice {
 export interface HistorySlice {
   past: DriplElement[][];
   future: DriplElement[][];
+  gestureHistory: GestureHistory | null;
+  beginGestureHistory: (pushHistory: () => void) => (cancel: boolean) => void;
   undo: () => void;
   redo: () => void;
   pushHistory: () => void;
@@ -189,6 +206,7 @@ export interface CanvasTextInput {
   y: number;
   id: string;
   existingElementId?: string;
+  containerId?: string;
   value: string;
 }
 

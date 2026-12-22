@@ -1,82 +1,41 @@
 'use client';
 
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { v4 as uuidv4 } from 'uuid';
+import { canTransformElement } from '@/lib/store/selection';
 import { useCanvasStore } from '@/lib/store';
-import { CanvasContentSchema, MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
+import { CanvasContentSchema, type DriplElement } from '@dripl/common';
 import { normalizeLegacyArrowBindings } from '@dripl/common/arrow-binding';
 import { loadImage, uploadImageToServer } from '@/utils/tools/image';
 import { createTextElement } from '@/utils/tools/text';
-import { remapElementReferences } from '@/utils/export/normalize';
+import { collectCopyElements, insertCopies } from '@/lib/canvas/insert-copies';
+import {
+  parseChartData,
+  chartElements,
+  type ChartData,
+  type ChartKind,
+  type ChartOptions,
+} from '@/lib/canvas/chart-data';
+
+interface PendingChart {
+  data: ChartData;
+  text: string;
+  fileId: string | null;
+  roomId: string | null;
+}
 
 function copyableSelection(): DriplElement[] {
   const { elements, selectedIds, expandSelectionWithGroups } = useCanvasStore.getState();
   const selected = expandSelectionWithGroups(selectedIds, elements);
-  const ids = new Set(selected);
-  for (const element of elements) {
-    if (!selected.has(element.id)) continue;
-    if (element.labelId) ids.add(element.labelId);
-    for (const ref of element.boundElements ?? []) {
-      if (ref.type === 'text') ids.add(ref.id);
-    }
-  }
-  return elements.filter(element => ids.has(element.id) && !element.isDeleted);
+  return collectCopyElements(elements, selected);
 }
 
-function insertCopies(elements: DriplElement[], center = false) {
-  const state = useCanvasStore.getState();
-  if (state.readOnly || elements.length === 0) return;
-  if (elements.length > MAX_SCENE_ELEMENTS - state.elements.length) {
-    toast.error('This paste exceeds the canvas element limit.');
-    return;
-  }
-
-  const ids = new Map(elements.map(element => [element.id, uuidv4()]));
-  const groups = new Map<string, string>();
-  for (const element of elements) {
-    if (element.type === 'frame')
-      groups.set(`frame-${element.id}`, `frame-${ids.get(element.id)!}`);
-    if (element.groupId && !groups.has(element.groupId)) groups.set(element.groupId, uuidv4());
-  }
-  let dx = 10;
-  let dy = 10;
-  if (center) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (const element of elements) {
-      minX = Math.min(minX, element.x);
-      minY = Math.min(minY, element.y);
-      maxX = Math.max(maxX, element.x + element.width);
-      maxY = Math.max(maxY, element.y + element.height);
-    }
-    dx = (window.innerWidth / 2 - state.panX) / state.zoom - (minX + maxX) / 2;
-    dy = (window.innerHeight / 2 - state.panY) / state.zoom - (minY + maxY) / 2;
-  }
-  const copies = elements.map(element =>
-    remapElementReferences(
-      {
-        ...element,
-        id: ids.get(element.id)!,
-        x: element.x + dx,
-        y: element.y + dy,
-        version: undefined,
-        versionNonce: undefined,
-        updated: undefined,
-        fractionalIndex: undefined,
-      },
-      ids,
-      { dropExternal: true, groups }
-    )
-  );
-
-  state.addElements(copies);
-  state.setSelectedIds(new Set(copies.map(element => element.id)));
-}
-
-function pasteText(text: string) {
+function pasteText(
+  text: string,
+  offerChart?: (data: ChartData, text: string) => void,
+  position?: { x: number; y: number }
+) {
   if (!text.trim()) return;
   let decoded: unknown;
   try {
@@ -96,13 +55,20 @@ function pasteText(text: string) {
     }
     insertCopies(
       (parsed.data as DriplElement[]).filter(element => !element.isDeleted),
-      true
+      position ?? true
     );
     return;
   }
   if (text.length > 10000) {
     toast.error('Pasted text can contain up to 10,000 characters.');
     return;
+  }
+  if (offerChart) {
+    const data = parseChartData(text);
+    if (data) {
+      offerChart(data, text);
+      return;
+    }
   }
 
   const { currentStrokeColor } = useCanvasStore.getState();
@@ -114,10 +80,10 @@ function pasteText(text: string) {
     toast.error('The pasted text is too large for a single text box.');
     return;
   }
-  insertCopies([element], true);
+  insertCopies([element], position ?? true);
 }
 
-async function pasteImage(file: File) {
+async function pasteImage(file: File, position?: { x: number; y: number }) {
   const { fileId, roomId, readOnly } = useCanvasStore.getState();
   if (readOnly) return;
   try {
@@ -138,7 +104,7 @@ async function pasteImage(file: File) {
           opacity: 1,
         },
       ],
-      true
+      position ?? true
     );
   } catch {
     toast.error('Could not paste the image. Try inserting it from a file.');
@@ -147,6 +113,24 @@ async function pasteImage(file: File) {
 
 export function useCanvasClipboard() {
   const setSelectedIds = useCanvasStore(state => state.setSelectedIds);
+  const [pendingChart, setPendingChart] = useState<PendingChart | null>(null);
+  const offerChart = useCallback((data: ChartData, text: string) => {
+    const { fileId, roomId, readOnly } = useCanvasStore.getState();
+    if (!readOnly) setPendingChart({ data, text, fileId, roomId });
+  }, []);
+  const closeChart = useCallback(() => setPendingChart(null), []);
+  function insertChart(kind: ChartKind | 'text', data?: ChartData, options?: ChartOptions) {
+    if (!pendingChart) return;
+    const { fileId, roomId, readOnly } = useCanvasStore.getState();
+    if (readOnly || fileId !== pendingChart.fileId || roomId !== pendingChart.roomId) {
+      closeChart();
+      return;
+    }
+    if (kind === 'text') pasteText(pendingChart.text);
+    else if (!insertCopies(chartElements(data ?? pendingChart.data, kind, options), true)) return;
+    useCanvasStore.getState().setActiveTool('select');
+    closeChart();
+  }
 
   const duplicateSelection = useCallback(() => {
     insertCopies(copyableSelection());
@@ -162,25 +146,76 @@ export function useCanvasClipboard() {
     }
   }, []);
 
-  const pasteFromClipboard = useCallback(async () => {
-    if (useCanvasStore.getState().readOnly) return;
-    try {
-      if (typeof navigator.clipboard?.read === 'function') {
-        const items = await navigator.clipboard.read();
-        const image = items.find(item => item.types.includes('image/png'));
-        if (image) {
-          const blob = await image.getType('image/png');
-          await pasteImage(new File([blob], 'clipboard-image.png', { type: blob.type }));
+  const pasteFromClipboard = useCallback(
+    async (position?: { x: number; y: number }) => {
+      if (useCanvasStore.getState().readOnly) return;
+      try {
+        if (typeof navigator.clipboard?.read === 'function') {
+          const items = await navigator.clipboard.read();
+          const image = items.find(item => item.types.includes('image/png'));
+          if (image) {
+            const blob = await image.getType('image/png');
+            await pasteImage(
+              new File([blob], 'clipboard-image.png', { type: blob.type }),
+              position
+            );
+            return;
+          }
+          const plain = items.find(item => item.types.includes('text/plain'));
+          if (plain)
+            pasteText(
+              await (await plain.getType('text/plain')).text(),
+              position ? undefined : offerChart,
+              position
+            );
           return;
         }
-        const plain = items.find(item => item.types.includes('text/plain'));
-        if (plain) pasteText(await (await plain.getType('text/plain')).text());
-        return;
+        pasteText(
+          await navigator.clipboard.readText(),
+          position ? undefined : offerChart,
+          position
+        );
+      } catch {
+        toast.error('Clipboard access was blocked. Use your keyboard shortcut to paste.');
       }
-      pasteText(await navigator.clipboard.readText());
-    } catch {
-      toast.error('Clipboard access was blocked. Use your keyboard shortcut to paste.');
-    }
+    },
+    [offerChart]
+  );
+
+  useEffect(() => {
+    const onCut = (event: ClipboardEvent) => {
+      const target = event.target;
+      const state = useCanvasStore.getState();
+      if (
+        event.defaultPrevented ||
+        state.readOnly ||
+        !event.clipboardData ||
+        document.querySelector('.canvas-dialog-content[aria-modal="true"]') ||
+        (target instanceof HTMLElement &&
+          (target.isContentEditable || target.closest('input,textarea,select,[role="dialog"]')))
+      )
+        return;
+      const elements = copyableSelection();
+      if (!elements.length) return;
+      const ids = state.collectCascadeDeleteIds(elements.map(element => element.id));
+      if (
+        ids.some(id => {
+          const element = state.elementsById.get(id);
+          return element && !canTransformElement(element, state.elementLocks, state.userId);
+        })
+      )
+        return;
+      try {
+        event.clipboardData.setData('text/plain', JSON.stringify(elements));
+        event.preventDefault();
+        state.deleteElements(ids);
+        state.clearSelection();
+      } catch {
+        toast.error('Could not cut the selection.');
+      }
+    };
+    window.addEventListener('cut', onCut);
+    return () => window.removeEventListener('cut', onCut);
   }, []);
 
   useEffect(() => {
@@ -188,6 +223,7 @@ export function useCanvasClipboard() {
       const target = event.target;
       if (
         event.defaultPrevented ||
+        document.querySelector('.canvas-dialog-content[aria-modal="true"]') ||
         useCanvasStore.getState().readOnly ||
         (target instanceof HTMLElement &&
           (target.isContentEditable || target.closest('input, textarea, select, [role="dialog"]')))
@@ -201,11 +237,11 @@ export function useCanvasClipboard() {
       if (!image && !text) return;
       event.preventDefault();
       if (image) void pasteImage(image);
-      else pasteText(text);
+      else pasteText(text, offerChart);
     };
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
-  }, []);
+  }, [offerChart]);
 
   const findOnCanvas = useCallback(
     (query: string): number => {
@@ -236,5 +272,13 @@ export function useCanvasClipboard() {
     [setSelectedIds]
   );
 
-  return { duplicateSelection, copySelectedToClipboard, pasteFromClipboard, findOnCanvas };
+  return {
+    duplicateSelection,
+    copySelectedToClipboard,
+    pasteFromClipboard,
+    findOnCanvas,
+    pendingChart,
+    closeChart,
+    insertChart,
+  };
 }

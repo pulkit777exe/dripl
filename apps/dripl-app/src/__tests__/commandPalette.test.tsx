@@ -39,6 +39,7 @@ beforeEach(() => {
   theme.current = 'light';
   theme.setTheme.mockClear();
   useCanvasStore.setState({
+    readOnly: false,
     zoom: 1,
     gridEnabled: false,
     activeTool: 'select',
@@ -138,6 +139,25 @@ describe('CommandPalette execution', () => {
 
     expect(useCanvasStore.getState().activeTool).toBe('rectangle');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('executes the displayed highlight even when command categories reorder the registry', () => {
+    open();
+    const search = screen.getByRole('textbox', { name: 'Search commands' });
+    const rectangle = screen.getByRole('button', { name: /Rectangle/ });
+    fireEvent.mouseEnter(rectangle);
+    expect(rectangle).toHaveAttribute('aria-current', 'true');
+    fireEvent.keyDown(search, { key: 'Enter' });
+    expect(useCanvasStore.getState().activeTool).toBe('rectangle');
+  });
+
+  it('omits writing actions in a read-only canvas', () => {
+    useCanvasStore.setState({ readOnly: true });
+    open();
+    expect(screen.queryByRole('button', { name: /Rectangle/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Undo/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Zoom in/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Hand tool/ })).toBeInTheDocument();
   });
 
   it('performs the highlighted command on Enter', () => {

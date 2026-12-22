@@ -2,6 +2,7 @@
 
 import { Suspense, lazy } from 'react';
 import type { DriplElement } from '@dripl/common';
+import { getDefaultFontFamily } from '@/utils/fontPreferences';
 import { useCanvasStore, type ActiveTool, type CanvasTextInput } from '@/lib/store';
 import type { ContextMenuState } from '@/hooks/canvas/useContextMenu';
 
@@ -45,28 +46,53 @@ export function TextInputOverlay({
   panY: number;
   onSubmit: (text: string) => void;
 }) {
+  const editing = useCanvasStore(state =>
+    textInput?.existingElementId ? state.elementsById.get(textInput.existingElementId) : undefined
+  );
+  const owner = useCanvasStore(state =>
+    textInput?.containerId ? state.elementsById.get(textInput.containerId) : undefined
+  );
   if (!textInput || readOnly) return null;
   return (
     <textarea
-      ref={el => el?.focus()}
+      key={textInput.id}
+      autoFocus
       defaultValue={textInput.value ?? ''}
       className="canvas-text-input absolute outline-none resize-none"
       style={{
         left: `${textInput.x * zoom + panX}px`,
         top: `${textInput.y * zoom + panY}px`,
-        fontSize: `${20 * zoom}px`,
-        lineHeight: 1.4,
+        fontSize: `${(editing?.fontSize ?? 20) * zoom}px`,
+        fontFamily: editing?.fontFamily ?? getDefaultFontFamily(),
+        transform:
+          editing?.angle || owner?.angle
+            ? `rotate(${editing?.angle ?? owner?.angle ?? 0}rad)`
+            : undefined,
+        transformOrigin: 'center center',
+        textAlign:
+          editing?.type === 'text'
+            ? editing.textAlign
+            : owner && owner.type !== 'arrow'
+              ? 'center'
+              : 'left',
+        lineHeight: 1.25,
         color: 'var(--color-default-stroke)',
-        background: 'transparent',
-        border: '1.5px dashed #6965db',
+        background: 'var(--color-panel-bg)',
+        border: '1px dashed var(--color-primary)',
         borderRadius: 2,
-        minWidth: '160px',
-        minHeight: '28px',
-        padding: '2px 4px',
+        minWidth: `${Math.max(40, editing?.width ?? (owner ? owner.width - 10 : 160)) * zoom}px`,
+        height: `${Math.max(28, (editing?.height ?? 28) * zoom)}px`,
+        boxSizing: 'border-box',
+        padding: 0,
         zIndex: 1000,
       }}
+      onInput={event => {
+        const editor = event.currentTarget;
+        editor.style.height = 'auto';
+        editor.style.height = `${Math.max(28, editor.scrollHeight + 2)}px`;
+      }}
       onBlur={e => {
-        if (e.target.value.trim()) onSubmit(e.target.value);
+        onSubmit(e.target.value);
       }}
       onKeyDown={e => {
         if (e.nativeEvent.isComposing) return;

@@ -2,12 +2,51 @@ import type { DriplElement } from '@dripl/common';
 import { getLegacyFrameId, getParentFrameId } from '@dripl/common/frame-membership';
 import { getElementBounds } from '@dripl/math/intersection';
 
+export function canTransformElement(
+  element: DriplElement,
+  locks: ReadonlyMap<string, string>,
+  userId: string | null
+): boolean {
+  const owner = locks.get(element.id);
+  return !element.isDeleted && !element.locked && (owner === undefined || owner === userId);
+}
+
+export function groupAncestry(element: DriplElement): string[] {
+  if (element.groupIds?.length && (!element.groupId || element.groupIds.at(-1) === element.groupId))
+    return element.groupIds;
+  return element.groupId && !getLegacyFrameId(element.groupId) ? [element.groupId] : [];
+}
+
+export function selectionInGroup(
+  element: DriplElement,
+  elements: readonly DriplElement[],
+  scope: string
+): Set<string> {
+  const path = groupAncestry(element);
+  const index = path.indexOf(scope);
+  const child = index > 0 ? path[index - 1] : undefined;
+  return new Set(
+    elements
+      .filter(
+        item =>
+          !item.isDeleted &&
+          !item.locked &&
+          (child ? groupAncestry(item).includes(child) : item.id === element.id)
+      )
+      .map(item => item.id)
+  );
+}
+
 export function expandSelectionWithGroups(
   ids: Set<string>,
   sceneElements: DriplElement[]
 ): Set<string> {
-  const expanded = new Set(ids);
-  if (ids.size === 0) return expanded;
+  const expanded = new Set(
+    sceneElements
+      .filter(element => ids.has(element.id) && !element.isDeleted && !element.locked)
+      .map(element => element.id)
+  );
+  if (expanded.size === 0) return expanded;
 
   const frameIds = new Set<string>();
   for (const element of sceneElements) {
@@ -16,19 +55,22 @@ export function expandSelectionWithGroups(
 
   function getGroupId(element: DriplElement): string | undefined {
     const legacyFrameId = getLegacyFrameId(element.groupId);
-    return legacyFrameId && frameIds.has(legacyFrameId) ? undefined : element.groupId;
+    return legacyFrameId && frameIds.has(legacyFrameId)
+      ? undefined
+      : (groupAncestry(element).at(-1) ?? element.groupId);
   }
 
   const groupIds = new Set<string>();
   sceneElements.forEach(element => {
     const groupId = getGroupId(element);
-    if (ids.has(element.id) && groupId) groupIds.add(groupId);
+    if (expanded.has(element.id) && groupId) groupIds.add(groupId);
   });
 
   if (groupIds.size > 0) {
     sceneElements.forEach(element => {
       const groupId = getGroupId(element);
-      if (groupId && groupIds.has(groupId)) expanded.add(element.id);
+      if (groupId && groupIds.has(groupId) && !element.isDeleted && !element.locked)
+        expanded.add(element.id);
     });
   }
 

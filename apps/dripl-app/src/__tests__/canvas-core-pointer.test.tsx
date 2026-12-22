@@ -81,6 +81,7 @@ function seed(elements: DriplElement[], extra: Record<string, unknown> = {}) {
     selectedIds: new Set<string>(),
     past: [],
     future: [],
+    gestureHistory: null,
     activeTool: 'select',
     isDrawing: false,
     isDragging: false,
@@ -98,6 +99,8 @@ function seed(elements: DriplElement[], extra: Record<string, unknown> = {}) {
     panX: 0,
     panY: 0,
     gridEnabled: false,
+    penMode: false,
+    objectSnap: false,
     gridSize: 20,
     spatialVersion: 0,
     spatialChangedIds: [],
@@ -149,6 +152,7 @@ function pointerEvent(
 }
 
 interface Overrides {
+  snapPointToGrid?: (point: { x: number; y: number }) => { x: number; y: number };
   elements?: DriplElement[];
   getElementAtPosition?: (x: number, y: number) => DriplElement | null;
   getElementsAtPosition?: (x: number, y: number) => DriplElement[];
@@ -170,7 +174,7 @@ function setup(readOnly = false, overrides: Overrides = {}, reactStrictMode = fa
       x: e.clientX,
       y: e.clientY,
     }),
-    snapPointToGrid: (p: { x: number; y: number }) => p,
+    snapPointToGrid: overrides.snapPointToGrid ?? (p => p),
     broadcastCursor: vi.fn(),
     addElement: store.addElement,
     getElementAtPosition: vi.fn(overrides.getElementAtPosition ?? (() => null)),
@@ -205,6 +209,226 @@ afterEach(() => {
 });
 
 describe('dragging an existing selection', () => {
+  it('hits the raw pointer and snaps a selection as one unit without shifting the locked axis', () => {
+    const elements = [rect('a', 103, 102), rect('b', 310, 109)];
+    const { result, props } = setup(false, {
+      elements,
+      getElementsAtPosition: () => [elements[0]!],
+      snapPointToGrid: ({ x, y }) => ({ x: Math.round(x / 20) * 20, y: Math.round(y / 20) * 20 }),
+    });
+    useCanvasStore.setState({ selectedIds: new Set(['a', 'b']), gridEnabled: true });
+    const mods = { shiftKey: true };
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(123, 127, mods));
+      result.current.handlePointerMove(pointerEvent(174, 140, mods));
+      result.current.handlePointerUp(pointerEvent(174, 140, mods));
+    });
+    expect(props.getElementsAtPosition).toHaveBeenCalledWith(123, 127);
+    expect(useCanvasStore.getState().elements.map(el => [el.x, el.y])).toEqual([
+      [160, 102],
+      [367, 109],
+    ]);
+  });
+
+  it('Alt-Shift drags a new group on one axis in one undo step', () => {
+    const elements = [rect('a', 100, 100, { groupId: 'g' }), rect('b', 300, 100, { groupId: 'g' })];
+    const { result } = setup(false, { elements, getElementsAtPosition: () => [elements[0]!] });
+    useCanvasStore.setState({ selectedIds: new Set(['a', 'b']) });
+    const mods = { altKey: true, shiftKey: true };
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120, mods));
+      result.current.handlePointerMove(pointerEvent(121, 120, mods));
+    });
+    expect(useCanvasStore.getState().elements).toHaveLength(2);
+    act(() => {
+      result.current.handlePointerMove(pointerEvent(170, 140, mods));
+      result.current.handlePointerMove(pointerEvent(190, 150, mods));
+      result.current.handlePointerUp(pointerEvent(190, 150, mods));
+    });
+    const state = useCanvasStore.getState();
+    expect(state.elements.map(el => [el.x, el.y])).toEqual([
+      [100, 100],
+      [300, 100],
+      [170, 100],
+      [370, 100],
+    ]);
+    const copies = state.elements.slice(2);
+    expect(copies[0]!.groupId).toBeTruthy();
+    expect(copies[0]!.groupId).not.toBe('g');
+    expect(copies[1]!.groupId).toBe(copies[0]!.groupId);
+    expect(state.selectedIds).toEqual(new Set(copies.map(el => el.id)));
+    act(() => state.undo());
+    expect(useCanvasStore.getState().elements.map(el => el.id)).toEqual(['a', 'b']);
+    act(() => state.redo());
+    expect(useCanvasStore.getState().elements.map(el => el.x)).toEqual([100, 300, 170, 370]);
+  });
+
+  it('cancels a copy without consuming history or losing the original selection', () => {
+    const card = rect('a', 100, 100);
+    const { result } = setup(false, { elements: [card], getElementsAtPosition: () => [card] });
+    const before = useCanvasStore.getState();
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120, { altKey: true }));
+      result.current.handlePointerMove(pointerEvent(190, 150));
+    });
+    expect(useCanvasStore.getState().elements).toHaveLength(2);
+    act(() => result.current.handlePointerCancel(pointerEvent(190, 150)));
+    const after = useCanvasStore.getState();
+    expect(after.elements).toEqual(before.elements);
+    expect(after.selectedIds).toEqual(new Set(['a']));
+    expect(after.past).toBe(before.past);
+    expect(after.future).toBe(before.future);
+  });
+
+  it('drags the complete multi-selection when pressing one selected element', () => {
+    const elements = [rect('a', 100, 100), rect('b', 300, 100)];
+    const { result } = setup(false, { elements, getElementsAtPosition: () => [elements[0]!] });
+    useCanvasStore.setState({ selectedIds: new Set(['a', 'b']) });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120));
+      result.current.handlePointerMove(pointerEvent(170, 140));
+      result.current.handlePointerUp(pointerEvent(170, 140));
+    });
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 150, y: 120 });
+    expect(useCanvasStore.getState().elementsById.get('b')).toMatchObject({ x: 350, y: 120 });
+    expect(useCanvasStore.getState().selectedIds).toEqual(new Set(['a', 'b']));
+  });
+
+  it('preserves a peer styling update during a drag and when the gesture is cancelled', () => {
+    const card = rect('a', 100, 100);
+    const { result } = setup(false, { elements: [card], getElementsAtPosition: () => [card] });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120));
+      result.current.handlePointerMove(pointerEvent(150, 150));
+    });
+    act(() => {
+      const store = useCanvasStore.getState();
+      store.setElements(
+        store.elements.map(element => ({
+          ...element,
+          strokeColor: '#00ff00',
+          version: (element.version ?? 0) + 1,
+        })),
+        { skipHistory: true, preserveRemoteHistory: true }
+      );
+      result.current.handlePointerMove(pointerEvent(170, 170));
+    });
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({
+      x: 150,
+      y: 150,
+      strokeColor: '#00ff00',
+    });
+    act(() => result.current.handlePointerCancel(pointerEvent(170, 170)));
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({
+      x: 100,
+      y: 100,
+      strokeColor: '#00ff00',
+    });
+    expect(useCanvasStore.getState().isDragging).toBe(false);
+  });
+
+  it('does not overwrite a peer change to a dragged coordinate on cancellation', () => {
+    const card = rect('a', 100, 100);
+    const { result } = setup(false, { elements: [card], getElementsAtPosition: () => [card] });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120));
+      result.current.handlePointerMove(pointerEvent(150, 150));
+    });
+    act(() => {
+      const store = useCanvasStore.getState();
+      store.setElements(
+        store.elements.map(element => ({
+          ...element,
+          x: 500,
+          version: (element.version ?? 0) + 1,
+        })),
+        { skipHistory: true, preserveRemoteHistory: true }
+      );
+      result.current.handlePointerCancel(pointerEvent(150, 150));
+    });
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 500, y: 100 });
+  });
+
+  it('restores the redo branch after a cancelled drag that received a peer update', () => {
+    const card = rect('a', 100, 100);
+    const other = rect('b', 300, 100);
+    const { result } = setup(false, {
+      elements: [card, other],
+      getElementsAtPosition: () => [card],
+    });
+    act(() => {
+      const store = useCanvasStore.getState();
+      store.updateElement('b', { x: 400 });
+      store.undo();
+      result.current.handlePointerDown(pointerEvent(120, 120));
+      result.current.handlePointerMove(pointerEvent(150, 150));
+    });
+    expect(useCanvasStore.getState().future).toHaveLength(0);
+    act(() => {
+      const store = useCanvasStore.getState();
+      store.setElements(
+        store.elements.map(element =>
+          element.id === 'a'
+            ? { ...element, strokeColor: '#00ff00', version: (element.version ?? 0) + 1 }
+            : element
+        ),
+        { skipHistory: true, preserveRemoteHistory: true }
+      );
+      result.current.handlePointerCancel(pointerEvent(150, 150));
+    });
+    const cancelled = useCanvasStore.getState();
+    expect(cancelled.past).toHaveLength(0);
+    expect(cancelled.future).toHaveLength(1);
+    expect(cancelled.gestureHistory).toBeNull();
+    act(() => cancelled.redo());
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({
+      x: 100,
+      y: 100,
+      strokeColor: '#00ff00',
+    });
+    expect(useCanvasStore.getState().elementsById.get('b')).toMatchObject({ x: 400 });
+  });
+
+  it('narrows a multi-selection only for a click and toggles it with Shift', () => {
+    const elements = [rect('a', 100, 100), rect('b', 300, 100)];
+    const { result } = setup(false, { elements, getElementsAtPosition: () => [elements[0]!] });
+    useCanvasStore.setState({ selectedIds: new Set(['a', 'b']) });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120));
+      result.current.handlePointerUp(pointerEvent(120, 120));
+    });
+    expect(useCanvasStore.getState().selectedIds).toEqual(new Set(['a']));
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120, { shiftKey: true }));
+      result.current.handlePointerUp(pointerEvent(120, 120, { shiftKey: true }));
+    });
+    expect(useCanvasStore.getState().selectedIds).toEqual(new Set());
+  });
+
+  it('excludes locally locked and foreign-locked group members when pressing a group', () => {
+    const elements = [
+      rect('a', 100, 100, { groupId: 'group' }),
+      rect('b', 300, 100, { groupId: 'group', locked: true }),
+      rect('c', 500, 100, { groupId: 'group' }),
+    ];
+    const locks = vi.fn<(ids: Iterable<string>) => void>();
+    const { result } = setup(false, {
+      elements,
+      getElementsAtPosition: () => [elements[0]!],
+      lockElementsForGesture: locks,
+    });
+    useCanvasStore.setState({ elementLocks: new Map([['c', 'peer']]) });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120));
+      result.current.handlePointerMove(pointerEvent(170, 140));
+      result.current.handlePointerUp(pointerEvent(170, 140));
+    });
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ x: 150, y: 120 });
+    expect(useCanvasStore.getState().elementsById.get('b')).toMatchObject({ x: 300, y: 100 });
+    expect(useCanvasStore.getState().elementsById.get('c')).toMatchObject({ x: 500, y: 100 });
+    expect([...locks.mock.calls[0]![0]]).toEqual(['a']);
+  });
+
   it('drags only the unlocked members, and leaves a foreign lock alone', () => {
     const elements = [rect('a', 100, 100), rect('b', 300, 100)];
     const lockElementsForGesture = vi.fn<(ids: Iterable<string>) => void>();
@@ -320,7 +544,7 @@ describe('double click', () => {
     });
 
     act(() => {
-      result.current.handlePointerDown(pointerEvent(110, 110, { detail: 2 }));
+      result.current.handleDoubleClick(pointerEvent(110, 110, { detail: 2 }));
     });
 
     expect(useCanvasStore.getState().textInput).toMatchObject({
@@ -341,12 +565,12 @@ describe('double click', () => {
     });
 
     act(() => {
-      result.current.handlePointerDown(pointerEvent(300, 300, { detail: 2 }));
+      result.current.handleDoubleClick(pointerEvent(300, 300, { detail: 2 }));
     });
 
     expect(props.getElementAtPosition).toHaveBeenCalled();
     expect(useCanvasStore.getState().marqueeSelection).toBeNull();
-    expect(result.current.interactionRef.current.pendingMarqueeStart).toEqual({ x: 300, y: 300 });
+    expect(result.current.interactionRef.current.pendingMarqueeStart).toBeNull();
   });
 });
 
@@ -580,6 +804,59 @@ describe('resize gestures beyond the box handle', () => {
   });
 });
 
+describe('nested group member selection', () => {
+  it('deep-selects the clicked leaf, then restores outer group selection after exiting', () => {
+    const a = rect('a', 100, 100, { groupId: 'outer', groupIds: ['inner', 'outer'] });
+    const b = rect('b', 300, 100, { groupId: 'outer', groupIds: ['inner', 'outer'] });
+    const c = rect('c', 500, 100, { groupId: 'outer', groupIds: ['outer'] });
+    const { result } = setup(false, {
+      elements: [a, b, c],
+      getElementsAtPosition: x => [x < 250 ? a : x < 450 ? b : c],
+    });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(120, 120, { ctrlKey: true }));
+      result.current.handlePointerUp(pointerEvent(120, 120, { ctrlKey: true }));
+    });
+    expect(useCanvasStore.getState().selectedIds).toEqual(new Set(['a']));
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(320, 120));
+      result.current.handlePointerUp(pointerEvent(320, 120));
+    });
+    expect(useCanvasStore.getState().selectedIds).toEqual(new Set(['b']));
+    act(() => {
+      result.current.cancelActiveGesture();
+    });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(320, 120));
+      result.current.handlePointerUp(pointerEvent(320, 120));
+    });
+    expect(useCanvasStore.getState().selectedIds).toEqual(new Set(['a', 'b', 'c']));
+  });
+});
+
+describe('pen navigation', () => {
+  it('pans with a finger while pen mode is active without starting a drawing', () => {
+    const { result } = setup(false);
+    useCanvasStore.setState({ penMode: true, activeTool: 'freedraw' });
+    act(() => {
+      result.current.handlePointerDown(
+        pointerEvent(100, 100, { pointerType: 'touch', pointerId: 1 })
+      );
+      result.current.handlePointerMove(
+        pointerEvent(150, 130, { pointerType: 'touch', pointerId: 1 })
+      );
+      result.current.handlePointerUp(
+        pointerEvent(150, 130, { pointerType: 'touch', pointerId: 1 })
+      );
+    });
+    const state = useCanvasStore.getState();
+    expect(state.panX).toBe(50);
+    expect(state.panY).toBe(30);
+    expect(state.isDrawing).toBe(false);
+    expect(state.elements).toHaveLength(0);
+  });
+});
+
 describe('eraser', () => {
   it('never marks an element locked by another user for deletion', () => {
     const frameQueue = new Map<number, FrameRequestCallback>();
@@ -622,7 +899,7 @@ describe('eraser', () => {
     expect(useCanvasStore.getState().isDrawing).toBe(false);
   });
 
-  it('deletes on contact during the stroke, as one undo step', () => {
+  it('previews during the stroke, then deletes as one undo step', () => {
     const frameQueue = new Map<number, FrameRequestCallback>();
     let nextFrameId = 1;
     vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => {
@@ -653,8 +930,8 @@ describe('eraser', () => {
       runFrames();
     });
 
-    expect(useCanvasStore.getState().elementsById.has('a')).toBe(false);
-    expect(useCanvasStore.getState().past).toHaveLength(1);
+    expect(useCanvasStore.getState().elementsById.has('a')).toBe(true);
+    expect(useCanvasStore.getState().past).toHaveLength(0);
 
     act(() => {
       result.current.handlePointerUp(pointerEvent(155, 145));

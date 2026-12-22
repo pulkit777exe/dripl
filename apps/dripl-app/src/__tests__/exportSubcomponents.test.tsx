@@ -10,23 +10,15 @@ import type { ExportFormat, ExportScale } from '@/components/canvas/export/expor
 describe('ExportFormatPicker', () => {
   it('offers every format with a label matching its extension', () => {
     render(<ExportFormatPicker selectedFormat="png" onSelect={vi.fn()} />);
-    for (const label of ['PNG', 'SVG', 'JSON', 'DRIPL', 'PDF']) {
+    for (const label of ['PNG', 'SVG', 'JSON', 'DRIPL', 'CSV', 'PDF']) {
       expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
     }
   });
 
   it('highlights only the selected format', () => {
     render(<ExportFormatPicker selectedFormat="svg" onSelect={vi.fn()} />);
-    expect(screen.getByRole('button', { name: 'SVG' }).style.borderColor).toBe('rgb(232, 70, 42)');
-    expect(screen.getByRole('button', { name: 'SVG' }).style.backgroundColor).toBe(
-      'rgb(250, 232, 229)'
-    );
-    expect(screen.getByRole('button', { name: 'PNG' }).style.borderColor).toBe(
-      'rgb(212, 208, 201)'
-    );
-    expect(screen.getByRole('button', { name: 'PNG' }).style.backgroundColor).toBe(
-      'rgb(250, 250, 247)'
-    );
+    expect(screen.getByRole('button', { name: 'SVG' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'PNG' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('reports the chosen format', () => {
@@ -67,11 +59,17 @@ describe('ExportScaleOptions', () => {
   }
 
   it('hides itself for formats that ignore raster scale', () => {
-    for (const format of ['json', 'dripl', 'pdf'] as ExportFormat[]) {
+    for (const format of ['json', 'dripl', 'csv'] as ExportFormat[]) {
       const { container, unmount } = setup({ selectedFormat: format });
       expect(container).toBeEmptyDOMElement();
       unmount();
     }
+  });
+
+  it('offers selection-only export for document formats', () => {
+    setup({ selectedFormat: 'dripl', selectedCount: 2 });
+    expect(screen.getByLabelText('Export selected only (2)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '2x' })).not.toBeInTheDocument();
   });
 
   it('shows the scale buttons for raster formats', () => {
@@ -92,7 +90,7 @@ describe('ExportScaleOptions', () => {
 
   it('marks the active scale only while custom size is off', () => {
     const { rerender } = setup({ scale: 3 });
-    expect(screen.getByRole('button', { name: '3x' }).style.borderColor).toBe('rgb(232, 70, 42)');
+    expect(screen.getByRole('button', { name: '3x' })).toHaveAttribute('aria-pressed', 'true');
 
     rerender(
       <ExportScaleOptions
@@ -110,7 +108,7 @@ describe('ExportScaleOptions', () => {
         onSelectionOnly={vi.fn()}
       />
     );
-    expect(screen.getByRole('button', { name: '3x' }).style.borderColor).toBe('rgb(212, 208, 201)');
+    expect(screen.getByRole('button', { name: '3x' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('reveals the dimension inputs only in custom mode', () => {
@@ -219,6 +217,7 @@ describe('ExportActionList', () => {
     const handlers = { onExport: vi.fn(), onCopy: vi.fn(), onImport: vi.fn() };
     const utils = render(
       <ExportActionList
+        selectedFormat="png"
         exporting={false}
         useCustomSize={false}
         customWidth=""
@@ -231,21 +230,16 @@ describe('ExportActionList', () => {
     return { ...utils, ...handlers };
   }
 
-  it('reports each format from its own row', () => {
-    const { onExport } = setup();
-
-    fireEvent.click(screen.getByRole('button', { name: /Export as JSON/ }));
-    expect(onExport).toHaveBeenCalledWith('json');
-
-    fireEvent.click(screen.getByRole('button', { name: /Export as PNG/ }));
-    expect(onExport).toHaveBeenCalledWith('png');
-
-    fireEvent.click(screen.getByRole('button', { name: /Export as SVG/ }));
-    expect(onExport).toHaveBeenCalledWith('svg');
-
-    fireEvent.click(screen.getByRole('button', { name: /Export as PDF/ }));
-    expect(onExport).toHaveBeenCalledWith('pdf');
-  });
+  it.each(['png', 'svg', 'json', 'dripl', 'csv', 'pdf'] as ExportFormat[])(
+    'exports the selected %s format',
+    selectedFormat => {
+      const { onExport } = setup({ selectedFormat });
+      fireEvent.click(
+        screen.getByRole('button', { name: `Export as ${selectedFormat.toUpperCase()}` })
+      );
+      expect(onExport).toHaveBeenCalledExactlyOnceWith(selectedFormat);
+    }
+  );
 
   it('shows the active export settings in the PNG subtitle', () => {
     const { rerender } = setup({ scale: 3 });
@@ -253,6 +247,7 @@ describe('ExportActionList', () => {
 
     rerender(
       <ExportActionList
+        selectedFormat="png"
         exporting={false}
         useCustomSize
         customWidth="1200"
@@ -271,29 +266,18 @@ describe('ExportActionList', () => {
     expect(screen.getByText('1200 × ? px')).toBeInTheDocument();
   });
 
-  it('disables the image actions while exporting but keeps import available', () => {
+  it('prevents overlapping exports, copies, and imports while busy', () => {
     setup({ exporting: true });
-
-    expect(screen.getByText('Copy as PNG image').closest('button')).toBeDisabled();
-    expect(screen.getByText('Vector graphics (scalable)').closest('button')).toBeDisabled();
-    expect(screen.getByText('Document format').closest('button')).toBeDisabled();
-    expect(screen.getByText('Save all elements as JSON data').closest('button')).not.toBeDisabled();
-    expect(
-      screen.getByText('Merge or replace from exported JSON').closest('button')
-    ).not.toBeDisabled();
-  });
-
-  it('shows busy labels while exporting', () => {
-    setup({ exporting: true });
-    expect(screen.getAllByText(/Exporting\.\.\./).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Copying\.\.\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Exporting…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Copy PNG' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Import scene' })).toBeDisabled();
   });
 
   it('wires copy and import', () => {
     const { onCopy, onImport } = setup();
-    fireEvent.click(screen.getByRole('button', { name: /Copy to Clipboard/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Copy PNG/ }));
     expect(onCopy).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: /Import JSON/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Import scene/ }));
     expect(onImport).toHaveBeenCalledTimes(1);
   });
 });
@@ -323,7 +307,7 @@ describe('ExportStatus', () => {
     );
 
     expect(screen.getByText('Export failed. Please try again.')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(onDismissError).toHaveBeenCalledTimes(1);
   });
 

@@ -1,8 +1,9 @@
 'use client';
 
 import { useModalAnimation } from '@/hooks/useModalAnimation';
-import { HelpCircle, X, Github, Keyboard } from 'lucide-react';
+import { Github, Keyboard } from 'lucide-react';
 import { CanvasModal } from './CanvasModal';
+import { CanvasDialogHeader, CanvasDialogDone } from './CanvasDialogChrome';
 
 interface HelpModalProps {
   isOpen: boolean;
@@ -53,28 +54,12 @@ export default function HelpModal({ isOpen, onClose }: HelpModalProps) {
         border: '1px solid var(--color-panel-border)',
       }}
     >
-      <div
-        className="flex justify-between items-center px-5 py-3.5"
-        style={{ borderBottom: '1px solid var(--color-panel-border)' }}
-      >
-        <h2
-          id="canvas-help-title"
-          className="text-[15px] font-semibold flex items-center gap-2"
-          style={{ color: 'var(--color-panel-text)' }}
-        >
-          <HelpCircle size={18} style={{ color: '#E8462A' }} />
-          Help
-        </h2>
-        <button
-          onClick={onClose}
-          aria-label="Close help"
-          type="button"
-          className="canvas-tool-button rounded-md p-1 transition-colors"
-          style={{ color: 'var(--color-panel-text)' }}
-        >
-          <X size={18} />
-        </button>
-      </div>
+      <CanvasDialogHeader
+        id="canvas-help-title"
+        title="Help"
+        closeLabel="Close help"
+        onClose={onClose}
+      />
 
       <div
         className="px-5 py-3 flex gap-2 flex-wrap"
@@ -127,6 +112,8 @@ export default function HelpModal({ isOpen, onClose }: HelpModalProps) {
               Editor
             </h4>
             <ShortcutItem toolName="Move canvas" shortcut="Space + Drag" />
+            <ShortcutItem toolName="Drag a copy" shortcut="Alt + Drag" />
+            <ShortcutItem toolName="Move along one axis" shortcut="Shift + Drag" />
             <ShortcutItem toolName="Delete" shortcut="Delete" />
             <ShortcutItem toolName="Copy" shortcut="Ctrl+C" />
             <ShortcutItem toolName="Paste" shortcut="Ctrl+V" />
@@ -145,6 +132,7 @@ export default function HelpModal({ isOpen, onClose }: HelpModalProps) {
           </div>
         </div>
       </div>
+      <CanvasDialogDone onClick={onClose} />
     </CanvasModal>
   );
 }

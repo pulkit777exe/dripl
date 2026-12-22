@@ -753,7 +753,21 @@ function drawImageElement(
 
   const cached = imageCache.get(src);
   if (cached?.loaded) {
-    ctx.drawImage(cached.image, element.x, element.y, element.width, element.height);
+    const crop = element.type === 'image' ? element.crop : undefined;
+    if (crop) {
+      const { naturalWidth, naturalHeight } = cached.image;
+      ctx.drawImage(
+        cached.image,
+        crop.x * naturalWidth,
+        crop.y * naturalHeight,
+        crop.width * naturalWidth,
+        crop.height * naturalHeight,
+        element.x,
+        element.y,
+        element.width,
+        element.height
+      );
+    } else ctx.drawImage(cached.image, element.x, element.y, element.width, element.height);
   } else if (cached?.error) {
     ctx.fillStyle = config.theme === 'dark' ? 'rgba(255,100,100,0.15)' : 'rgba(255,0,0,0.1)';
     ctx.fillRect(element.x, element.y, element.width, element.height);

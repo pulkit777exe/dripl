@@ -2,9 +2,13 @@
 
 import { useEffect } from 'react';
 import { useShallow } from 'zustand/shallow';
+import { canTransformElement } from '@/lib/store/selection';
 import { useCanvasStore } from '@/lib/store';
 import type { ActiveTool } from '@/lib/store';
 import { DEFAULT_ZOOM_SETTINGS } from '@/utils/zoomUtils';
+import { createConnectedNode } from '@/lib/canvas/flowchart-actions';
+import { connectedElementInDirection, navigateToElement } from '@/lib/canvas/link';
+import { handleDoubleClick } from '@/lib/canvas/double-click';
 import { resolveKeybinding } from '@/lib/canvas/keybindings';
 
 interface InteractionRef {
@@ -33,7 +37,11 @@ interface UseCanvasKeyboardOptions {
   fitAllToScreen: () => void;
   copyElementStyle: () => boolean;
   pasteElementStyle: () => boolean;
-  controller?: { setSpacePressed: (pressed: boolean) => void } | null;
+  controller?: {
+    setSpacePressed: (pressed: boolean) => void;
+    finishLinearPath?: () => boolean;
+    removeLinearVertex?: () => boolean;
+  } | null;
 }
 
 export function useCanvasKeyboard({
@@ -48,7 +56,6 @@ export function useCanvasKeyboard({
   collectCascadeDeleteIds,
   copySelectedToClipboard,
   duplicateSelection,
-  findOnCanvas,
   fitAllToScreen,
   copyElementStyle,
   pasteElementStyle,
@@ -77,6 +84,8 @@ export function useCanvasKeyboard({
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('.canvas-dialog-content[aria-modal="true"]'))
+        return;
       const target = e.target as HTMLElement;
       const isInteractiveControl =
         target instanceof HTMLElement &&
@@ -103,6 +112,69 @@ export function useCanvasKeyboard({
         e.preventDefault();
       }
 
+      if (
+        cmdOrCtrl &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !readOnly &&
+        (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown')
+      ) {
+        const state = useCanvasStore.getState();
+        const id = state.selectedIds.size === 1 ? [...state.selectedIds][0] : undefined;
+        if (id && !e.repeat && createConnectedNode(id, key)) {
+          e.preventDefault();
+          return;
+        }
+      }
+
+      if (
+        e.altKey &&
+        !cmdOrCtrl &&
+        !e.shiftKey &&
+        (key === 'arrowleft' || key === 'arrowright' || key === 'arrowup' || key === 'arrowdown')
+      ) {
+        const state = useCanvasStore.getState();
+        const source =
+          state.selectedIds.size === 1
+            ? state.elementsById.get([...state.selectedIds][0]!)
+            : undefined;
+        if (source) {
+          e.preventDefault();
+          const id = connectedElementInDirection(state.elements, source, key);
+          if (id) navigateToElement(id);
+          return;
+        }
+      }
+
+      if (!readOnly && key === 'enter' && controller?.finishLinearPath?.()) {
+        e.preventDefault();
+        return;
+      }
+      if (
+        !readOnly &&
+        (key === 'backspace' || key === 'delete') &&
+        controller?.removeLinearVertex?.()
+      ) {
+        e.preventDefault();
+        return;
+      }
+      if (!readOnly && !cmdOrCtrl && !e.altKey && !e.shiftKey && key === 'enter') {
+        const state = useCanvasStore.getState();
+        const id = state.selectedIds.size === 1 ? [...state.selectedIds][0] : undefined;
+        const element = id ? state.elementsById.get(id) : undefined;
+        if (
+          element &&
+          handleDoubleClick({ x: element.x, y: element.y }, state.elements, {
+            getElementAtPosition: () => element,
+            setTextInput: state.setTextInput,
+            canEdit: item => canTransformElement(item, state.elementLocks, state.userId),
+          })
+        ) {
+          e.preventDefault();
+          return;
+        }
+      }
+
       const resolved = resolveKeybinding({
         key,
         cmdOrCtrl,
@@ -116,6 +188,7 @@ export function useCanvasKeyboard({
 
       switch (resolved.action.kind) {
         case 'tool':
+          if (useCanvasStore.getState().isDrawing) cancelActiveGesture();
           store.setActiveTool(resolved.action.tool);
           return;
         case 'zoom-in':
@@ -144,21 +217,20 @@ export function useCanvasKeyboard({
         case 'redo':
           store.redo();
           return;
-        case 'select-all':
+        case 'select-all': {
+          const state = useCanvasStore.getState();
           store.setSelectedIds(
-            new Set(useCanvasStore.getState().elements.map(element => element.id))
+            new Set(
+              state.elements
+                .filter(element => canTransformElement(element, state.elementLocks, state.userId))
+                .map(element => element.id)
+            )
           );
           return;
-        case 'find': {
-          const query = window.prompt('Find on canvas', '');
-          if (query && query.trim()) {
-            const count = findOnCanvas(query);
-            if (count === 0) {
-              alert('No matching elements found on canvas.');
-            }
-          }
-          return;
         }
+        case 'find':
+          window.dispatchEvent(new CustomEvent('dripl:find-on-canvas'));
+          return;
         case 'copy':
           void copySelectedToClipboard();
           return;
@@ -250,8 +322,7 @@ export function useCanvasKeyboard({
     cancelActiveGesture,
     collectCascadeDeleteIds,
     copySelectedToClipboard,
-      duplicateSelection,
-    findOnCanvas,
+    duplicateSelection,
     fitAllToScreen,
     controller,
   ]);

@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { X, Sparkles, Loader2, AlertCircle, AlertTriangle } from 'lucide-react';
+import { CanvasModal } from './CanvasModal';
+import { CanvasDialogHeader, CanvasDialogDone } from './CanvasDialogChrome';
+import { Sparkles, Loader2, AlertCircle, AlertTriangle } from 'lucide-react';
 import { useCanvasStore } from '@/lib/store';
 import { useModalAnimation } from '@/hooks/useModalAnimation';
 import { DriplElementSchema, type DriplElement } from '@dripl/common';
@@ -83,8 +84,6 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
   const inFlightRef = useRef(false);
   const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const successRef = useRef<HTMLDivElement>(null);
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!generateSuccess || !successRef.current) return;
@@ -108,6 +107,14 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
     onClose();
   }, [onClose]);
 
+  const finishSuccess = () => {
+    clearSuccessTimer();
+    setGenerateSuccess(false);
+    setWarning(null);
+    setPrompt('');
+    onClose();
+  };
+
   useEffect(() => {
     if (!isOpen) {
       abortRef.current?.abort();
@@ -115,48 +122,10 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
       return;
     }
 
-    previousFocusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setGenerateSuccess(false);
     setError(null);
     setWarning(null);
-    const focusFrame = window.requestAnimationFrame(() => dialogRef.current?.focus());
-
-    return () => {
-      window.cancelAnimationFrame(focusFrame);
-      previousFocusRef.current?.focus();
-      previousFocusRef.current = null;
-    };
   }, [clearSuccessTimer, isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        cancelGeneration();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const focusable = Array.from(
-        dialogRef.current?.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), textarea:not([disabled]), input:not([disabled]), [href], [tabindex]:not([tabindex="-1"])'
-        ) ?? []
-      );
-      if (focusable.length === 0) return;
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [cancelGeneration, isOpen]);
 
   useEffect(() => {
     return () => {
@@ -268,17 +237,14 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
   const { modalState, isVisible } = useModalAnimation(isOpen);
 
   if (generateSuccess) {
-    return createPortal(
-      <div
-        className="fixed inset-0 z-400 flex items-center justify-center p-4 box-content backdrop-blur-sm pointer-events-auto t-modal is-open"
-        style={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}
+    return (
+      <CanvasModal
+        ariaLabel="Diagram generated"
+        onClose={finishSuccess}
+        closeOnBackdrop={false}
+        contentClassName="max-w-sm"
       >
-        <div
-          role="status"
-          aria-live="polite"
-          className="rounded-xl shadow-lg p-8 flex flex-col items-center gap-3"
-          style={{ backgroundColor: '#FAFAF7', border: '1px solid #E4E0D9' }}
-        >
+        <div role="status" aria-live="polite" className="p-8 flex flex-col items-center gap-3">
           <span className="t-success-check" data-state="in" aria-hidden="true" ref={successRef}>
             <svg viewBox="0 0 48 48" fill="none" width="48" height="48">
               <circle cx="24" cy="24" r="22" stroke="#22c55e" strokeWidth="4" />
@@ -291,7 +257,7 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
               />
             </svg>
           </span>
-          <p className="text-[15px] font-semibold" style={{ color: '#1A1917' }}>
+          <p className="text-base font-semibold" style={{ color: 'var(--color-foreground)' }}>
             Diagram Generated!
           </p>
           {warning && (
@@ -300,7 +266,7 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
               style={{
                 border: '1px solid rgba(245, 158, 11, 0.4)',
                 backgroundColor: 'rgba(245, 158, 11, 0.1)',
-                color: '#b45309',
+                color: 'var(--color-foreground)',
               }}
             >
               <AlertTriangle size={14} className="shrink-0" />
@@ -308,163 +274,130 @@ export function AIGenerateModal({ isOpen, onClose }: AIGenerateModalProps) {
             </div>
           )}
         </div>
-      </div>,
-      document.body
+        <CanvasDialogDone onClick={finishSuccess} />
+      </CanvasModal>
     );
   }
 
   if (!isVisible) return null;
 
-  const modal = (
-    <div
-      className={`fixed inset-0 z-400 flex items-center justify-center p-4 box-content backdrop-blur-sm pointer-events-auto t-modal ${modalState}`}
-      style={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}
-      onClick={cancelGeneration}
+  return (
+    <CanvasModal
+      className={modalState}
+      onClose={cancelGeneration}
+      labelledBy="ai-dialog-title"
+      contentClassName="max-w-lg"
     >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ai-dialog-title"
-        tabIndex={-1}
-        className="rounded-xl shadow-lg w-full max-w-115 max-h-[85vh] overflow-y-auto"
-        style={{ backgroundColor: '#FAFAF7', border: '1px solid #E4E0D9' }}
-        onClick={e => e.stopPropagation()}
-      >
-        <div
-          className="flex items-center justify-between px-5 py-3.5"
-          style={{ borderBottom: '1px solid #E4E0D9' }}
-        >
-          <div className="flex items-center gap-2">
-            <Sparkles size={18} style={{ color: '#E8462A' }} />
-            <h2
-              id="ai-dialog-title"
-              className="text-[15px] font-semibold"
-              style={{ color: '#1A1917' }}
-            >
-              AI Diagram Generator
-            </h2>
-          </div>
-          <button
-            type="button"
-            aria-label="Close AI diagram generator"
-            onClick={cancelGeneration}
-            className="p-1 rounded-md transition-colors"
-            style={{ color: '#6B6860' }}
-            onMouseEnter={e => {
-              e.currentTarget.style.color = '#1A1917';
-              e.currentTarget.style.backgroundColor = '#E8E5DE';
+      <CanvasDialogHeader
+        id="ai-dialog-title"
+        title="AI Diagram Generator"
+        closeLabel="Close AI diagram generator"
+        onClose={cancelGeneration}
+      />
+
+      <div className="p-5 space-y-4">
+        <div className="space-y-1.5">
+          <label
+            htmlFor="ai-prompt"
+            className="text-[12px] font-medium"
+            style={{ color: 'var(--color-muted-foreground)' }}
+          >
+            Describe your diagram
+          </label>
+          <textarea
+            id="ai-prompt"
+            value={prompt}
+            onChange={e => {
+              setPrompt(e.target.value);
+              setError(null);
             }}
-            onMouseLeave={e => {
-              e.currentTarget.style.color = '#6B6860';
-              e.currentTarget.style.backgroundColor = 'transparent';
+            placeholder="e.g., A flowchart showing the checkout process for an e-commerce site"
+            className="w-full min-h-32 rounded-lg px-3 py-2 text-base sm:text-sm resize-y focus-visible:ring-2 focus-visible:ring-ring/50"
+            style={{
+              backgroundColor: 'var(--color-card)',
+              border: '1px solid var(--color-border)',
+              color: 'var(--color-foreground)',
+            }}
+            disabled={aiGenerating}
+            maxLength={MAX_PROMPT_LENGTH}
+            aria-label="Describe your diagram"
+          />
+          <div className="text-[11px]" style={{ color: 'var(--color-muted-foreground)' }}>
+            {prompt.length}/{MAX_PROMPT_LENGTH}
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label
+            className="text-[12px] font-medium"
+            style={{ color: 'var(--color-muted-foreground)' }}
+          >
+            Try an example
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {EXAMPLE_PROMPTS.map((example, index) => (
+              <button
+                type="button"
+                key={index}
+                onClick={() => handleExampleClick(example)}
+                className="min-h-9 px-3 py-1.5 text-xs rounded-full transition-colors hover:bg-secondary"
+                style={{
+                  backgroundColor: 'var(--color-card)',
+                  border: '1px solid var(--color-border)',
+                  color: 'var(--color-muted-foreground)',
+                }}
+                disabled={aiGenerating}
+              >
+                {example.length > 40 ? example.slice(0, 40) + '...' : example}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            aria-live="polite"
+            className="flex items-center gap-2 px-3 py-2 rounded-md text-[13px]"
+            style={{
+              backgroundColor: 'var(--color-error-bg)',
+              border: '1px solid var(--color-error-border)',
+              color: 'var(--color-error)',
             }}
           >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="p-5 space-y-4">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="ai-prompt"
-              className="text-[12px] font-medium"
-              style={{ color: '#6B6860' }}
-            >
-              Describe your diagram
-            </label>
-            <textarea
-              id="ai-prompt"
-              value={prompt}
-              onChange={e => {
-                setPrompt(e.target.value);
-                setError(null);
-              }}
-              placeholder="e.g., A flowchart showing the checkout process for an e-commerce site"
-              className="w-full h-28 px-3 py-2 rounded-md text-[13px] resize-none outline-none"
-              style={{ backgroundColor: '#FAFAF7', border: '1px solid #D4D0C9', color: '#1A1917' }}
-              disabled={aiGenerating}
-              maxLength={MAX_PROMPT_LENGTH}
-              aria-label="Describe your diagram"
-            />
-            <div className="text-[11px]" style={{ color: '#6B6860' }}>
-              {prompt.length}/{MAX_PROMPT_LENGTH}
-            </div>
+            <AlertCircle size={14} className="shrink-0" />
+            <span>{error}</span>
           </div>
-
-          <div className="space-y-1.5">
-            <label className="text-[12px] font-medium" style={{ color: '#6B6860' }}>
-              Try an example
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {EXAMPLE_PROMPTS.map((example, index) => (
-                <button
-                  type="button"
-                  key={index}
-                  onClick={() => handleExampleClick(example)}
-                  className="px-2.5 py-1 text-[11px] rounded-full transition-colors"
-                  style={{
-                    backgroundColor: '#FAFAF7',
-                    border: '1px solid #D4D0C9',
-                    color: '#6B6860',
-                  }}
-                  disabled={aiGenerating}
-                >
-                  {example.length > 40 ? example.slice(0, 40) + '...' : example}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {error && (
-            <div
-              role="alert"
-              aria-live="polite"
-              className="flex items-center gap-2 px-3 py-2 rounded-md text-[13px]"
-              style={{ backgroundColor: '#FEF2F2', border: '1px solid #FECACA', color: '#B42318' }}
-            >
-              <AlertCircle size={14} className="shrink-0" />
-              <span>{error}</span>
-            </div>
-          )}
-        </div>
-
-        <div
-          className="flex justify-end gap-2 px-5 py-3.5"
-          style={{ borderTop: '1px solid #E4E0D9' }}
-        >
-          <button
-            type="button"
-            onClick={cancelGeneration}
-            className="px-3 py-1.5 text-[13px] transition-colors"
-            style={{ color: '#6B6860' }}
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleGenerate}
-            disabled={aiGenerating || !prompt.trim()}
-            aria-busy={aiGenerating}
-            className="flex items-center gap-1.5 px-4 py-1.5 text-[13px] font-medium rounded-md transition-colors"
-            style={{ backgroundColor: '#E8462A', color: '#ffffff' }}
-          >
-            {aiGenerating ? (
-              <>
-                <Loader2 size={14} className="animate-spin" />
-                Generating...
-              </>
-            ) : (
-              <>
-                <Sparkles size={14} />
-                Generate
-              </>
-            )}
-          </button>
-        </div>
+        )}
       </div>
-    </div>
-  );
 
-  return createPortal(modal, document.body);
+      <div
+        className="flex justify-end gap-2 px-5 py-3.5"
+        style={{ borderTop: '1px solid var(--color-border)' }}
+      >
+        <button type="button" onClick={cancelGeneration} className="canvas-dialog-secondary">
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={handleGenerate}
+          disabled={aiGenerating || !prompt.trim()}
+          aria-busy={aiGenerating}
+          className="canvas-dialog-primary"
+        >
+          {aiGenerating ? (
+            <>
+              <Loader2 size={14} className="animate-spin" />
+              Generating...
+            </>
+          ) : (
+            <>
+              <Sparkles size={14} />
+              Generate
+            </>
+          )}
+        </button>
+      </div>
+    </CanvasModal>
+  );
 }

@@ -1,5 +1,6 @@
+import { internalElementId } from '@/lib/canvas/link';
 import { v4 as uuidv4 } from 'uuid';
-import { ElementSchema, type DriplElement } from '@dripl/common';
+import { ChartDefinitionSchema, ElementSchema, type DriplElement } from '@dripl/common';
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -146,8 +147,30 @@ export function normalizeImportedElement(value: unknown, files: JsonRecord): Dri
   if (typeof value.fractionalIndex === 'string') normalized.fractionalIndex = value.fractionalIndex;
   else if (typeof value.index === 'string') normalized.fractionalIndex = value.index;
   if (typeof value.groupId === 'string') normalized.groupId = value.groupId;
-  else if (Array.isArray(value.groupIds) && typeof value.groupIds[0] === 'string')
-    normalized.groupId = value.groupIds[0];
+  if (
+    Array.isArray(value.groupIds) &&
+    value.groupIds.every(id => typeof id === 'string' && id.length > 0 && id.length <= 100)
+  ) {
+    const ancestry = [
+      ...new Set(
+        value.groupIds.filter(
+          (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100
+        )
+      ),
+    ].slice(0, 32);
+    if (ancestry.length && (!normalized.groupId || ancestry.at(-1) === normalized.groupId)) {
+      normalized.groupIds = ancestry;
+      normalized.groupId = ancestry.at(-1);
+    }
+  }
+  const chart = ChartDefinitionSchema.safeParse(value.chart);
+  if (chart.success) normalized.chart = chart.data;
+  if (
+    Number.isInteger(value.chartPart) &&
+    Number(value.chartPart) >= 0 &&
+    Number(value.chartPart) < 1000
+  )
+    normalized.chartPart = value.chartPart;
   if (typeof value.frameId === 'string') normalized.frameId = value.frameId;
   if (Array.isArray(value.boundElements)) {
     const boundElements = value.boundElements.flatMap(bound => {
@@ -205,6 +228,23 @@ export function normalizeImportedElement(value: unknown, files: JsonRecord): Dri
     if (typeof value.containerId === 'string') normalized.containerId = value.containerId;
   }
   if (type === 'image') {
+    if (isJsonRecord(value.crop)) {
+      const { x, y, width, height } = value.crop;
+      if (
+        typeof x === 'number' &&
+        typeof y === 'number' &&
+        typeof width === 'number' &&
+        typeof height === 'number' &&
+        x >= 0 &&
+        y >= 0 &&
+        width > 0 &&
+        height > 0 &&
+        x + width <= 1.000001 &&
+        y + height <= 1.000001
+      ) {
+        normalized.crop = { x, y, width, height };
+      }
+    }
     const fileId = typeof value.fileId === 'string' ? value.fileId : null;
     const file = fileId && isJsonRecord(files[fileId]) ? files[fileId] : null;
     const src =
@@ -253,9 +293,18 @@ export function remapElementReferences(
       ? (mapping.get(id) ?? (options.dropExternal ? undefined : id))
       : undefined;
   next.groupId = remap(next.groupId, options.groups ?? ids);
+  if (next.groupIds)
+    next.groupIds = next.groupIds.flatMap(id => {
+      const mapped = remap(id, options.groups ?? ids);
+      return mapped ? [mapped] : [];
+    });
   next.labelId = remap(next.labelId);
   next.containerId = remap(next.containerId);
   next.boundElementId = remap(next.boundElementId);
+  const linkedId = internalElementId(next.link);
+  if (linkedId && ids.has(linkedId))
+    next.link = `#element=${encodeURIComponent(ids.get(linkedId)!)}`;
+  else if (linkedId && options.dropExternal) next.link = undefined;
   if ('frameId' in next) next.frameId = remap(next.frameId);
 
   for (const key of ['startBinding', 'endBinding'] as const) {

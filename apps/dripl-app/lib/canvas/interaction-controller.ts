@@ -1,12 +1,18 @@
+import { snapSelection, type SnapGuide } from '@/lib/canvas/object-snap';
 import type { DriplElement, LinearElement } from '@dripl/common';
 import { logError } from '@dripl/common';
 import { isPointNearElement } from '@dripl/math/intersection';
 import { resizeSingleElement } from '@dripl/element/resizeElements';
 import type { ActiveTool } from '@/lib/store';
+import { canTransformElement, groupAncestry, selectionInGroup } from '@/lib/store/selection';
+import { fieldsEqual, freshnessFields, pickElementFields } from '@/lib/canvas/element-fields';
 import type { ToolType } from '@/hooks/useDrawingTools';
 import type { ToolStartOptions, ToolUpdateOptions } from '@/lib/draw/tool-state';
 import type { ResizeHandle } from '@/components/canvas/SelectionOverlay';
-import { buildBoundArrowsByShape, resolveGestureUpdates } from '@/lib/canvas/arrow-binding-coordinator';
+import {
+  buildBoundArrowsByShape,
+  resolveGestureUpdates,
+} from '@/lib/canvas/arrow-binding-coordinator';
 import {
   groupResizeMapping,
   groupRotateMapping,
@@ -20,6 +26,8 @@ import {
   insertLinearMidpoint,
   shouldPushHistory,
 } from '@/lib/canvas/resize-geometry';
+import { isSafeHttpUrl } from '@/utils/export/normalize';
+import { internalElementId, navigateToElement } from '@/lib/canvas/link';
 import { handleDoubleClick } from '@/lib/canvas/double-click';
 import {
   finalizeDragGesture,
@@ -29,7 +37,10 @@ import {
 import { matchMarqueeElements, normalizeMarquee, type MarqueeMode } from '@/lib/canvas/marquee';
 import { dropImageFiles } from '@/lib/canvas/image-drop';
 import { pinchDistance, pinchMidpoint, pinchZoomTransform } from '@/lib/canvas/pinch';
-import { getDepartedFrameMemberUpdates, isPointVisibleInParentFrame } from '@/lib/canvas/frame-membership';
+import {
+  getFrameMembershipUpdates,
+  isPointVisibleInParentFrame,
+} from '@/lib/canvas/frame-membership';
 import {
   detectArrowDrawingBindingHover,
   resolveEndpointDragBinding,
@@ -52,6 +63,9 @@ export interface InteractionState {
   pendingDrag: {
     startPos: { x: number; y: number };
     snapshot: Map<string, DriplElement>;
+    duplicate?: boolean;
+    clickSelection?: Set<string>;
+    altClickSelection?: Set<string>;
   } | null;
   pendingMarqueeStart: { x: number; y: number } | null;
   historyPushed: boolean;
@@ -110,6 +124,8 @@ export function createInteractionState(): InteractionState {
 export interface CanvasInteractionViewState {
   hoveredBindingId: string | null;
   startPointBindingId: string | null;
+  snapGuides?: SnapGuide[];
+  eraserCandidates?: string[];
 }
 
 export interface CanvasInteractionHandlers {
@@ -139,6 +155,8 @@ export interface CanvasInteractionSnapshot {
   elementLocks: ReadonlyMap<string, string>;
   userId: string | null;
   gridEnabled: boolean;
+  objectSnap?: boolean;
+  penMode?: boolean;
   gridSize: number;
   isEditingElementId: string | null;
   draftElement: DriplElement | null;
@@ -148,13 +166,7 @@ export interface CanvasInteractionSnapshot {
   currentRoughness: number;
   currentStrokeStyle: 'solid' | 'dashed' | 'dotted';
   currentFillStyle:
-    | 'hachure'
-    | 'solid'
-    | 'zigzag'
-    | 'cross-hatch'
-    | 'dots'
-    | 'dashed'
-    | 'zigzag-line';
+    'hachure' | 'solid' | 'zigzag' | 'cross-hatch' | 'dots' | 'dashed' | 'zigzag-line';
   currentArrowStyle?: 'straight' | 'curved' | 'elbow';
 }
 
@@ -168,7 +180,14 @@ export interface CanvasInteractionStorePort {
   setIsRotating(active: boolean): void;
   setIsDrawing(active: boolean): void;
   setTextInput(
-    state: { x: number; y: number; id: string; value?: string; existingElementId?: string } | null
+    state: {
+      x: number;
+      y: number;
+      id: string;
+      value?: string;
+      existingElementId?: string;
+      containerId?: string;
+    } | null
   ): void;
   setCursorPosition(pos: { x: number; y: number } | null): void;
   setMarqueeSelection(
@@ -178,7 +197,11 @@ export interface CanvasInteractionStorePort {
       active: boolean;
     } | null
   ): void;
-  setEraserPath(path: Array<{ x: number; y: number }> | ((prev: Array<{ x: number; y: number }>) => Array<{ x: number; y: number }>)): void;
+  setEraserPath(
+    path:
+      | Array<{ x: number; y: number }>
+      | ((prev: Array<{ x: number; y: number }>) => Array<{ x: number; y: number }>)
+  ): void;
   setPan(x: number, y: number): void;
   setViewport(zoom: number, panX: number, panY: number): void;
   setActiveTool(tool: ActiveTool): void;
@@ -191,7 +214,10 @@ export interface CanvasInteractionStorePort {
   collectCascadeDeleteIds(ids: Iterable<string>): string[];
   deleteElements(ids: string[], options?: { skipHistory?: boolean }): void;
   pushHistory(): void;
-  pushGestureHistory?(): () => void;
+  duplicateForDrag?(
+    elements: DriplElement[]
+  ): { copies: DriplElement[]; finish: (cancel: boolean) => void } | null;
+  pushGestureHistory?(): (cancel: boolean) => void;
   restoreErased?(elements: ReadonlyMap<string, DriplElement>): void;
   clearPendingEmbed(): void;
 }
@@ -208,14 +234,7 @@ export interface CanvasInteractionDrawingPort {
       opacity: number;
       roughness: number;
       strokeStyle: 'solid' | 'dashed' | 'dotted';
-      fillStyle:
-        | 'hachure'
-        | 'solid'
-        | 'zigzag'
-        | 'cross-hatch'
-        | 'dots'
-        | 'dashed'
-        | 'zigzag-line';
+      fillStyle: 'hachure' | 'solid' | 'zigzag' | 'cross-hatch' | 'dots' | 'dashed' | 'zigzag-line';
       arrowStyle?: 'straight' | 'curved' | 'elbow';
     },
     elements?: DriplElement[]
@@ -238,7 +257,10 @@ export interface CanvasInteractionCollabPort {
 
 export interface CanvasInteractionAssetPort {
   uploadImage(file: File): Promise<string>;
-  loadImageDims(src: string, maxSize?: number): Promise<{ displayWidth: number; displayHeight: number }>;
+  loadImageDims(
+    src: string,
+    maxSize?: number
+  ): Promise<{ displayWidth: number; displayHeight: number }>;
   makeId(): string;
 }
 
@@ -270,7 +292,10 @@ export interface CanvasInteractionHitTestPort {
 export interface CanvasInteractionControllerDeps {
   readOnly: boolean;
   containerRef?: React.RefObject<HTMLDivElement | null>;
-  getCanvasCoordinates: (e: React.PointerEvent | React.DragEvent) => { x: number; y: number };
+  getCanvasCoordinates: (e: React.MouseEvent | React.PointerEvent | React.DragEvent) => {
+    x: number;
+    y: number;
+  };
   snapPointToGrid: (point: { x: number; y: number }) => { x: number; y: number };
   store: CanvasInteractionStorePort;
   drawing: CanvasInteractionDrawingPort;
@@ -288,6 +313,9 @@ export interface CanvasInteractionControllerDeps {
 
 export interface CanvasInteractionController {
   readonly handlers: CanvasInteractionHandlers;
+  handleDoubleClick(e: React.MouseEvent<HTMLCanvasElement>): void;
+  finishLinearPath(): boolean;
+  removeLinearVertex(): boolean;
   getViewState(): CanvasInteractionViewState;
   subscribeViewState(listener: () => void): () => void;
   cancelActiveGesture(): boolean;
@@ -309,21 +337,26 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
   private hoveredBindingId: string | null = null;
   private startPointBindingId: string | null = null;
+  private snapGuides: SnapGuide[] = [];
   private viewListeners = new Set<() => void>();
   private viewState: CanvasInteractionViewState = {
     hoveredBindingId: null,
     startPointBindingId: null,
   };
 
-  private eraserPending: Array<{ x: number; y: number }> = [];
+  private eraserPending: Array<{ x: number; y: number; restore?: boolean }> = [];
+  private lastEraserPoint: { x: number; y: number } | null = null;
   private eraserFlushId: number | null = null;
-  private eraserHistoryPushed = false;
-  private rollbackHistory: (() => void) | null = null;
-  private gestureOriginals = new Map<string, DriplElement>();
+  private linearStart: { x: number; y: number } | null = null;
+  private linearVertices: Array<{ x: number; y: number }> = [];
+  private linearTool: 'line' | 'arrow' | null = null;
+  private finishGestureHistory: ((cancel: boolean) => void) | null = null;
+  private dragSources: Set<string> | null = null;
+  private gestureFields = new Map<string, Map<string, { before: unknown; after: unknown }>>();
 
   private captureHistory() {
     if (this.deps.store.pushGestureHistory) {
-      this.rollbackHistory = this.deps.store.pushGestureHistory();
+      this.finishGestureHistory = this.deps.store.pushGestureHistory();
     } else {
       this.deps.store.pushHistory();
     }
@@ -331,41 +364,56 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
   private applyGestureUpdates(updates: ReadonlyMap<string, Partial<DriplElement>>) {
     const { elementsById } = this.deps.store.getSnapshot();
-    for (const id of updates.keys()) {
-      const element = elementsById.get(id);
-      if (element && !this.gestureOriginals.has(id)) this.gestureOriginals.set(id, element);
+    const patches = new Map<string, Partial<DriplElement>>();
+    for (const [id, update] of updates) {
+      const live = elementsById.get(id);
+      if (!live) continue;
+      const touched =
+        this.gestureFields.get(id) ?? new Map<string, { before: unknown; after: unknown }>();
+      const patch: Partial<DriplElement> = {};
+      for (const [key, value] of Object.entries(update)) {
+        if (key === 'id' || freshnessFields.has(key) || fieldsEqual(live[key], value)) continue;
+        const previous = touched.get(key);
+        // A peer may have changed the field since our last pointer event. If
+        // the gesture writes it again, cancellation should restore that edit.
+        const before =
+          previous && fieldsEqual(live[key], previous.after) ? previous.before : live[key];
+        touched.set(key, { before, after: value });
+        patch[key] = value;
+      }
+      if (Object.keys(patch).length > 0) {
+        this.gestureFields.set(id, touched);
+        patches.set(id, patch);
+      }
     }
-    this.deps.updateElementsTransient(updates);
+    if (patches.size > 0) this.deps.updateElementsTransient(patches);
   }
 
   private restoreGestureUpdates() {
     const { elementsById } = this.deps.store.getSnapshot();
     const restore = new Map<string, Partial<DriplElement>>();
-    for (const [id, original] of this.gestureOriginals) {
+    for (const [id, fields] of this.gestureFields) {
       const live = elementsById.get(id);
       if (!live) continue;
       const patch: Partial<DriplElement> = {};
-      for (const key of Object.keys(live)) {
-        if (!(key in original)) patch[key] = undefined;
+      for (const [key, { before, after }] of fields) {
+        if (fieldsEqual(live[key], after)) patch[key] = before;
       }
-      restore.set(id, {
-        ...patch,
-        ...original,
-        version: live.version,
-        versionNonce: live.versionNonce,
-        updated: live.updated,
-      });
+      if (Object.keys(patch).length > 0) restore.set(id, patch);
     }
-    this.deps.updateElementsTransient(restore);
+    if (restore.size > 0) this.deps.updateElementsTransient(restore);
   }
 
-  private clearGestureChanges() {
-    this.gestureOriginals.clear();
-    this.rollbackHistory = null;
+  private clearGestureChanges(cancel = false) {
+    this.dragSources = null;
+    this.gestureFields.clear();
+    this.finishGestureHistory?.(cancel);
+    this.finishGestureHistory = null;
   }
   private disposed = false;
   private lifecycleVersion = 0;
   private touchNavigation = false;
+  private editingGroup: string | null = null;
   private activePenId: number | null = null;
 
   readonly handlers: CanvasInteractionHandlers;
@@ -401,10 +449,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const next: CanvasInteractionViewState = {
       hoveredBindingId: this.hoveredBindingId,
       startPointBindingId: this.startPointBindingId,
+      snapGuides: this.snapGuides,
+      eraserCandidates: [...this.eraserHitIdsRef.current],
     };
     if (
       next.hoveredBindingId === this.viewState.hoveredBindingId &&
-      next.startPointBindingId === this.viewState.startPointBindingId
+      next.startPointBindingId === this.viewState.startPointBindingId &&
+      next.snapGuides === this.viewState.snapGuides &&
+      JSON.stringify(next.eraserCandidates) === JSON.stringify(this.viewState.eraserCandidates)
     ) {
       return;
     }
@@ -479,7 +531,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     return this.state.boundArrowsByShape;
   }
 
-  private flushEraserAccumulator = (): void => {
+  private flushEraserAccumulator = (resetTrail = false): void => {
     if (this.eraserFlushId !== null) {
       if (this.deps.env.hasAnimationFrame()) {
         this.deps.env.cancelFrame(this.eraserFlushId);
@@ -489,10 +541,32 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const batch = this.eraserPending;
     if (batch.length === 0) return;
     this.eraserPending = [];
-    this.deps.store.setEraserPath(prev => [...prev, ...batch]);
+    this.deps.store.setEraserPath(prev =>
+      [...(resetTrail ? [] : prev), ...batch.map(({ x, y }) => ({ x, y }))].slice(-256)
+    );
     const state = this.deps.store.getSnapshot();
     const radius = 20 / Math.max(state.zoom, 0.1);
+    const samples: typeof batch = [];
     for (const point of batch) {
+      const previous = this.lastEraserPoint ?? point;
+      const steps = Math.min(
+        512,
+        Math.max(
+          1,
+          Math.ceil(
+            Math.hypot(point.x - previous.x, point.y - previous.y) / Math.max(radius / 2, 0.1)
+          )
+        )
+      );
+      for (let step = 1; step <= steps; step++)
+        samples.push({
+          x: previous.x + ((point.x - previous.x) * step) / steps,
+          y: previous.y + ((point.y - previous.y) * step) / steps,
+          restore: point.restore,
+        });
+      this.lastEraserPoint = point;
+    }
+    for (const point of samples) {
       const candidates = this.deps.hitTest.spatialIndex.tree.search({
         minX: point.x - radius,
         minY: point.y - radius,
@@ -501,31 +575,20 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       });
       candidates.forEach(candidate => {
         const element = this.deps.hitTest.spatialIndex.byId.get(candidate.id);
-        if (!element) return;
+        if (!element || element.locked || element.isDeleted) return;
         const lockOwner = state.elementLocks.get(element.id);
         if (lockOwner && lockOwner !== state.userId) return;
-        if (isPointVisibleInParentFrame(point, element, state.elementsById) && isPointNearElement(point, element, radius)) {
-          this.eraserHitIdsRef.current.add(element.id);
+        if (
+          isPointVisibleInParentFrame(point, element, state.elementsById) &&
+          isPointNearElement(point, element, radius)
+        ) {
+          if (point.restore) this.eraserHitIdsRef.current.delete(element.id);
+          else this.eraserHitIdsRef.current.add(element.id);
         }
       });
     }
-    if (this.eraserHitIdsRef.current.size > 0) {
-      if (!this.eraserHistoryPushed) {
-        this.captureHistory();
-        this.eraserHistoryPushed = true;
-      }
-      const doomed = this.deps.store.collectCascadeDeleteIds(this.eraserHitIdsRef.current);
-      this.eraserHitIdsRef.current.clear();
-      if (doomed.length > 0) {
-        this.deps.store.deleteElements(doomed, { skipHistory: true });
-        const current = this.deps.store.getSnapshot().elementsById;
-        for (const element of state.elements) {
-          if (element !== current.get(element.id) && !this.gestureOriginals.has(element.id)) {
-            this.gestureOriginals.set(element.id, element);
-          }
-        }
-      }
-    }
+
+    this.emitViewState();
   };
 
   private scheduleEraserFlush(): void {
@@ -551,28 +614,69 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     const files = Array.from(e.dataTransfer.files);
 
     const lifecycleVersion = this.lifecycleVersion;
-    await dropImageFiles(files, { x, y }, {
-      uploadImage: (file) => this.deps.assets.uploadImage(file),
-      loadImageDims: (src, maxSize) => this.deps.assets.loadImageDims(src, maxSize),
-      makeId: () => this.deps.assets.makeId(),
-      onElement: element => {
-        if (!this.disposed && this.lifecycleVersion === lifecycleVersion && !this.deps.readOnly) {
-          this.deps.addElement(element);
-        }
-      },
-      onError: (error) => {
-        logError('Failed to add image to canvas:', error);
-        this.deps.env.reportImageError?.();
-      },
-    });
+    await dropImageFiles(
+      files,
+      { x, y },
+      {
+        uploadImage: file => this.deps.assets.uploadImage(file),
+        loadImageDims: (src, maxSize) => this.deps.assets.loadImageDims(src, maxSize),
+        makeId: () => this.deps.assets.makeId(),
+        onElement: element => {
+          if (!this.disposed && this.lifecycleVersion === lifecycleVersion && !this.deps.readOnly) {
+            this.deps.addElement(element);
+          }
+        },
+        onError: error => {
+          logError('Failed to add image to canvas:', error);
+          this.deps.env.reportImageError?.();
+        },
+      }
+    );
   };
+
+  handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+    const state = this.deps.store.getSnapshot();
+    if (this.linearTool && this.linearVertices.length && this.finishLinearPath()) return;
+    if (state.activeTool !== 'select') return;
+    const point = this.deps.getCanvasCoordinates(e);
+    const hit = this.deps.hitTest.getElementAtPosition(point.x, point.y);
+    const parent = hit?.containerId ? state.elementsById.get(hit.containerId) : undefined;
+    const link = hit?.link ?? parent?.link;
+    if (link && (this.deps.readOnly || e.ctrlKey || e.metaKey)) {
+      const id = internalElementId(link);
+      if (id) navigateToElement(id);
+      else if (isSafeHttpUrl(link)) window.open(link, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (this.deps.readOnly) return;
+    this.editTextAt(point);
+  };
+
+  private editTextAt(point: { x: number; y: number }): boolean {
+    const state = this.deps.store.getSnapshot();
+    return handleDoubleClick(point, [...state.elements], {
+      getElementAtPosition: this.deps.hitTest.getElementAtPosition,
+      setTextInput: this.deps.store.setTextInput,
+      canEdit: element => canTransformElement(element, state.elementLocks, state.userId),
+    });
+  }
 
   handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
     const target = e.target as HTMLElement;
-    if (target.classList.contains('pointer-events-auto') || e.button > 1 || !this.acceptsPointer(e)) {
+    if (
+      target.classList.contains('pointer-events-auto') ||
+      e.button > 1 ||
+      !this.acceptsPointer(e)
+    ) {
       return;
     }
-    if (this.touchNavigation && e.pointerType !== 'touch') return;
+    if (this.touchNavigation && e.pointerType !== 'touch') {
+      if (e.pointerType !== 'pen') return;
+      this.state.touchPointers.clear();
+      this.touchNavigation = false;
+      this.state.panning = false;
+      this.deps.store.setIsPanning(false);
+    }
     e.currentTarget.setPointerCapture?.(e.pointerId);
     if (e.pointerType === 'pen') this.activePenId = e.pointerId;
     this.state.boundArrowsByShape.clear();
@@ -583,7 +687,11 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         x: e.clientX,
         y: e.clientY,
       });
-      if (this.touchNavigation || this.state.touchPointers.size >= 2) {
+      if (
+        this.touchNavigation ||
+        this.state.touchPointers.size >= 2 ||
+        this.deps.store.getSnapshot().penMode
+      ) {
         if (!this.touchNavigation) {
           this.cancelSceneGesture();
           this.touchNavigation = true;
@@ -597,9 +705,9 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     const rawPoint = this.deps.getCanvasCoordinates(e);
-    const point = this.deps.snapPointToGrid(rawPoint);
-    const { x, y } = point;
     const currentTool = this.deps.store.getSnapshot().activeTool;
+    const point = currentTool === 'select' ? rawPoint : this.deps.snapPointToGrid(rawPoint);
+    const { x, y } = point;
 
     this.deps.collab.broadcastCursor(x, y);
 
@@ -619,55 +727,99 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
 
-    if (this.deps.readOnly) {
+    if (this.deps.readOnly) return;
+
+    if (this.linearTool && currentTool !== this.linearTool) this.cancelSceneGesture();
+    if (this.linearTool && this.linearVertices.length && currentTool === this.linearTool) {
+      const last = this.linearVertices.at(-1)!;
+      if (
+        Math.hypot(x - last.x, y - last.y) <
+        clickDragThresholdWorld(this.deps.store.getSnapshot().zoom)
+      ) {
+        if (this.linearVertices.length > 1) this.finishLinearPath();
+      } else {
+        this.linearVertices.push({ x, y });
+        this.updateLinearPreview({ x, y }, e.shiftKey);
+      }
       return;
     }
 
     if (currentTool === 'select') {
-      if (e.detail === 2) {
-        if (
-          handleDoubleClick({ x, y }, this.deps.store.getSnapshot().elements as DriplElement[], {
-            getElementAtPosition: this.deps.hitTest.getElementAtPosition,
-            setTextInput: this.deps.store.setTextInput,
-            addElement: this.deps.addElement,
-            updateElement: this.deps.updateElement,
+      const state = this.deps.store.getSnapshot();
+      const canSelect = (element: DriplElement) =>
+        canTransformElement(element, state.elementLocks, state.userId);
+      const allHitElements = this.deps.hitTest.getElementsAtPosition(x, y).filter(canSelect);
+      const element =
+        e.ctrlKey || e.metaKey
+          ? allHitElements[0]
+          : (allHitElements.find(hit => state.selectedIds.has(hit.id)) ?? allHitElements[0]);
+      if (element) {
+        const deep = e.ctrlKey || e.metaKey;
+        if (deep) this.editingGroup = groupAncestry(allHitElements[0]!).at(0) ?? null;
+        else if (
+          this.editingGroup &&
+          !groupAncestry(allHitElements[0]!).includes(this.editingGroup)
+        )
+          this.editingGroup = null;
+        const expand = (id: string) => {
+          const hit = state.elementsById.get(id);
+          if (deep) return new Set([id]);
+          if (this.editingGroup && hit && groupAncestry(hit).includes(this.editingGroup))
+            return selectionInGroup(hit, state.elements, this.editingGroup);
+          return this.deps.store.expandSelectionWithGroups(new Set([id]), state.elements);
+        };
+        const clickedSet = expand(element.id);
+        const topSet = expand(allHitElements[0]!.id);
+        const currentHit = allHitElements.findIndex(hit => state.selectedIds.has(hit.id));
+        const cycle = allHitElements[(currentHit + 1) % allHitElements.length]!;
+        const filter = (ids: Set<string>) =>
+          new Set(
+            [...ids].filter(id => {
+              const member = state.elementsById.get(id);
+              return member && canSelect(member);
+            })
+          );
+        const alreadySelected = state.selectedIds.has(element.id);
+        // Defer toggling a selected item until release. Shift may constrain a drag.
+        const nextSelection = alreadySelected
+          ? deep
+            ? clickedSet
+            : state.selectedIds
+          : e.shiftKey
+            ? new Set([...state.selectedIds, ...clickedSet])
+            : clickedSet;
+        const editableSelection = new Set(
+          [...nextSelection].filter(id => {
+            const selected = state.elementsById.get(id);
+            return selected && canSelect(selected);
           })
-        ) {
-          return;
-        }
-      }
-
-      const allHitElements = this.deps.hitTest.getElementsAtPosition(x, y);
-      let element: DriplElement | null = null;
-      if (allHitElements.length > 0) {
-        const state = this.deps.store.getSnapshot();
-        const selectedHit = allHitElements.find(el => state.selectedIds.has(el.id));
-        element = selectedHit ?? allHitElements[0]!;
-      }
-      if (element && element.id) {
-        const state = this.deps.store.getSnapshot();
-        const clickedSet = this.deps.store.expandSelectionWithGroups(
-          new Set([element.id]),
-          state.elements
         );
-        const nextSelection = e.shiftKey
-          ? this.deps.store.expandSelectionWithGroups(
-              new Set([...state.selectedIds, ...clickedSet]),
-              state.elements
-            )
-          : clickedSet;
-        this.deps.store.setSelectedIds(nextSelection);
-
-        const idsToTrack = nextSelection;
-
+        this.deps.store.setSelectedIds(editableSelection);
         const snapshot = new Map<string, DriplElement>();
-        state.elements.forEach(el => {
-          if (idsToTrack.has(el.id)) snapshot.set(el.id, JSON.parse(JSON.stringify(el)));
+        state.elements.forEach(member => {
+          if (editableSelection.has(member.id)) snapshot.set(member.id, structuredClone(member));
         });
-
-        this.state.pendingDrag = { startPos: { x, y }, snapshot };
+        this.state.pendingDrag =
+          snapshot.size > 0
+            ? {
+                startPos: { x, y },
+                snapshot,
+                duplicate: e.altKey,
+                clickSelection: filter(
+                  e.shiftKey
+                    ? new Set(
+                        alreadySelected
+                          ? [...editableSelection].filter(id => !clickedSet.has(id))
+                          : editableSelection
+                      )
+                    : topSet
+                ),
+                altClickSelection: filter(expand(cycle.id)),
+              }
+            : null;
         this.state.pendingMarqueeStart = null;
       } else {
+        this.editingGroup = null;
         const state = this.deps.store.getSnapshot();
         const selectionBounds = this.deps.store.getSelectionBounds(
           state.selectedIds,
@@ -683,13 +835,12 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           const snapshot = new Map<string, DriplElement>();
           state.elements.forEach(candidate => {
             if (!state.selectedIds.has(candidate.id)) return;
-            const lockOwner = state.elementLocks.get(candidate.id);
-            if (lockOwner && lockOwner !== state.userId) return;
-            snapshot.set(candidate.id, JSON.parse(JSON.stringify(candidate)));
+            if (!canTransformElement(candidate, state.elementLocks, state.userId)) return;
+            snapshot.set(candidate.id, structuredClone(candidate));
           });
 
           if (snapshot.size > 0) {
-            this.state.pendingDrag = { startPos: { x, y }, snapshot };
+            this.state.pendingDrag = { startPos: { x, y }, snapshot, duplicate: e.altKey };
             this.state.pendingMarqueeStart = null;
             return;
           }
@@ -705,6 +856,9 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (currentTool === 'text') {
+      // Keep the browser's pointer-down focus change from blurring the new editor.
+      e.preventDefault();
+      if (this.editTextAt(rawPoint)) return;
       this.deps.store.setTextInput({ x, y, id: this.deps.assets.makeId(), value: '' });
       return;
     }
@@ -758,15 +912,16 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (currentTool === 'eraser') {
       this.deps.store.setIsDrawing(true);
       this.eraserHitIdsRef.current.clear();
-      this.eraserHistoryPushed = false;
+
       if (this.eraserFlushId !== null) {
         if (this.deps.env.hasAnimationFrame()) {
           this.deps.env.cancelFrame(this.eraserFlushId);
         }
         this.eraserFlushId = null;
       }
-      this.eraserPending = [];
-      this.deps.store.setEraserPath([{ x, y }]);
+      this.lastEraserPoint = null;
+      this.eraserPending = [{ x, y, restore: e.altKey }];
+      this.flushEraserAccumulator(true);
       return;
     }
 
@@ -781,6 +936,13 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       currentTool === 'embed'
     ) {
       const state = this.deps.store.getSnapshot();
+      if (
+        currentTool === 'line' ||
+        (currentTool === 'arrow' && state.currentArrowStyle !== 'elbow')
+      ) {
+        this.linearStart = { x, y };
+        this.linearTool = currentTool;
+      }
       this.deps.drawing.startDrawing(
         { x, y },
         currentTool,
@@ -806,6 +968,56 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
   };
+
+  private snapResizeDelta(
+    frame: { x: number; y: number; width: number; height: number },
+    handle: string,
+    dx: number,
+    dy: number,
+    event: React.PointerEvent,
+    excluded: ReadonlySet<string>
+  ) {
+    const state = this.deps.store.getSnapshot();
+    this.snapGuides = [];
+    if (
+      !state.objectSnap ||
+      state.gridEnabled ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !/^[nsew]{1,2}$/.test(handle)
+    ) {
+      this.emitViewState();
+      return { dx, dy };
+    }
+    const x = frame.x + (handle.includes('e') ? frame.width : 0) + dx;
+    const y = frame.y + (handle.includes('s') ? frame.height : 0) + dy;
+    const distance = 400 / state.zoom;
+    const candidates = this.deps.hitTest.spatialIndex.tree.search({
+      minX: x - distance,
+      maxX: x + distance,
+      minY: y - distance,
+      maxY: y + distance,
+    });
+    const targets = candidates.flatMap(candidate => {
+      const item = state.elementsById.get(candidate.id);
+      return item && !item.isDeleted && !excluded.has(item.id) && !item.containerId ? [item] : [];
+    });
+    const result = snapSelection(
+      { minX: x, maxX: x, minY: y, maxY: y },
+      targets,
+      0,
+      0,
+      6 / state.zoom,
+      !/[ew]/.test(handle),
+      !/[ns]/.test(handle),
+      false
+    );
+    this.snapGuides = result.guides;
+    this.emitViewState();
+    return { dx: dx + result.dx, dy: dy + result.dy };
+  }
 
   handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>): void => {
     if (!this.acceptsPointer(e)) return;
@@ -859,15 +1071,37 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (pendingDrag && !this.state.dragging) {
       const threshold = clickDragThresholdWorld(this.deps.store.getSnapshot().zoom);
       if (Math.hypot(x - pendingDrag.startPos.x, y - pendingDrag.startPos.y) >= threshold) {
-        this.state.dragging = true;
-        this.state.historyPushed = false;
-        this.state.dragStartCanvasPos = pendingDrag.startPos;
-        this.state.dragInitialElements = pendingDrag.snapshot;
         this.state.pendingDrag = null;
+        let initial = pendingDrag.snapshot;
+        const duplicate = pendingDrag.duplicate || e.altKey;
+        if (duplicate) {
+          const sources = [...initial.keys()].map(id => state.elementsById.get(id));
+          const editable = sources.filter(
+            (el): el is DriplElement =>
+              !!el && canTransformElement(el, state.elementLocks, state.userId)
+          );
+          if (editable.length !== initial.size) return;
+          const result = this.deps.store.duplicateForDrag?.(editable);
+          if (!result) return;
+          this.finishGestureHistory = result.finish;
+          this.dragSources = new Set(initial.keys());
+          initial = new Map(result.copies.map(copy => [copy.id, copy]));
+          this.deps.store.setSelectedIds(
+            new Set(
+              result.copies
+                .filter(copy => !copy.containerId && !copy.boundElementId)
+                .map(copy => copy.id)
+            )
+          );
+        }
+        this.state.dragging = true;
+        this.state.historyPushed = !!duplicate;
+        this.state.dragStartCanvasPos = pendingDrag.startPos;
+        this.state.dragInitialElements = initial;
         this.deps.store.setIsDragging(true);
-        const ids = Array.from(pendingDrag.snapshot.keys());
+        const ids = Array.from(initial.keys());
         this.deps.store.setEditingElementId(ids.length === 1 ? (ids[0] ?? null) : null);
-        if (ids.length > 0) this.deps.collab.lockElementsForGesture(pendingDrag.snapshot.keys());
+        if (ids.length > 0) this.deps.collab.lockElementsForGesture(initial.keys());
       }
     }
 
@@ -899,13 +1133,34 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         this.captureHistory();
         this.state.historyPushed = true;
       }
-      const updates = groupResizeMapping(
-        this.state.resizeInitialEls,
+      const snapped = this.snapResizeDelta(
         this.state.resizeGroupFrame,
         this.state.resizeHandle ?? 'se',
         dx,
         dy,
+        e,
+        new Set(this.state.resizeInitialEls.keys())
+      );
+      const mapped = groupResizeMapping(
+        this.state.resizeInitialEls,
+        this.state.resizeGroupFrame,
+        this.state.resizeHandle ?? 'se',
+        snapped.dx,
+        snapped.dy,
         { shiftKey: e.shiftKey, altKey: e.altKey }
+      );
+      const updates = new Map(
+        [...mapped].map(([id, element]) => [
+          id,
+          pickElementFields(element, [
+            'x',
+            'y',
+            'width',
+            'height',
+            ...(element.type === 'text' ? ['fontSize'] : []),
+            ...('points' in element ? ['points'] : []),
+          ]),
+        ])
       );
       this.applyGestureUpdates(
         resolveGestureUpdates(
@@ -917,11 +1172,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
 
-    if (
-      this.state.resizing &&
-      this.state.resizeInitialEl &&
-      this.state.resizeStartCanvasPos
-    ) {
+    if (this.state.resizing && this.state.resizeInitialEl && this.state.resizeStartCanvasPos) {
       const el = this.state.resizeInitialEl;
       const handle = this.state.resizeHandle!;
       const dx = x - this.state.resizeStartCanvasPos.x;
@@ -945,7 +1196,12 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         const updatedElement = insertLinearMidpoint(el, arrowInsertMatch);
         if (!updatedElement) return;
 
-        if (el.id) this.applyGestureUpdates(new Map([[el.id, updatedElement]]));
+        if (el.id)
+          this.applyGestureUpdates(
+            new Map([
+              [el.id, pickElementFields(updatedElement, ['x', 'y', 'width', 'height', 'points'])],
+            ])
+          );
 
         this.state.resizeHandle = `arrow-point-${arrowInsertMatch}` as string;
         this.state.resizeInitialEl = updatedElement;
@@ -960,11 +1216,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
             ? (el as { points: unknown[] }).points.length
             : 0;
         const idx =
-          handle === 'arrow-start'
-            ? 0
-            : handle === 'arrow-end'
-              ? pointCount - 1
-              : arrowPointMatch;
+          handle === 'arrow-start' ? 0 : handle === 'arrow-end' ? pointCount - 1 : arrowPointMatch;
         const dragged = dragLinearPoint(el, idx, dx, dy);
         if (!dragged) return;
         const target = dragged.movedPoint;
@@ -983,7 +1235,18 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           });
           this.updateHoveredBindingId(bindingResult.hoveredBindingId);
           if (!el.id) return;
-          bindingResult.shapeSideUpdates.set(el.id, bindingResult.updatedArrow);
+          const arrowPatch = pickElementFields(bindingResult.updatedArrow, [
+            'x',
+            'y',
+            'width',
+            'height',
+            'points',
+          ]);
+          bindingResult.shapeSideUpdates.set(el.id, {
+            ...arrowPatch,
+            startBinding: bindingResult.updatedArrow.startBinding,
+            endBinding: bindingResult.updatedArrow.endBinding,
+          });
           const updates = resolveGestureBindingUpdates(
             this.deps.store.getSnapshot().elementsById,
             bindingResult.shapeSideUpdates,
@@ -994,14 +1257,22 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
           return;
         }
 
-        if (el.id) this.applyGestureUpdates(new Map([[el.id, updatedElement]]));
+        if (el.id)
+          this.applyGestureUpdates(
+            new Map([
+              [el.id, pickElementFields(updatedElement, ['x', 'y', 'width', 'height', 'points'])],
+            ])
+          );
         return;
       }
 
       const storeState = this.deps.store.getSnapshot();
-      const frame = computeBoxResize(el, handle, dx, dy, {
+      const snapped = el.angle
+        ? { dx, dy }
+        : this.snapResizeDelta(el, handle, dx, dy, e, new Set([el.id]));
+      const frame = computeBoxResize(el, handle, snapped.dx, snapped.dy, {
         shiftKey: e.shiftKey,
-        gridEnabled: storeState.gridEnabled,
+        gridEnabled: storeState.gridEnabled && !e.ctrlKey && !e.metaKey,
         gridSize: storeState.gridSize,
         snapPoint: this.deps.snapPointToGrid,
       });
@@ -1037,8 +1308,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         }
       }
 
-      const updatedElement: DriplElement = {
-        ...el,
+      const updatedElement: Partial<DriplElement> = {
         x: newX,
         y: newY,
         width: newWidth,
@@ -1071,19 +1341,11 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
 
-    if (
-      this.state.rotating &&
-      this.state.rotateInitialEls &&
-      this.state.rotateCenter
-    ) {
+    if (this.state.rotating && this.state.rotateInitialEls && this.state.rotateCenter) {
       const center = this.state.rotateCenter;
       const pointerAngle = Math.atan2(y - center.y, x - center.x);
-      const rawDelta = normalizeRotationDelta(
-        pointerAngle - this.state.rotateStartAngle
-      );
-      const delta = e.shiftKey
-        ? Math.round(rawDelta / (Math.PI / 12)) * (Math.PI / 12)
-        : rawDelta;
+      const rawDelta = normalizeRotationDelta(pointerAngle - this.state.rotateStartAngle);
+      const delta = e.shiftKey ? Math.round(rawDelta / (Math.PI / 12)) * (Math.PI / 12) : rawDelta;
       if (!this.state.historyPushed) {
         this.captureHistory();
         this.state.historyPushed = true;
@@ -1091,7 +1353,11 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       this.applyGestureUpdates(
         resolveGestureUpdates(
           this.deps.store.getSnapshot().elementsById as ReadonlyMap<string, DriplElement>,
-          groupRotateMapping(this.state.rotateInitialEls, center, delta),
+          new Map(
+            [...groupRotateMapping(this.state.rotateInitialEls, center, delta)].map(
+              ([id, element]) => [id, pickElementFields(element, ['x', 'y', 'angle'])]
+            )
+          ),
           this.getGestureBoundArrows(),
           { includeBoundArrows: false }
         )
@@ -1102,14 +1368,12 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (this.state.rotating && this.state.rotateInitialEl) {
       const el = this.state.rotateInitialEl;
       const rawAngle = computeRotationAngle(el, x, y);
-      const angle = e.shiftKey
-        ? Math.round(rawAngle / (Math.PI / 12)) * (Math.PI / 12)
-        : rawAngle;
+      const angle = e.shiftKey ? Math.round(rawAngle / (Math.PI / 12)) * (Math.PI / 12) : rawAngle;
       if (!this.state.historyPushed) {
         this.captureHistory();
         this.state.historyPushed = true;
       }
-      const updatedElement: DriplElement = { ...el, angle };
+      const updatedElement: Partial<DriplElement> = { angle };
       if (el.id) {
         this.applyGestureUpdates(
           resolveGestureUpdates(
@@ -1123,11 +1387,39 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       return;
     }
 
-    if (
-      this.state.dragging &&
-      this.state.dragInitialElements &&
-      this.state.dragStartCanvasPos
-    ) {
+    if (this.state.dragging && this.state.dragInitialElements && this.state.dragStartCanvasPos) {
+      if (e.altKey && !this.dragSources && this.deps.store.duplicateForDrag) {
+        const sourceIds = new Set(this.state.dragInitialElements.keys());
+        this.restoreGestureUpdates();
+        this.clearGestureChanges(true);
+        const live = this.deps.store.getSnapshot();
+        const sources = [...sourceIds].flatMap(id => {
+          const element = live.elementsById.get(id);
+          return element && canTransformElement(element, live.elementLocks, live.userId)
+            ? [element]
+            : [];
+        });
+        const result =
+          sources.length === sourceIds.size ? this.deps.store.duplicateForDrag(sources) : null;
+        if (result) {
+          this.deps.collab.unlockGestureElements();
+          this.dragSources = sourceIds;
+          this.finishGestureHistory = result.finish;
+          this.state.dragInitialElements = new Map(result.copies.map(copy => [copy.id, copy]));
+          this.state.historyPushed = true;
+          this.deps.store.setEditingElementId(null);
+          this.deps.store.setSelectedIds(
+            new Set(
+              result.copies
+                .filter(copy => !copy.containerId && !copy.boundElementId)
+                .map(copy => copy.id)
+            )
+          );
+          this.deps.collab.lockElementsForGesture(this.state.dragInitialElements.keys());
+        } else {
+          this.state.historyPushed = false;
+        }
+      }
       const totalDeltaX = x - this.state.dragStartCanvasPos.x;
       const totalDeltaY = y - this.state.dragStartCanvasPos.y;
 
@@ -1136,19 +1428,64 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         this.state.historyPushed = true;
       }
 
-      const moveX = e.shiftKey && Math.abs(totalDeltaY) > Math.abs(totalDeltaX) ? 0 : totalDeltaX;
-      const moveY =
-        e.shiftKey && Math.abs(totalDeltaX) >= Math.abs(totalDeltaY) ? 0 : totalDeltaY;
+      // Snap one anchor so the selection keeps its relative spacing.
+      const bounds = this.deps.store.getSelectionBounds(
+        new Set(this.state.dragInitialElements.keys()),
+        [...this.state.dragInitialElements.values()]
+      );
+      const initialElements = [...this.state.dragInitialElements.values()];
+      const anchor = initialElements.length
+        ? {
+            x: Math.min(...initialElements.map(element => element.x)),
+            y: Math.min(...initialElements.map(element => element.y)),
+          }
+        : undefined;
+      let moveX = totalDeltaX;
+      let moveY = totalDeltaY;
+      if (state.gridEnabled && anchor && !e.ctrlKey && !e.metaKey) {
+        const snapped = this.deps.snapPointToGrid({ x: anchor.x + moveX, y: anchor.y + moveY });
+        moveX = snapped.x - anchor.x;
+        moveY = snapped.y - anchor.y;
+      }
+      if (e.shiftKey) {
+        if (Math.abs(totalDeltaY) > Math.abs(totalDeltaX)) moveX = 0;
+        else moveY = 0;
+      }
 
+      if (state.objectSnap && bounds && !e.ctrlKey && !e.metaKey && !state.gridEnabled) {
+        const area = this.deps.hitTest.spatialIndex.tree.search({
+          minX: bounds.minX + moveX - 400 / state.zoom,
+          maxX: bounds.maxX + moveX + 400 / state.zoom,
+          minY: bounds.minY + moveY - 400 / state.zoom,
+          maxY: bounds.maxY + moveY + 400 / state.zoom,
+        });
+        const targets = area.flatMap(item => {
+          const element = state.elementsById.get(item.id);
+          return element &&
+            !element.isDeleted &&
+            !this.state.dragInitialElements!.has(item.id) &&
+            !element.containerId &&
+            !element.boundElementId
+            ? [element]
+            : [];
+        });
+        const snapped = snapSelection(
+          bounds,
+          targets,
+          moveX,
+          moveY,
+          6 / state.zoom,
+          e.shiftKey && moveX === 0,
+          e.shiftKey && moveY === 0
+        );
+        moveX = snapped.dx;
+        moveY = snapped.dy;
+        this.snapGuides = snapped.guides;
+      } else this.snapGuides = [];
+      this.emitViewState();
       const primaryUpdates = new Map<string, Partial<DriplElement>>();
       this.state.dragInitialElements.forEach((initialEl, id) => {
-        const updatedEl: DriplElement = {
-          ...initialEl,
-          x: initialEl.x + moveX,
-          y: initialEl.y + moveY,
-        };
-
-        primaryUpdates.set(id, updatedEl);
+        primaryUpdates.set(id, { x: initialEl.x + moveX, y: initialEl.y + moveY });
       });
       this.applyGestureUpdates(
         resolveGestureUpdates(
@@ -1164,7 +1501,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (!this.deps.store.getSnapshot().isDrawing) return;
 
     if (currentTool === 'eraser') {
-      this.eraserPending.push({ x, y });
+      this.eraserPending.push({ x, y, restore: e.altKey });
       this.scheduleEraserFlush();
       return;
     }
@@ -1180,6 +1517,10 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       currentTool === 'embed'
     ) {
       const snapped = this.deps.snapPointToGrid({ x, y });
+      if (this.linearVertices.length) {
+        this.updateLinearPreview(snapped, e.shiftKey);
+        return;
+      }
       this.deps.drawing.updateDrawing(
         snapped,
         {
@@ -1206,6 +1547,35 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
   };
 
+  private updateLinearPreview(point: { x: number; y: number }, shiftKey: boolean) {
+    this.deps.drawing.updateDrawing(point, { shiftKey, fixedPoints: this.linearVertices }, [
+      ...this.deps.store.getSnapshot().elements,
+    ]);
+  }
+
+  finishLinearPath = (): boolean => {
+    if (!this.linearTool || !this.linearVertices.length) return false;
+    const tool = this.linearTool;
+    if (this.linearVertices.length > 1) {
+      this.updateLinearPreview(this.linearVertices.at(-1)!, false);
+      this.deps.drawing.finishDrawing();
+    } else this.deps.drawing.cancelDrawing();
+    this.linearTool = null;
+    this.linearStart = null;
+    this.linearVertices = [];
+    this.deps.store.setIsDrawing(false);
+    this.deps.maybeRevertToSelectTool(tool);
+    return true;
+  };
+
+  removeLinearVertex = (): boolean => {
+    if (!this.linearTool || !this.linearVertices.length) return false;
+    this.linearVertices.pop();
+    if (!this.linearVertices.length) this.cancelSceneGesture();
+    else this.updateLinearPreview(this.linearVertices.at(-1)!, false);
+    return true;
+  };
+
   handlePointerUp = (e?: React.PointerEvent): void => {
     if (e && !this.acceptsPointer(e)) return;
     this.activePenId = null;
@@ -1214,6 +1584,8 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       else this.cancelActiveGesture();
       return;
     }
+    this.snapGuides = [];
+    this.emitViewState();
     const currentTool = this.deps.store.getSnapshot().activeTool;
     if (e?.pointerType === 'touch') this.state.touchPointers.delete(e.pointerId);
     this.deps.store.setCursorPosition(null);
@@ -1239,15 +1611,27 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       const candidates = this.deps.hitTest.spatialIndex.tree.search(rect);
       const candidateIds = new Set(candidates.map(c => c.id));
       const hitIds = matchMarqueeElements(
-        state.elements as DriplElement[],
+        state.elements.filter(element =>
+          canTransformElement(element, state.elementLocks, state.userId)
+        ),
         rect,
         state.marqueeSelectionMode,
         candidateIds
       );
-      const expandedHitIds = this.deps.store.expandSelectionWithGroups(
-        hitIds,
-        state.elements
-      );
+      const expandedHitIds = this.deps.store.expandSelectionWithGroups(hitIds, state.elements);
+      if (state.marqueeSelectionMode === 'contained') {
+        for (const id of [...hitIds]) {
+          const members = this.deps.store.expandSelectionWithGroups(new Set([id]), state.elements);
+          if ([...members].some(member => !hitIds.has(member))) {
+            for (const member of members) expandedHitIds.delete(member);
+          }
+        }
+      }
+      for (const id of expandedHitIds) {
+        const element = state.elementsById.get(id);
+        if (!element || !canTransformElement(element, state.elementLocks, state.userId))
+          expandedHitIds.delete(id);
+      }
 
       if (e?.shiftKey) {
         this.deps.store.setSelectedIds(
@@ -1266,6 +1650,13 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (this.state.pendingMarqueeStart) {
       this.state.pendingMarqueeStart = null;
       return;
+    }
+    if (this.state.pendingDrag?.clickSelection) {
+      this.deps.store.setSelectedIds(
+        e?.altKey || this.state.pendingDrag.duplicate
+          ? (this.state.pendingDrag.altClickSelection ?? this.state.pendingDrag.clickSelection)
+          : this.state.pendingDrag.clickSelection
+      );
     }
     this.state.pendingDrag = null;
     if (currentTool !== 'eraser') this.clearGestureChanges();
@@ -1305,9 +1696,11 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (this.state.dragging) {
       const { dragInitialElements } = this.state;
       if (!this.deps.readOnly && dragInitialElements) {
-        const updates = getDepartedFrameMemberUpdates(
+        const snapshot = this.deps.store.getSnapshot();
+        const updates = getFrameMembershipUpdates(
           dragInitialElements,
-          this.deps.store.getSnapshot().elementsById
+          snapshot.elements,
+          snapshot.elementsById
         );
         if (updates.size > 0) this.deps.updateElementsTransient(updates);
       }
@@ -1330,10 +1723,24 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
       if (currentTool === 'eraser') {
         this.flushEraserAccumulator();
+        const live = this.deps.store.getSnapshot();
+        const doomed = new Set<string>();
+        for (const seed of this.eraserHitIdsRef.current) {
+          const cascade = this.deps.store.collectCascadeDeleteIds([seed]);
+          if (
+            cascade.every(id => {
+              const element = live.elementsById.get(id);
+              return !element || canTransformElement(element, live.elementLocks, live.userId);
+            })
+          )
+            cascade.forEach(id => doomed.add(id));
+        }
+        if (doomed.size) this.deps.store.deleteElements([...doomed]);
         this.clearGestureChanges();
 
         this.deps.store.setEraserPath([]);
         this.eraserHitIdsRef.current.clear();
+        this.emitViewState();
         this.deps.store.setIsDrawing(false);
         this.deps.maybeRevertToSelectTool('eraser');
         return;
@@ -1360,6 +1767,19 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
             return;
           }
         }
+        if (this.linearTool && this.linearStart && e) {
+          const point = this.deps.getCanvasCoordinates(e);
+          if (this.linearVertices.length) return;
+          if (
+            Math.hypot(point.x - this.linearStart.x, point.y - this.linearStart.y) <
+            clickDragThresholdWorld(state.zoom)
+          ) {
+            this.linearVertices = [this.linearStart];
+            return;
+          }
+        }
+        this.linearTool = null;
+        this.linearStart = null;
         const finishedElement = this.deps.drawing.finishDrawing();
         if (finishedElement) {
           if (finishedElement.type === 'frame') {
@@ -1386,10 +1806,12 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
 
   cancelActiveGesture = (): boolean => {
     this.activePenId = null;
+    const hadScope = this.editingGroup !== null;
+    this.editingGroup = null;
     this.state.touchPointers.clear();
     this.touchNavigation = false;
     this.rebaseTouchNavigation();
-    return this.cancelSceneGesture();
+    return this.cancelSceneGesture() || hadScope;
   };
 
   private cancelSceneGesture(): boolean {
@@ -1413,7 +1835,14 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     if (interaction.dragging && interaction.dragInitialElements) {
-      this.restoreGestureUpdates();
+      if (this.dragSources) {
+        this.deps.store.deleteElements([...interaction.dragInitialElements.keys()], {
+          skipHistory: true,
+        });
+        this.deps.store.setSelectedIds(this.dragSources);
+      } else {
+        this.restoreGestureUpdates();
+      }
       finalizeDragGesture(interaction, {
         editingId: state.isEditingElementId,
         setIsActive: this.deps.store.setIsDragging,
@@ -1462,7 +1891,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
         }
         this.eraserPending = [];
         this.eraserHitIdsRef.current.clear();
-        this.deps.store.restoreErased?.(this.gestureOriginals);
+
         this.deps.store.setEraserPath([]);
       } else {
         this.deps.drawing.cancelDrawing();
@@ -1471,8 +1900,11 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       cancelled = true;
     }
 
-    this.rollbackHistory?.();
-    this.clearGestureChanges();
+    this.linearTool = null;
+    this.linearStart = null;
+    this.linearVertices = [];
+    this.snapGuides = [];
+    this.clearGestureChanges(true);
     this.updateHoveredBindingId(null);
     this.updateStartPointBindingId(null);
     return cancelled;
@@ -1488,9 +1920,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (selectedIdsArray.length > 1) {
       const members = state.elements.filter(
         el =>
-          state.selectedIds.has(el.id) &&
-          !el.locked &&
-          (!state.elementLocks.get(el.id) || state.elementLocks.get(el.id) === state.userId)
+          state.selectedIds.has(el.id) && canTransformElement(el, state.elementLocks, state.userId)
       );
       if (members.length === 0) return;
       const frame = unionFrame(members);
@@ -1518,9 +1948,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     const element = state.elements.find(el => el.id === selectedIdsArray[0]);
-    if (!element) return;
-    const lockOwner = state.elementLocks.get(element.id);
-    if (lockOwner && lockOwner !== state.userId) return;
+    if (!element || !canTransformElement(element, state.elementLocks, state.userId)) return;
 
     const startPos = this.deps.getCanvasCoordinates(e);
 
@@ -1552,9 +1980,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     if (selectedIdsArray.length > 1) {
       const members = state.elements.filter(
         el =>
-          state.selectedIds.has(el.id) &&
-          !el.locked &&
-          (!state.elementLocks.get(el.id) || state.elementLocks.get(el.id) === state.userId)
+          state.selectedIds.has(el.id) && canTransformElement(el, state.elementLocks, state.userId)
       );
       if (members.length === 0) return;
       const frame = unionFrame(members);
@@ -1569,10 +1995,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
       this.state.rotateInitialEl = null;
       this.state.rotateInitialEls = snapshot;
       this.state.rotateCenter = center;
-      this.state.rotateStartAngle = Math.atan2(
-        startPos.y - center.y,
-        startPos.x - center.x
-      );
+      this.state.rotateStartAngle = Math.atan2(startPos.y - center.y, startPos.x - center.x);
 
       this.deps.store.setIsRotating(true);
       this.deps.store.setEditingElementId(null);
@@ -1586,9 +2009,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
 
     const element = state.elements.find(el => el.id === selectedIdsArray[0]);
-    if (!element) return;
-    const lockOwner = state.elementLocks.get(element.id);
-    if (lockOwner && lockOwner !== state.userId) return;
+    if (!element || !canTransformElement(element, state.elementLocks, state.userId)) return;
 
     const frozenEl: DriplElement = JSON.parse(JSON.stringify(element));
 
@@ -1619,6 +2040,7 @@ export class CanvasInteractionControllerImpl implements CanvasInteractionControl
     }
     this.eraserFlushId = null;
     this.eraserPending = [];
+    this.clearGestureChanges();
     this.deps.store.setEraserPath([]);
     this.deps.collab.unlockGestureElements();
     this.viewListeners.clear();

@@ -12,6 +12,14 @@ const AIGenerateModal = dynamic(() => import('./AIGenerateModal').then(m => m.AI
 const EmbedUrlModal = dynamic(() => import('./EmbedUrlModal').then(m => m.EmbedUrlModal), {
   ssr: false,
 });
+const MermaidImportModal = dynamic(
+  () => import('./MermaidImportModal').then(m => m.MermaidImportModal),
+  { ssr: false }
+);
+const ShapeLibraryModal = dynamic(
+  () => import('./ShapeLibraryModal').then(m => m.ShapeLibraryModal),
+  { ssr: false }
+);
 
 interface ExtraTool {
   id: string;
@@ -19,8 +27,6 @@ interface ExtraTool {
   icon?: React.ComponentType<{ size?: number; className?: string }>;
   shortcut?: string;
   perform?: () => void;
-  disabled?: boolean;
-  helperLabel?: string;
 }
 
 function ToolIcon({
@@ -47,6 +53,8 @@ export function ExtraToolsDropdown({
   const [isOpen, setIsOpen] = useState(false);
   const [showAIModal, setShowAIModal] = useState(false);
   const [showEmbedModal, setShowEmbedModal] = useState(false);
+  const [showMermaidModal, setShowMermaidModal] = useState(false);
+  const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [closing, setClosing] = useState(false);
   const prevOpen = useRef(isOpen);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -67,6 +75,8 @@ export function ExtraToolsDropdown({
     setIsOpen(false);
     setShowAIModal(false);
     setShowEmbedModal(false);
+    setShowMermaidModal(false);
+    setShowLibraryModal(false);
   }, [readOnly]);
 
   useEffect(() => {
@@ -214,6 +224,15 @@ export function ExtraToolsDropdown({
         closeAndFocusTrigger();
       },
     },
+    {
+      id: 'shape-library',
+      label: 'Insert from shape library',
+      icon: Library,
+      perform: () => {
+        closeAndFocusTrigger();
+        setShowLibraryModal(true);
+      },
+    },
   ];
 
   const generateTools: ExtraTool[] = [
@@ -230,15 +249,10 @@ export function ExtraToolsDropdown({
       id: 'mermaid',
       label: 'Mermaid to Dripl',
       icon: Sparkles,
-      disabled: true,
-      helperLabel: 'Coming Soon',
-    },
-    {
-      id: 'wireframe',
-      label: 'Wireframe to Code (AI)',
-      icon: Sparkles,
-      disabled: true,
-      helperLabel: 'Coming Soon',
+      perform: () => {
+        closeAndFocusTrigger();
+        setShowMermaidModal(true);
+      },
     },
   ];
 
@@ -358,57 +372,28 @@ export function ExtraToolsDropdown({
                 Generate
               </div>
 
-              {generateTools.map(tool => {
-                const isDisabled = Boolean(tool.disabled);
-
-                return (
-                  <button
-                    type="button"
-                    key={tool.id}
-                    onClick={isDisabled ? undefined : tool.perform}
-                    disabled={isDisabled}
-                    role="menuitem"
-                    tabIndex={-1}
-                    aria-disabled={isDisabled}
-                    title={isDisabled ? 'Coming Soon' : tool.label}
-                    className={`w-full flex items-center justify-between px-3 py-2 text-sm transition-colors ${
-                      isDisabled
-                        ? 'opacity-55 cursor-not-allowed bg-transparent'
-                        : 'hover:opacity-80'
-                    }`}
-                    style={{
-                      color: isDisabled ? 'var(--color-panel-label)' : 'var(--color-panel-text)',
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <ToolIcon
-                        icon={tool.icon}
-                        size={16}
-                        className={isDisabled ? 'text-[#6B6860]' : 'text-[#E8462A]'}
-                      />
-                      <span>{tool.label}</span>
-                    </div>
-                    {tool.helperLabel && (
-                      <span
-                        className="text-[10px] px-1.5 py-0.5 rounded border"
-                        style={{
-                          backgroundColor: 'var(--color-panel-btn-bg)',
-                          borderColor: 'var(--color-panel-border)',
-                          color: 'var(--color-panel-label)',
-                        }}
-                      >
-                        {tool.helperLabel}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
+              {generateTools.map(tool => (
+                <button
+                  type="button"
+                  key={tool.id}
+                  onClick={tool.perform}
+                  role="menuitem"
+                  tabIndex={-1}
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm transition-colors hover:bg-secondary"
+                  style={{ color: 'var(--color-panel-text)' }}
+                >
+                  <ToolIcon icon={tool.icon} size={16} className="text-action" />
+                  <span>{tool.label}</span>
+                </button>
+              ))}
             </div>,
             document.body
           )}
       </div>
 
       <AIGenerateModal isOpen={showAIModal} onClose={() => setShowAIModal(false)} />
+      <MermaidImportModal isOpen={showMermaidModal} onClose={() => setShowMermaidModal(false)} />
+      {showLibraryModal && <ShapeLibraryModal onClose={() => setShowLibraryModal(false)} />}
       <EmbedUrlModal
         isOpen={showEmbedModal}
         onClose={() => setShowEmbedModal(false)}

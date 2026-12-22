@@ -5,6 +5,7 @@ import { PropertiesPanel } from '@/components/canvas/PropertiesPanel';
 import type { DriplElement } from '@dripl/common';
 
 vi.mock('@/components/canvas/ExportModal', () => ({ ExportModal: () => null }));
+vi.mock('@/app/context/AuthContext', () => ({ useAuth: () => ({ user: null, loading: false }) }));
 
 function element(type: string, extra: Partial<DriplElement> = {}): DriplElement {
   return {

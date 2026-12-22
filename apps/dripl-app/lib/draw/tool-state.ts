@@ -55,6 +55,7 @@ export interface ToolUpdateOptions {
   pressure?: number;
   pointerType?: string;
   simulatePressure?: boolean;
+  fixedPoints?: Point[];
 }
 
 export interface ToolStart {
@@ -201,25 +202,29 @@ export function advanceToolState(
         state: { ...toolState.state, currentPoint: point, shiftKey: options.shiftKey },
       };
     case 'arrow': {
-      const start = toolState.state.points[0] ?? point;
+      const fixed = options.fixedPoints ?? [toolState.state.points[0] ?? point];
+      const start = fixed.at(-1) ?? point;
       const end = options.shiftKey ? snapAngle(start, point, 15) : point;
       return {
         ...toolState,
         state: {
           ...toolState.state,
-          points: [start, end],
+          points:
+            end.x === start.x && end.y === start.y && fixed.length > 1 ? fixed : [...fixed, end],
           currentPoint: end,
         },
       };
     }
     case 'line': {
-      const start = toolState.state.points[0] ?? point;
+      const fixed = options.fixedPoints ?? [toolState.state.points[0] ?? point];
+      const start = fixed.at(-1) ?? point;
       const end = options.shiftKey ? snapAngle(start, point, 15) : point;
       return {
         ...toolState,
         state: {
           ...toolState.state,
-          points: [start, end],
+          points:
+            end.x === start.x && end.y === start.y && fixed.length > 1 ? fixed : [...fixed, end],
           currentPoint: end,
           shiftKey: options.shiftKey,
         },

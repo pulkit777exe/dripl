@@ -504,24 +504,13 @@ describe('useCanvasKeyboard clipboard and style commands', () => {
     expect(useCanvasStore.getState().past).toHaveLength(0);
   });
 
-  it('prompts for find and reports no matches', () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => undefined);
-    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue('');
-    const { spies } = setup();
-
+  it('opens the nonmodal find panel', () => {
+    setup();
+    const open = vi.fn();
+    window.addEventListener('dripl:find-on-canvas', open);
     keyDown('f', { ctrlKey: true });
-    expect(promptSpy).toHaveBeenCalledWith('Find on canvas', '');
-    expect(spies.findOnCanvas).not.toHaveBeenCalled();
-
-    promptSpy.mockReturnValue('   ');
-    keyDown('f', { ctrlKey: true });
-    expect(spies.findOnCanvas).not.toHaveBeenCalled();
-
-    promptSpy.mockReturnValue('needle');
-    spies.findOnCanvas.mockReturnValue(0);
-    keyDown('f', { ctrlKey: true });
-    expect(spies.findOnCanvas).toHaveBeenCalledWith('needle');
-    expect(alertSpy).toHaveBeenCalledWith('No matching elements found on canvas.');
+    expect(open).toHaveBeenCalledTimes(1);
+    window.removeEventListener('dripl:find-on-canvas', open);
   });
 });
 

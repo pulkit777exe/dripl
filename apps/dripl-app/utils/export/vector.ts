@@ -299,12 +299,12 @@ export function exportToSvg(
       }
       if (type === 'image' && 'src' in element && element.src) {
         const href = escapeXml(safeSvgUrl(element.src));
-        return href
-          ? rotateWrap(
-              element,
-              `<image x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" href="${href}" opacity="${opacity}" />`
-            )
-          : '';
+        if (!href) return '';
+        const crop = element.type === 'image' ? element.crop : undefined;
+        const image = crop
+          ? `<svg x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" viewBox="${crop.x} ${crop.y} ${crop.width} ${crop.height}" preserveAspectRatio="none" overflow="hidden"><image width="1" height="1" href="${href}" preserveAspectRatio="none" opacity="${opacity}"/></svg>`
+          : `<image x="${element.x}" y="${element.y}" width="${element.width}" height="${element.height}" href="${href}" opacity="${opacity}" />`;
+        return rotateWrap(element, image);
       }
       if (type === 'frame') {
         const padding =

@@ -322,8 +322,11 @@ describe('normalizeImportedElement — legacy field names', () => {
     expect(imported({ fractionalIndex: 'a2', index: 'a1' })!.fractionalIndex).toBe('a2');
   });
 
-  it('accepts the first entry of a legacy groupIds array', () => {
-    expect(imported({ groupIds: ['g1', 'g2'] })!.groupId).toBe('g1');
+  it('preserves ordered group ancestry from legacy groupIds arrays', () => {
+    expect(imported({ groupIds: ['g1', 'g2'] })).toMatchObject({
+      groupId: 'g2',
+      groupIds: ['g1', 'g2'],
+    });
   });
 
   it('ignores an empty or non-string groupIds array', () => {

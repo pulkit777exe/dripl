@@ -122,19 +122,21 @@ describe('ExtraToolsDropdown tool selection', () => {
     expect(trigger()).toHaveAttribute('aria-expanded', 'false');
   });
 
-  it('leaves the coming-soon items inert and marked as such', () => {
+  it('opens the Mermaid importer without unfinished wireframe actions', async () => {
+    // Resolve the lazy module before exercising the dropdown under parallel test load.
+    await import('@/components/canvas/MermaidImportModal');
     render(<ExtraToolsDropdown />);
     open();
 
     const mermaid = mermaidItem();
-    expect(mermaid).toBeDisabled();
-    expect(mermaid).toHaveAttribute('aria-disabled', 'true');
-    expect(mermaid).toHaveAttribute('title', 'Coming Soon');
+    expect(mermaid).toBeEnabled();
+    expect(screen.queryByRole('menuitem', { name: /wireframe to code/i })).not.toBeInTheDocument();
 
     fireEvent.click(mermaid);
 
     expect(mock.state.setActiveTool).not.toHaveBeenCalled();
-    expect(trigger()).toHaveAttribute('aria-expanded', 'true');
+    expect(trigger()).toHaveAttribute('aria-expanded', 'false');
+    expect(await screen.findByRole('dialog', { name: 'Mermaid to Dripl' })).toBeInTheDocument();
   });
 });
 
@@ -239,13 +241,21 @@ describe('ExtraToolsDropdown keyboard control', () => {
     expect(document.activeElement).toBe(laserItem());
 
     fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(
+      screen.getByRole('menuitem', { name: 'Insert from shape library' })
+    );
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(aiItem());
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(mermaidItem());
 
     fireEvent.keyDown(document, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(frameItem());
 
     fireEvent.keyDown(document, { key: 'ArrowUp' });
-    expect(document.activeElement).toBe(aiItem());
+    expect(document.activeElement).toBe(mermaidItem());
   });
 
   it('sends Home and End to the first and last enabled items, skipping disabled ones', () => {
@@ -253,7 +263,7 @@ describe('ExtraToolsDropdown keyboard control', () => {
     open();
 
     fireEvent.keyDown(document, { key: 'End' });
-    expect(document.activeElement).toBe(aiItem());
+    expect(document.activeElement).toBe(mermaidItem());
 
     fireEvent.keyDown(document, { key: 'Home' });
     expect(document.activeElement).toBe(frameItem());

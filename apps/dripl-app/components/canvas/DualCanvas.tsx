@@ -17,6 +17,7 @@ interface DualCanvasProps {
   eraserPath: Point[];
   viewport: Viewport;
   theme?: 'light' | 'dark';
+  onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onPointerDown?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
   onPointerUp?: (e: React.PointerEvent<HTMLCanvasElement>) => void;
@@ -51,6 +52,7 @@ const DualCanvas: React.FC<DualCanvasProps> = ({
   eraserPath,
   viewport,
   theme = 'dark',
+  onDoubleClick,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -101,6 +103,7 @@ const DualCanvas: React.FC<DualCanvasProps> = ({
           eraserPath={eraserPath}
           viewport={viewport}
           theme={theme}
+          onDoubleClick={onDoubleClick}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
@@ -132,6 +135,7 @@ const areEqual = (prev: DualCanvasProps, next: DualCanvasProps): boolean => {
     prev.eraserPath === next.eraserPath &&
     prev.viewport === next.viewport &&
     prev.theme === next.theme &&
+    prev.onDoubleClick === next.onDoubleClick &&
     prev.onPointerDown === next.onPointerDown &&
     prev.onPointerMove === next.onPointerMove &&
     prev.onPointerUp === next.onPointerUp &&

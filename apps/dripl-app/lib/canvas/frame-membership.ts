@@ -72,6 +72,20 @@ export function isPointVisibleInParentFrame(
   );
 }
 
+function getBoundLabels(
+  element: DriplElement,
+  elementsById: ReadonlyMap<string, DriplElement>
+): DriplElement[] {
+  const labelIds = new Set([
+    element.labelId,
+    ...(element.boundElements ?? []).filter(bound => bound.type === 'text').map(bound => bound.id),
+  ]);
+  return [...labelIds].flatMap(id => {
+    const label = id ? elementsById.get(id) : undefined;
+    return label?.type === 'text' && !label.isDeleted ? [label] : [];
+  });
+}
+
 export function getDepartedFrameMemberUpdates(
   initialElements: ReadonlyMap<string, DriplElement>,
   elementsById: ReadonlyMap<string, DriplElement>
@@ -80,7 +94,12 @@ export function getDepartedFrameMemberUpdates(
 
   for (const [id, initial] of initialElements) {
     const element = elementsById.get(id);
-    if (!element || element.isDeleted || (element.x === initial.x && element.y === initial.y))
+    if (
+      !element ||
+      element.isDeleted ||
+      element.locked ||
+      (element.x === initial.x && element.y === initial.y)
+    )
       continue;
 
     const frameId = getParentFrameId(element);
@@ -91,9 +110,100 @@ export function getDepartedFrameMemberUpdates(
 
     if (elementIntersectsRect(elementInFrameAxes(element, frame), frame)) continue;
 
-    const update: Partial<DriplElement> = { frameId: undefined };
-    if (getLegacyFrameId(element.groupId) === frameId) update.groupId = undefined;
-    updates.set(id, update);
+    for (const member of [element, ...getBoundLabels(element, elementsById)]) {
+      if (member.locked || getParentFrameId(member) !== frameId) continue;
+      const update: Partial<DriplElement> = { frameId: undefined };
+      if (getLegacyFrameId(member.groupId) === frameId) update.groupId = undefined;
+      updates.set(member.id, update);
+    }
+  }
+
+  return updates;
+}
+
+/** Reconcile membership only at the end of a committed drag. Existing members
+ * stay attached while they overlap their frame. New members must fit entirely. */
+export function getFrameMembershipUpdates(
+  initialElements: ReadonlyMap<string, DriplElement>,
+  elements: readonly DriplElement[],
+  elementsById: ReadonlyMap<string, DriplElement>
+): Map<string, Partial<DriplElement>> {
+  const updates = getDepartedFrameMemberUpdates(initialElements, elementsById);
+  const frames = elements.filter(
+    (element): element is FrameElement =>
+      element.type === 'frame' && !element.isDeleted && !initialElements.has(element.id)
+  );
+  if (frames.length === 0) return updates;
+  frames.reverse();
+  const processed = new Set<string>();
+  const groups = new Map<string, DriplElement[]>();
+  for (const element of elements) {
+    if (!element.groupId || element.isDeleted || getLegacyFrameId(element.groupId)) continue;
+    const members = groups.get(element.groupId) ?? [];
+    members.push(element);
+    groups.set(element.groupId, members);
+  }
+
+  for (const [id, initial] of initialElements) {
+    const element = elementsById.get(id);
+    if (
+      !element ||
+      element.isDeleted ||
+      element.locked ||
+      element.type === 'frame' ||
+      processed.has(id) ||
+      (element.x === initial.x && element.y === initial.y)
+    )
+      continue;
+
+    // A bound label follows its owner's frame rather than acquiring one independently.
+    if (element.type === 'text' && element.containerId) continue;
+
+    const currentFrameId = getParentFrameId(element);
+    if (currentFrameId && !updates.has(id)) continue;
+
+    const groupId = element.groupId;
+    const group = (groupId && groups.get(groupId)) || [element];
+    if (
+      group.some(
+        member => !initialElements.has(member.id) || member.locked || member.type === 'frame'
+      )
+    )
+      continue;
+
+    const members = new Map(group.map(member => [member.id, member]));
+    for (const member of group) {
+      for (const label of getBoundLabels(member, elementsById)) members.set(label.id, label);
+    }
+    for (const memberId of members.keys()) processed.add(memberId);
+
+    // Preserve group cohesion and existing frame membership when only part of a
+    // group fits. A frame moving with its children isn't a destination.
+    const canEnter = [...members.values()].every(member => {
+      const parentId = getParentFrameId(member);
+      return (
+        !member.locked &&
+        (!parentId ||
+          updates.has(member.id) ||
+          (member.containerId && updates.has(member.containerId)))
+      );
+    });
+    if (!canEnter) continue;
+
+    const memberList = [...members.values()];
+    const destination = frames.find(frame =>
+      memberList.every(member => isFullyContainedInFrame(member, frame))
+    );
+    if (!destination) continue;
+
+    for (const member of members.values()) {
+      const patch: Partial<DriplElement> = { frameId: destination.id };
+      const legacyFrameId = getLegacyFrameId(member.groupId);
+      if (legacyFrameId && legacyFrameId === getParentFrameId(member)) {
+        patch.groupId = undefined;
+      }
+      updates.set(member.id, patch);
+    }
   }
 
   return updates;

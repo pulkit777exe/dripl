@@ -20,7 +20,8 @@ const PAN_SPEED = 1.5;
 const WHEEL_DEAD_ZONE_PX = 0.5;
 
 type PendingWheel =
-  { kind: 'zoom'; factor: number; clientX: number; clientY: number } | { kind: 'pan'; px: number };
+  | { kind: 'zoom'; factor: number; clientX: number; clientY: number }
+  | { kind: 'pan'; dx: number; dy: number };
 
 export function useCanvasWheel({ containerRef, containerReady }: UseCanvasWheelOptions) {
   const gestureActiveRef = useRef(false);
@@ -45,7 +46,7 @@ export function useCanvasWheel({ containerRef, containerReady }: UseCanvasWheelO
       const state = useCanvasStore.getState();
 
       if (pending.kind === 'pan') {
-        state.setPan(state.panX - pending.px * PAN_SPEED, state.panY);
+        state.setPan(state.panX - pending.dx * PAN_SPEED, state.panY - pending.dy * PAN_SPEED);
         return;
       }
 
@@ -73,7 +74,8 @@ export function useCanvasWheel({ containerRef, containerReady }: UseCanvasWheelO
       }
 
       if (pending.kind === 'pan' && next.kind === 'pan') {
-        pending.px += next.px;
+        pending.dx += next.dx;
+        pending.dy += next.dy;
       } else if (pending.kind === 'zoom' && next.kind === 'zoom') {
         pending.factor *= next.factor;
         pending.clientX = next.clientX;
@@ -82,12 +84,15 @@ export function useCanvasWheel({ containerRef, containerReady }: UseCanvasWheelO
     };
 
     const handleWheel = (e: WheelEvent) => {
+      if (!(e.target instanceof HTMLCanvasElement) && e.target !== container) return;
       const isShift = e.shiftKey;
       const { dx, dy } = normalizeWheelDelta(e);
 
-      if (isShift && (Math.abs(dx) > 0 || Math.abs(dy) > 0)) {
+      const wheelZoom = useCanvasStore.getState().wheelZoom;
+      if (Math.max(Math.abs(dx), Math.abs(dy)) < WHEEL_DEAD_ZONE_PX) return;
+      if (isShift || (!e.ctrlKey && !e.metaKey && (!wheelZoom || Math.abs(dx) > 0))) {
         e.preventDefault();
-        accumulate({ kind: 'pan', px: dy || dx });
+        accumulate({ kind: 'pan', dx: isShift ? dx || dy : dx, dy: isShift ? 0 : dy });
         return;
       }
 
@@ -122,6 +127,7 @@ export function useCanvasWheel({ containerRef, containerReady }: UseCanvasWheelO
         gestureEndTimerRef.current = null;
       }
       gestureActiveRef.current = false;
+      useCanvasStore.getState().setShouldCacheIgnoreZoom(false);
     };
   }, [containerRef, containerReady]);
 }

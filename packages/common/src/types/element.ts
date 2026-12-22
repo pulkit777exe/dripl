@@ -7,6 +7,26 @@ export type ArrowStyle = 'straight' | 'curved' | 'elbow';
 export type ArrowheadType = 'triangle' | 'dot' | 'bar' | 'diamond' | 'none';
 export type BindingMode = 'inside' | 'orbit';
 
+export type ChartKind = 'bar' | 'line' | 'radar';
+
+export interface ChartData {
+  labels: string[];
+  series: { name: string; values: number[] }[];
+}
+
+export interface ChartOptions {
+  title?: string;
+  showValues?: boolean;
+  palette?: number;
+}
+
+export interface ChartDefinition {
+  data: ChartData;
+  kind: ChartKind;
+  options: ChartOptions;
+  partCount: number;
+}
+
 export interface ElementBase {
   id: string;
   type: string;
@@ -32,6 +52,10 @@ export interface ElementBase {
   angle?: number;
   locked?: boolean;
   groupId?: string;
+  /** Group ancestry, innermost first. groupId mirrors the outermost group. */
+  groupIds?: string[];
+  chartPart?: number;
+  chart?: ChartDefinition;
   frameId?: string;
   zIndex?: number;
   fractionalIndex?: string;
@@ -109,6 +133,8 @@ export interface TextElement extends ElementBase {
 export interface ImageElement extends ElementBase {
   type: 'image';
   src: string;
+  /** Visible source rectangle, in fractions of the original image. */
+  crop?: { x: number; y: number; width: number; height: number };
 }
 
 export interface FrameElement extends ElementBase {

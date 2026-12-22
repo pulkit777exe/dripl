@@ -1,7 +1,9 @@
 'use client';
 
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useState, useRef, useEffect } from 'react';
 import type React from 'react';
+import { getElementBounds } from '@dripl/math/intersection';
+import type { SnapGuide } from '@/lib/canvas/object-snap';
 import type { DriplElement, Point } from '@dripl/common';
 import type { CollaboratorCursor } from '@/renderer/interactiveScene';
 import type { CanvasTextInput, ActiveTool } from '@/lib/store';
@@ -53,6 +55,8 @@ export interface CanvasLayerUIInteraction {
   isResizing: boolean;
   marqueeSelection: { start: Point; end: Point; active: boolean } | null;
   cursorPosition: Point | null;
+  snapGuides?: SnapGuide[];
+  eraserCandidates?: string[];
   hoveredBindingId: string | null;
   startPointBindingId: string | null;
   textInput: CanvasTextInput | null;
@@ -82,6 +86,8 @@ export interface CanvasLayerUIHandlers {
   onDragOver: React.DragEventHandler<HTMLDivElement>;
   onDrop: React.DragEventHandler<HTMLDivElement>;
   onContextMenu: React.MouseEventHandler<HTMLDivElement>;
+  onLongPress?: (x: number, y: number) => void;
+  onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onPointerDown: React.PointerEventHandler<HTMLCanvasElement>;
   onPointerMove: React.PointerEventHandler<HTMLCanvasElement>;
   onPointerUp: React.PointerEventHandler<HTMLCanvasElement>;
@@ -136,6 +142,8 @@ export function CanvasLayerUI({
     isResizing,
     marqueeSelection,
     cursorPosition,
+    snapGuides,
+    eraserCandidates,
     hoveredBindingId,
     startPointBindingId,
     textInput,
@@ -157,6 +165,8 @@ export function CanvasLayerUI({
     onDragOver,
     onDrop,
     onContextMenu,
+    onLongPress,
+    onDoubleClick,
     onPointerDown,
     onPointerMove,
     onPointerUp,
@@ -178,6 +188,22 @@ export function CanvasLayerUI({
   } = handlers;
   const [welcomeScreenDismissed, setWelcomeScreenDismissed] = useState(false);
 
+  const press = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    timer: ReturnType<typeof setTimeout>;
+  } | null>(null);
+  const clearPress = () => {
+    if (press.current) clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(
+    () => () => {
+      if (press.current) clearTimeout(press.current.timer);
+    },
+    []
+  );
   return (
     <div
       ref={setContainerRef}
@@ -189,6 +215,41 @@ export function CanvasLayerUI({
       onDragOver={onDragOver}
       onDrop={onDrop}
       onContextMenu={onContextMenu}
+      onPointerDownCapture={event => {
+        if (press.current) {
+          clearPress();
+          return;
+        }
+        if (
+          readOnly ||
+          activeTool !== 'select' ||
+          event.pointerType !== 'touch' ||
+          !(event.target instanceof HTMLCanvasElement) ||
+          !onLongPress
+        )
+          return;
+        const { pointerId: id, clientX: x, clientY: y } = event;
+        press.current = {
+          id,
+          x,
+          y,
+          timer: setTimeout(() => {
+            press.current = null;
+            onLongPress(x, y);
+          }, 550),
+        };
+      }}
+      onPointerMoveCapture={event => {
+        const active = press.current;
+        if (
+          active &&
+          (active.id !== event.pointerId ||
+            Math.hypot(event.clientX - active.x, event.clientY - active.y) > 8)
+        )
+          clearPress();
+      }}
+      onPointerUpCapture={clearPress}
+      onPointerCancelCapture={clearPress}
       style={{ backgroundColor }}
     >
       <p id="dripl-canvas-instructions" className="sr-only">
@@ -223,11 +284,14 @@ export function CanvasLayerUI({
             cursorPosition,
             cursor: canvasCursor,
           }}
+          onDoubleClick={onDoubleClick}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerCancel}
-          preservePointerSamples={isDrawing && (activeTool === 'freedraw' || activeTool === 'eraser')}
+          preservePointerSamples={
+            isDrawing && (activeTool === 'freedraw' || activeTool === 'eraser')
+          }
         />
       )}
       <LaserCanvas />
@@ -253,7 +317,7 @@ export function CanvasLayerUI({
         </Suspense>
       )}
       {activeTool === 'select' && selectedIds.size > 0 && !readOnly && (
-        <div className="absolute top-20 left-4 z-20">
+        <div className="absolute top-32 left-4 z-20 max-h-[calc(100dvh-14rem)] overflow-y-auto overscroll-contain lg:top-20 lg:max-h-[calc(100dvh-9rem)]">
           <Suspense fallback={null}>
             <PropertiesPanel
               selectedElement={primarySelectedElement}
@@ -279,6 +343,50 @@ export function CanvasLayerUI({
         panX={viewport.x}
         panY={viewport.y}
       />
+      <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden="true">
+        {snapGuides?.map((guide, index) => (
+          <div
+            key={index}
+            style={
+              guide.axis === 'x'
+                ? {
+                    position: 'absolute',
+                    left: guide.at * viewport.zoom + viewport.x,
+                    top: guide.from * viewport.zoom + viewport.y,
+                    height: (guide.to - guide.from) * viewport.zoom,
+                    borderLeft: '1px dashed var(--color-primary)',
+                  }
+                : {
+                    position: 'absolute',
+                    top: guide.at * viewport.zoom + viewport.y,
+                    left: guide.from * viewport.zoom + viewport.x,
+                    width: (guide.to - guide.from) * viewport.zoom,
+                    borderTop: '1px dashed var(--color-primary)',
+                  }
+            }
+          />
+        ))}
+        {eraserCandidates?.map(id => {
+          const element = elements.find(item => item.id === id);
+          if (!element) return null;
+          const bounds = getElementBounds(element);
+          return (
+            <div
+              key={id}
+              style={{
+                position: 'absolute',
+                left: bounds.x * viewport.zoom + viewport.x,
+                top: bounds.y * viewport.zoom + viewport.y,
+                width: bounds.width * viewport.zoom,
+                height: bounds.height * viewport.zoom,
+                background: 'var(--color-primary)',
+                opacity: 0.15,
+                border: '1px dashed var(--color-primary)',
+              }}
+            />
+          );
+        })}
+      </div>
       <CanvasContextMenuHost
         contextMenuState={contextMenuState}
         readOnly={readOnly}

@@ -59,11 +59,14 @@ function CanvasContent() {
     }
     let anonymousId =
       anonymousIdRef.current ??
-      (crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'));
+      crypto.randomUUID?.() ??
+      crypto.getRandomValues(new Uint32Array(4)).join('-');
     try {
       anonymousId = localStorage.getItem('dripl_anon_id') || anonymousId;
       localStorage.setItem('dripl_anon_id', anonymousId);
-    } catch { /* storage unavailable */ }
+    } catch {
+      /* storage unavailable */
+    }
     anonymousIdRef.current = anonymousId;
     setUserId(anonymousId);
   }, [user?.id, setUserId]);
@@ -153,7 +156,9 @@ function CanvasContent() {
       const parsed = z
         .array(DriplElementSchema)
         .max(MAX_SCENE_ELEMENTS)
-        .parse(Array.isArray(decoded) ? decoded.map(normalizeLegacyArrowBindings) : decoded) as DriplElement[];
+        .parse(
+          Array.isArray(decoded) ? decoded.map(normalizeLegacyArrowBindings) : decoded
+        ) as DriplElement[];
       const state = useCanvasStore.getState();
       setElements(parsed, { skipHistory: true });
       state.clearSelection();
@@ -167,7 +172,7 @@ function CanvasContent() {
   };
 
   return (
-    <div className="w-screen h-dvh relative overflow-hidden bg-canvas-bg">
+    <div className="w-screen h-dvh relative overflow-clip bg-canvas-bg">
       {showStorageWarning && (
         <WarningBanner
           message="Local storage is unavailable. Export your canvas to keep a copy."

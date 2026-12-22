@@ -12,19 +12,7 @@ import {
   MAX_HISTORY,
 } from './helpers';
 import { sceneChange } from './sceneState';
-
-const freshnessFields = new Set(['version', 'versionNonce', 'updated']);
-
-function fieldsEqual(a: unknown, b: unknown): boolean {
-  return (
-    a === b ||
-    (a !== null &&
-      b !== null &&
-      typeof a === 'object' &&
-      typeof b === 'object' &&
-      JSON.stringify(a) === JSON.stringify(b))
-  );
-}
+import { fieldsEqual, freshnessFields } from '@/lib/canvas/element-fields';
 
 function changedFields(before: DriplElement, after: DriplElement): string[] {
   if (before === after) return [];
@@ -35,10 +23,15 @@ function changedFields(before: DriplElement, after: DriplElement): string[] {
 }
 
 export function rebaseHistory(
-  state: Pick<CanvasStoreState, 'past' | 'future' | 'elementsById'>,
+  state: Pick<CanvasStoreState, 'past' | 'future' | 'elementsById' | 'gestureHistory'>,
   next: ReadonlyMap<string, DriplElement>
-): Pick<CanvasStoreState, 'past' | 'future'> {
-  if (!state.past.length && !state.future.length) return { past: state.past, future: state.future };
+): Pick<CanvasStoreState, 'past' | 'future' | 'gestureHistory'> {
+  const unchanged = {
+    past: state.past,
+    future: state.future,
+    gestureHistory: state.gestureHistory,
+  };
+  if (!state.past.length && !state.future.length && !state.gestureHistory) return unchanged;
 
   const deleted = new Set([...state.elementsById.keys()].filter(id => !next.has(id)));
   const changes = new Map<string, { element: DriplElement; keys: string[] | null }>();
@@ -49,7 +42,7 @@ export function rebaseHistory(
     if (keys?.length === 0) continue;
     changes.set(id, { element, keys });
   }
-  if (!deleted.size && !changes.size) return { past: state.past, future: state.future };
+  if (!deleted.size && !changes.size) return unchanged;
 
   function rebaseSnapshot(snapshot: DriplElement[]): DriplElement[] {
     const remaining = new Map(changes);
@@ -82,7 +75,23 @@ export function rebaseHistory(
     return result;
   }
 
-  return { past: state.past.map(rebaseSnapshot), future: state.future.map(rebaseSnapshot) };
+  const history = {
+    past: state.past.map(rebaseSnapshot),
+    future: state.future.map(rebaseSnapshot),
+  };
+  const gesture = state.gestureHistory;
+  const gestureHistory =
+    gesture && gesture.expected.past === state.past && gesture.expected.future === state.future
+      ? {
+          token: gesture.token,
+          before: {
+            past: gesture.before.past.map(rebaseSnapshot),
+            future: gesture.before.future.map(rebaseSnapshot),
+          },
+          expected: history,
+        }
+      : null;
+  return { ...history, gestureHistory };
 }
 
 function restoreSnapshot(snapshot: DriplElement[], current: ReadonlyMap<string, DriplElement>) {
@@ -105,9 +114,37 @@ function sameElements(a: DriplElement[], b: DriplElement[]): boolean {
   return a.length === b.length && a.every((element, index) => element === b[index]);
 }
 
-export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistorySlice> = set => ({
+export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistorySlice> = (
+  set,
+  get
+) => ({
   past: [],
   future: [],
+  gestureHistory: null,
+
+  beginGestureHistory: pushHistory => {
+    const token = Symbol('gesture');
+    const { past, future } = get();
+    const before = { past, future };
+    pushHistory();
+    const expected = { past: get().past, future: get().future };
+    if (before.past !== expected.past || before.future !== expected.future) {
+      set({ gestureHistory: { token, before, expected } });
+    }
+    return cancel =>
+      set(state => {
+        const gesture = state.gestureHistory;
+        if (!gesture || gesture.token !== token) return state;
+        if (
+          cancel &&
+          gesture.expected.past === state.past &&
+          gesture.expected.future === state.future
+        ) {
+          return { ...gesture.before, gestureHistory: null };
+        }
+        return { gestureHistory: null };
+      });
+  },
 
   undo: () =>
     set(state => {
@@ -172,6 +209,7 @@ export const createHistorySlice: StateCreator<CanvasStoreState, [], [], HistoryS
       return {
         past: [],
         future: [],
+        gestureHistory: null,
       };
     }),
 });

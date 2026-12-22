@@ -231,7 +231,7 @@ describe('resolveGestureUpdates', () => {
       includeBoundArrows: false,
     });
 
-    expect(merged.get('label-1')).toMatchObject({ x: 80, width: 90 });
+    expect(merged.get('label-1')).toMatchObject({ x: 35, width: 90 });
   });
 
   it('skips arrows but keeps labels in labels-only mode', () => {

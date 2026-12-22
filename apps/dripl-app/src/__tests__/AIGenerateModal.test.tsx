@@ -75,7 +75,7 @@ describe('AIGenerateModal', () => {
     expect(screen.getByPlaceholderText(/checkout process/i)).toHaveAttribute('maxLength', '2000');
   });
 
-  it('submits AI results into the canvas store and closes after success', async () => {
+  it('submits AI results into the canvas store and closes when Done is clicked', async () => {
     const onClose = vi.fn();
     const fetchMock = vi.mocked(globalThis.fetch);
     const dispatchSpy = vi.spyOn(window, 'dispatchEvent');
@@ -102,6 +102,7 @@ describe('AIGenerateModal', () => {
       expect.objectContaining({ type: 'dripl:fit-elements' })
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await act(async () => {
       vi.advanceTimersByTime(1200);
     });

@@ -63,7 +63,7 @@ describe('useCanvasWheel', () => {
     vi.stubGlobal('cancelAnimationFrame', () => {
       pendingFrames = [];
     });
-    useCanvasStore.setState({ panX: 0, panY: 0, zoom: 1 });
+    useCanvasStore.setState({ panX: 0, panY: 0, zoom: 1, wheelZoom: true });
     mounted = render(<Harness containerRef={containerRef} />);
   });
 
@@ -125,11 +125,12 @@ describe('useCanvasWheel', () => {
     expect(useCanvasStore.getState().zoom).toBe(1);
   });
 
-  it('ignores horizontal-only scrolls', () => {
+  it('pans on horizontal-only scrolls', () => {
     const event = wheel(container, { deltaX: 50 });
-    expect(event.defaultPrevented).toBe(false);
+    flushFrames();
+    expect(event.defaultPrevented).toBe(true);
     const { panX, zoom } = useCanvasStore.getState();
-    expect(panX).toBe(0);
+    expect(panX).toBeLessThan(0);
     expect(zoom).toBe(1);
   });
 

@@ -39,6 +39,7 @@ export interface Command {
 
 export interface CommandContext {
   theme: string;
+  readOnly?: boolean;
   setTheme: (theme: 'light' | 'dark') => void;
   zoom: number;
   setZoom: (zoom: number) => void;
@@ -105,7 +106,7 @@ export function buildCommands(ctx: CommandContext): Command[] {
     copyElementStyle,
     pasteElementStyle,
   } = ctx;
-  return [
+  const commands: Command[] = [
     {
       id: 'toggle-theme',
       label: theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme',
@@ -286,4 +287,10 @@ export function buildCommands(ctx: CommandContext): Command[] {
       perform: () => setActiveTool('eraser'),
     },
   ];
+  return ctx.readOnly
+    ? commands.filter(
+        command =>
+          command.category === 'view' || command.id === 'tool-hand' || command.id === 'tool-select'
+      )
+    : commands;
 }

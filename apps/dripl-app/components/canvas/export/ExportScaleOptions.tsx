@@ -30,87 +30,92 @@ export function ExportScaleOptions({
   onCustomHeight: (height: string) => void;
   onSelectionOnly: (enabled: boolean) => void;
 }) {
-  if (selectedFormat === 'json' || selectedFormat === 'dripl' || selectedFormat === 'pdf') {
-    return null;
-  }
+  const supportsDimensions = ['png', 'svg', 'pdf'].includes(selectedFormat);
+  if (!supportsDimensions && selectedCount === 0) return null;
 
-  const inputClass = 'flex-1 px-3 py-1.5 rounded-md text-[13px] outline-none';
+  const inputClass =
+    'min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 text-base sm:text-sm';
 
   return (
     <div>
-      <label className="text-[12px] font-medium mb-2 block" style={{ color: '#6B6860' }}>
-        Scale
-      </label>
-      <div className="space-y-2">
-        <div className="flex gap-1.5">
-          {([1, 2, 3, 4] as ExportScale[]).map(s => (
-            <button
-              key={s}
-              onClick={() => {
-                onScale(s);
-                onCustomSize(false);
-              }}
-              className="flex-1 py-1.5 rounded-md text-[12px] font-medium transition-colors"
-              style={{
-                border: scale === s && !useCustomSize ? '1px solid #E8462A' : '1px solid #D4D0C9',
-                backgroundColor: scale === s && !useCustomSize ? '#FAE8E5' : '#FAFAF7',
-                color: scale === s && !useCustomSize ? '#E8462A' : '#6B6860',
-              }}
+      <div className="space-y-3">
+        {supportsDimensions && (
+          <div className="space-y-3">
+            {selectedFormat === 'png' && (
+              <div>
+                <p className="mb-2 text-xs font-medium text-muted-foreground">Scale</p>
+                <div className="flex gap-1.5">
+                  {([1, 2, 3, 4] as ExportScale[]).map(s => (
+                    <button
+                      key={s}
+                      type="button"
+                      aria-pressed={scale === s && !useCustomSize}
+                      onClick={() => {
+                        onScale(s);
+                        onCustomSize(false);
+                      }}
+                      className="min-h-10 flex-1 rounded-lg border border-border text-xs font-medium transition-colors hover:bg-secondary aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-tool-active-text"
+                    >
+                      {s}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <label
+              className="flex items-center gap-2 text-[12px] cursor-pointer"
+              style={{ color: 'var(--color-muted-foreground)' }}
             >
-              {s}x
-            </button>
-          ))}
-        </div>
-        <label
-          className="flex items-center gap-2 text-[12px] cursor-pointer"
-          style={{ color: '#6B6860' }}
-        >
-          <input
-            type="checkbox"
-            checked={useCustomSize}
-            onChange={e => onCustomSize(e.target.checked)}
-            className="rounded w-3.5 h-3.5"
-            style={{ accentColor: '#E8462A' }}
-          />
-          Custom dimensions
-        </label>
-        {useCustomSize && (
-          <div className="flex gap-2 items-center">
-            <input
-              type="number"
-              placeholder="Width"
-              value={customWidth}
-              onChange={e => onCustomWidth(e.target.value)}
-              className={inputClass}
-              min={100}
-              max={8192}
-            />
-            <span style={{ color: '#6B6860' }}>×</span>
-            <input
-              type="number"
-              placeholder="Height"
-              value={customHeight}
-              onChange={e => onCustomHeight(e.target.value)}
-              className={inputClass}
-              min={100}
-              max={8192}
-            />
-            <span className="text-[11px]" style={{ color: '#6B6860' }}>
-              px
-            </span>
+              <input
+                type="checkbox"
+                checked={useCustomSize}
+                onChange={e => onCustomSize(e.target.checked)}
+                className="rounded w-3.5 h-3.5"
+                style={{ accentColor: 'var(--color-action)' }}
+              />
+              Custom dimensions
+            </label>
+            {useCustomSize && (
+              <div className="flex gap-2 items-center">
+                <input
+                  type="number"
+                  aria-label="Width in pixels"
+                  placeholder="Width"
+                  value={customWidth}
+                  onChange={e => onCustomWidth(e.target.value)}
+                  className={inputClass}
+                  min={100}
+                  max={8192}
+                />
+                <span style={{ color: 'var(--color-muted-foreground)' }}>×</span>
+                <input
+                  type="number"
+                  aria-label="Height in pixels"
+                  placeholder="Height"
+                  value={customHeight}
+                  onChange={e => onCustomHeight(e.target.value)}
+                  className={inputClass}
+                  min={100}
+                  max={8192}
+                />
+                <span className="text-[11px]" style={{ color: 'var(--color-muted-foreground)' }}>
+                  px
+                </span>
+              </div>
+            )}
           </div>
         )}
         {selectedCount > 0 && (
           <label
             className="flex items-center gap-2 text-[12px] cursor-pointer"
-            style={{ color: '#6B6860' }}
+            style={{ color: 'var(--color-muted-foreground)' }}
           >
             <input
               type="checkbox"
               checked={exportSelectionOnly}
               onChange={e => onSelectionOnly(e.target.checked)}
               className="rounded w-3.5 h-3.5"
-              style={{ accentColor: '#E8462A' }}
+              style={{ accentColor: 'var(--color-action)' }}
             />
             <Square size={12} />
             Export selected only ({selectedCount})

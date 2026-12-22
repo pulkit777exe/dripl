@@ -105,12 +105,12 @@ describe('HelpModal', () => {
     const { onClose, rerender } = openHelp();
 
     const close = screen.getByRole('button', { name: 'Close help' });
-    const link = screen.getByRole('link', { name: 'Dripl on GitHub' });
+    const done = screen.getByRole('button', { name: 'Done' });
     fireEvent.keyDown(document.activeElement!, { key: 'Tab' });
     expect(close).toHaveFocus();
     fireEvent.keyDown(close, { key: 'Tab', shiftKey: true });
-    expect(link).toHaveFocus();
-    fireEvent.keyDown(link, { key: 'Tab' });
+    expect(done).toHaveFocus();
+    fireEvent.keyDown(done, { key: 'Tab' });
     expect(close).toHaveFocus();
 
     fireEvent.keyDown(close, { key: 'Escape' });
@@ -153,7 +153,6 @@ describe('HelpModal shortcut accuracy', () => {
       for (const key of shortcut.split(' or ')) expect(resolveHelpShortcut(key)).toBe(expectedKind);
     }
   });
-
 });
 
 function readShortcut(label: string): string {

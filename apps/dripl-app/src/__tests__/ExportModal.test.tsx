@@ -290,7 +290,7 @@ describe('ExportModal PDF branch', () => {
     await act(async () => {
       fireEvent.click(screen.getByText('do-export-pdf'));
     });
-    await waitFor(() => expect(jsPDFCtor).toHaveBeenCalled());
+    await screen.findByText('PDF exported successfully');
 
     expect(jsPDFCtor).toHaveBeenCalledWith(
       expect.objectContaining({ orientation: 'portrait', format: [400, 800] })
@@ -304,10 +304,11 @@ describe('ExportModal PDF branch', () => {
     await act(async () => {
       fireEvent.click(screen.getByText('do-export-pdf'));
     });
-    await waitFor(() => screen.getByText('Export failed. Please try again.'));
+    await screen.findByText('Export failed. Please try again.');
+    await waitFor(() => expect(screen.getByTestId('action-list').dataset.exporting).toBe('false'));
 
     expect(jsPDFSave).not.toHaveBeenCalled();
-    expect(screen.getByTestId('action-list').dataset.exporting).toBe('false');
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:mock');
   });
 });
 
@@ -412,26 +413,48 @@ describe('ExportModal import', () => {
   }
 
   it('replaces the canvas when the user confirms', async () => {
-    vi.mocked(window.confirm).mockReturnValue(true);
     await runImport(jsonFile('{"elements":[]}'));
-
-    expect(window.confirm).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace canvas' }));
     expect(importFromJson.mock.calls[0]![2]).toBe('replace');
     expect(screen.getByText('Canvas imported successfully')).toBeInTheDocument();
   });
 
-  it('merges when the user cancels', async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
+  it('merges only when the user chooses Merge drawing', async () => {
     await runImport(jsonFile('{"elements":[]}'));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge drawing' }));
 
     expect(importFromJson.mock.calls[0]![2]).toBe('merge');
+  });
+
+  it('merges against the latest canvas after the file picker has opened', async () => {
+    render(<ExportModal isOpen onClose={vi.fn()} />);
+    await clickAndSettle('do-import');
+    act(() => {
+      useCanvasStore.getState().addElement(element('peer-addition'));
+    });
+    const input = createdInputs[0]!;
+    await act(async () => {
+      input.onchange?.({ target: { files: [jsonFile('{"elements":[]}')] } } as unknown as Event);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Merge drawing' }));
+    expect(importFromJson.mock.calls[0]![1]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id: 'peer-addition' })])
+    );
   });
 
   it('says how many elements were skipped rather than claiming a clean import', async () => {
     importFromJson.mockReturnValue({ elements: [element('a')], dropped: 3 });
     await runImport(jsonFile('{"elements":[]}'));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge drawing' }));
 
     expect(screen.getByText(/3 element\(s\) in the file could not be read/)).toBeInTheDocument();
+  });
+
+  it('cancels a selected scene without importing it', async () => {
+    await runImport(jsonFile('{"elements":[]}'));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(importFromJson).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Import scene' })).not.toBeInTheDocument();
   });
 
   it('does nothing when the file dialog is dismissed', async () => {
@@ -448,6 +471,7 @@ describe('ExportModal import', () => {
       throw new Error('Unexpected token');
     });
     await runImport(jsonFile('not json at all'));
+    fireEvent.click(screen.getByRole('button', { name: 'Merge drawing' }));
 
     expect(
       screen.getByText('Failed to import canvas. Please check the file format.')
@@ -506,10 +530,7 @@ describe('ExportModal chrome', () => {
     render(<ExportModal isOpen onClose={onClose} />);
 
     const closeButton = screen.getByText('Export Canvas').parentElement!.querySelector('button')!;
-    fireEvent.mouseEnter(closeButton);
-    expect((closeButton as HTMLElement).style.color).toBe('rgb(26, 25, 23)');
-    fireEvent.mouseLeave(closeButton);
-    expect((closeButton as HTMLElement).style.color).toBe('rgb(107, 104, 96)');
+    expect(closeButton).toHaveClass('canvas-dialog-close');
 
     fireEvent.click(closeButton);
     expect(onClose).toHaveBeenCalledTimes(1);

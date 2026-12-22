@@ -9,8 +9,6 @@ function stubDeps(hit: DriplElement | null, overrides: Partial<DoubleClickDeps> 
   const deps: DoubleClickDeps = {
     getElementAtPosition: () => hit,
     setTextInput,
-    addElement,
-    updateElement,
     ...overrides,
   };
   return { deps, setTextInput, addElement, updateElement };
@@ -54,15 +52,10 @@ describe('handleDoubleClick', () => {
   it('creates a label for an unlabeled arrow and opens the editor', () => {
     const { deps, setTextInput, addElement, updateElement } = stubDeps(arrow);
     expect(handleDoubleClick({ x: 50, y: 20 }, [arrow], deps)).toBe(true);
-    expect(addElement).toHaveBeenCalledTimes(1);
-    const label = addElement.mock.calls[0]![0] as DriplElement;
-    expect(label.type).toBe('text');
-    expect(updateElement).toHaveBeenCalledWith(
-      'arrow-1',
-      expect.objectContaining({ labelId: label.id })
-    );
+    expect(addElement).not.toHaveBeenCalled();
+    expect(updateElement).not.toHaveBeenCalled();
     expect(setTextInput).toHaveBeenCalledWith(
-      expect.objectContaining({ existingElementId: label.id, value: '' })
+      expect.objectContaining({ containerId: 'arrow-1', value: '' })
     );
   });
 
@@ -81,7 +74,7 @@ describe('handleDoubleClick', () => {
     const rect = { ...text, id: 'r1', type: 'rectangle' } as unknown as DriplElement;
     expect(handleDoubleClick({ x: 0, y: 0 }, [], stubDeps(null).deps)).toBe(false);
     const { deps, setTextInput } = stubDeps(rect);
-    expect(handleDoubleClick({ x: 0, y: 0 }, [rect], deps)).toBe(false);
-    expect(setTextInput).not.toHaveBeenCalled();
+    expect(handleDoubleClick({ x: 0, y: 0 }, [rect], deps)).toBe(true);
+    expect(setTextInput).toHaveBeenCalledWith(expect.objectContaining({ containerId: 'r1' }));
   });
 });

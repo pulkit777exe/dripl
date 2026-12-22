@@ -4,7 +4,6 @@ import { useCanvasStore } from '@/lib/store';
 import { TopBar } from '@/components/canvas/TopBar';
 import type { DriplElement } from '@dripl/common';
 
-
 const auth = vi.hoisted(() => ({ user: null as { name?: string } | null }));
 const router = vi.hoisted(() => ({ push: vi.fn() }));
 
@@ -209,8 +208,7 @@ describe('TopBar settings-menu toggle', () => {
 });
 
 describe('TopBar find-on-canvas', () => {
-  it('dispatches the trimmed query as a window event and closes the menu', () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('  needle  ');
+  it('opens the canvas search panel and closes the menu', () => {
     const find = listenFor('dripl:find-on-canvas');
 
     render(<TopBar />);
@@ -218,26 +216,7 @@ describe('TopBar find-on-canvas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'menu find' }));
 
     expect(find.spy).toHaveBeenCalledTimes(1);
-    const [event] = find.spy.mock.calls[0] as [CustomEvent<{ query: string }>];
-    expect(event.detail).toEqual({ query: 'needle' });
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
-    find.stop();
-  });
-
-  it('stays inert when the prompt is cancelled or blank', () => {
-    const find = listenFor('dripl:find-on-canvas');
-    render(<TopBar />);
-    openMenu();
-
-    vi.spyOn(window, 'prompt').mockReturnValue(null);
-    fireEvent.click(screen.getByRole('button', { name: 'menu find' }));
-    expect(find.spy).not.toHaveBeenCalled();
-
-    vi.spyOn(window, 'prompt').mockReturnValue('   ');
-    fireEvent.click(screen.getByRole('button', { name: 'menu find' }));
-    expect(find.spy).not.toHaveBeenCalled();
-
-    expect(screen.getByTestId('menu')).toBeInTheDocument();
     find.stop();
   });
 });
@@ -374,7 +353,6 @@ describe('TopBar share modal props', () => {
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument();
     expect(screen.getByTestId('share-modal')).toBeInTheDocument();
   });
-
 });
 
 describe('TopBar pointer-event isolation', () => {

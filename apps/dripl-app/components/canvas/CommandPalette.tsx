@@ -1,16 +1,20 @@
 'use client';
 
-import { useEffect, useMemo, useState, useCallback } from 'react';
+import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import { Search, Layers, Square, Undo2 } from 'lucide-react';
 
 import { useTheme } from '@/hooks/useTheme';
 import { useCanvasStore } from '@/lib/store';
 import { useStyleTransfer } from '@/hooks/canvas/useStyleTransfer';
 import { buildCommands, filterCommands, type Command, type CommandCategory } from '@/lib/commands';
+import { CanvasModal, isCanvasModalOpen } from './CanvasModal';
+
+const categories: CommandCategory[] = ['view', 'tools', 'actions'];
 
 export function CommandPalette() {
-  const { theme, setTheme } = useTheme();
+  const { theme, effectiveTheme, setTheme } = useTheme();
 
+  const readOnly = useCanvasStore(state => state.readOnly);
   const zoom = useCanvasStore(state => state.zoom);
   const setZoom = useCanvasStore(state => state.setZoom);
   const undo = useCanvasStore(state => state.undo);
@@ -23,21 +27,28 @@ export function CommandPalette() {
   const [isOpen, setIsOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const selectedItemRef = useRef<HTMLButtonElement>(null);
+
+  const close = useCallback(() => {
+    setIsOpen(false);
+    setQuery('');
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        if (!isOpen && isCanvasModalOpen()) return;
         event.preventDefault();
-        setIsOpen(open => !open);
-        return;
-      }
-      if (event.key === 'Escape') {
-        setIsOpen(false);
+        if (isOpen) close();
+        else setIsOpen(true);
+      } else if (event.key === 'Escape' && isOpen) {
+        close();
       }
     };
 
     const onOpenPalette = () => {
-      setIsOpen(true);
+      if (!isCanvasModalOpen()) setIsOpen(true);
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -46,7 +57,7 @@ export function CommandPalette() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('dripl:open-command-palette', onOpenPalette);
     };
-  }, []);
+  }, [close, isOpen]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -55,7 +66,8 @@ export function CommandPalette() {
   const commands = useMemo(
     () =>
       buildCommands({
-        theme: theme ?? 'light',
+        theme: effectiveTheme ?? theme ?? 'light',
+        readOnly,
         setTheme,
         zoom,
         setZoom,
@@ -69,6 +81,8 @@ export function CommandPalette() {
       }),
     [
       theme,
+      effectiveTheme,
+      readOnly,
       setTheme,
       zoom,
       setZoom,
@@ -98,25 +112,37 @@ export function CommandPalette() {
     return groups;
   }, [filteredCommands]);
 
+  const displayedCommands = useMemo(
+    () => categories.flatMap(category => groupedCommands[category]),
+    [groupedCommands]
+  );
+
+  useEffect(() => {
+    setSelectedIndex(index => Math.max(0, Math.min(index, displayedCommands.length - 1)));
+  }, [displayedCommands.length]);
+
+  useEffect(() => {
+    selectedItemRef.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedIndex]);
+
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedIndex(prev => Math.min(prev + 1, filteredCommands.length - 1));
+        setSelectedIndex(prev => Math.max(0, Math.min(prev + 1, displayedCommands.length - 1)));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
         setSelectedIndex(prev => Math.max(prev - 1, 0));
       } else if (e.key === 'Enter') {
         e.preventDefault();
-        const cmd = filteredCommands[selectedIndex];
+        const cmd = displayedCommands[selectedIndex];
         if (cmd) {
           cmd.perform();
-          setIsOpen(false);
-          setQuery('');
+          close();
         }
       }
     },
-    [filteredCommands, selectedIndex]
+    [close, displayedCommands, selectedIndex]
   );
 
   const categoryLabels: Record<CommandCategory, string> = {
@@ -143,102 +169,98 @@ export function CommandPalette() {
   let currentIndex = 0;
 
   return (
-    <div
-      className="fixed inset-0 z-120 flex items-start justify-center pt-24 bg-black/40 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Command palette"
+    <CanvasModal
+      ariaLabel="Command palette"
+      onClose={close}
+      overlayClassName="items-start pt-[min(12vh,6rem)]"
+      contentClassName="flex max-w-lg flex-col overflow-hidden"
     >
       <div
-        className="w-full max-w-md rounded-xl shadow-lg pointer-events-auto overflow-hidden"
-        style={{
-          backgroundColor: 'var(--color-card)',
-          border: '1px solid var(--color-border)',
-        }}
-        onKeyDown={handleKeyDown}
+        className="flex items-center gap-3 px-4 py-3"
+        style={{ borderBottom: '1px solid var(--color-border)' }}
       >
-        <div
-          className="flex items-center gap-2 px-3 py-3"
-          style={{ borderBottom: '1px solid var(--color-border)' }}
-        >
-          <Search className="h-4 w-4 text-[#6B6860]" />
-          <input
-            autoFocus
-            className="flex-1 bg-transparent outline-none text-sm text-[#1A1917] placeholder:text-[#9B9890]"
-            placeholder="Search commands..."
-            value={query}
-            onChange={event => setQuery(event.target.value)}
-          />
-          <span className="text-[10px] text-[#6B6860] bg-[#E8E5DE] px-1.5 py-0.5 rounded">ESC</span>
-        </div>
-
-        <div className="max-h-80 overflow-y-auto py-1">
-          {filteredCommands.length === 0 ? (
-            <div className="px-3 py-8 text-sm text-[#6B6860] text-center">
-              No commands found for &apos;{query}&apos;
-            </div>
-          ) : (
-            (['view', 'tools', 'actions'] as CommandCategory[]).map(category => {
-              const cmds = groupedCommands[category];
-              if (cmds.length === 0) return null;
-
-              const CategoryIcon = getCategoryIcon(category);
-
-              return (
-                <div key={category}>
-                  <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-medium text-[#6B6860] uppercase tracking-wider bg-[#F0EDE6]">
-                    <CategoryIcon size={12} />
-                    {categoryLabels[category]}
-                  </div>
-                  {cmds.map(command => {
-                    const itemIndex = currentIndex++;
-                    const Icon = command.icon;
-
-                    return (
-                      <button
-                        key={command.id}
-                        type="button"
-                        className={`w-full flex items-center gap-3 px-3 py-2 text-sm transition-colors ${
-                          selectedIndex === itemIndex
-                            ? 'bg-[#FAE8E5] text-[#E8462A]'
-                            : 'text-[#1A1917] hover:bg-[#FAE8E5] hover:text-[#1A1917]'
-                        }`}
-                        onClick={() => {
-                          command.perform();
-                          setIsOpen(false);
-                          setQuery('');
-                        }}
-                        onMouseEnter={() => setSelectedIndex(itemIndex)}
-                      >
-                        {Icon && <Icon size={16} className="text-[#6B6860]" />}
-                        <span className="flex-1 text-left">{command.label}</span>
-                        {selectedIndex === itemIndex && (
-                          <span className="text-[10px] text-[#6B6860]">↵</span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        <div
-          className="flex justify-between items-center px-3 py-2 text-[11px] text-[#6B6860] bg-[#F0EDE6]"
-          style={{ borderTop: '1px solid var(--color-border)' }}
-        >
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1">
-              <kbd className="px-1 py-0.5 bg-[#E8E5DE] rounded text-[10px]">↑↓</kbd> navigate
-            </span>
-            <span className="flex items-center gap-1">
-              <kbd className="px-1 py-0.5 bg-[#E8E5DE] rounded text-[10px]">↵</kbd> select
-            </span>
-          </div>
-          <span>Ctrl/Cmd + K</span>
-        </div>
+        <Search className="h-4 w-4 text-muted-foreground" />
+        <input
+          data-autofocus
+          aria-label="Search commands"
+          onKeyDown={handleKeyDown}
+          className="min-w-0 flex-1 bg-transparent text-base text-foreground placeholder:text-muted-foreground sm:text-sm"
+          placeholder="Search commands..."
+          value={query}
+          onChange={event => setQuery(event.target.value)}
+        />
+        <span className="text-[10px] text-muted-foreground bg-secondary px-1.5 py-0.5 rounded">
+          ESC
+        </span>
       </div>
-    </div>
+
+      <div className="min-h-0 max-h-96 flex-1 overflow-y-auto p-1.5">
+        {filteredCommands.length === 0 ? (
+          <div className="px-3 py-8 text-sm text-muted-foreground text-center">
+            No commands found for &apos;{query}&apos;
+          </div>
+        ) : (
+          categories.map(category => {
+            const cmds = groupedCommands[category];
+            if (cmds.length === 0) return null;
+
+            const CategoryIcon = getCategoryIcon(category);
+
+            return (
+              <div key={category}>
+                <div className="flex items-center gap-2 px-3 py-1.5 text-[11px] font-medium text-muted-foreground uppercase tracking-wider bg-background">
+                  <CategoryIcon size={12} />
+                  {categoryLabels[category]}
+                </div>
+                {cmds.map(command => {
+                  const itemIndex = currentIndex++;
+                  const Icon = command.icon;
+
+                  return (
+                    <button
+                      key={command.id}
+                      type="button"
+                      ref={selectedIndex === itemIndex ? selectedItemRef : undefined}
+                      aria-current={selectedIndex === itemIndex ? true : undefined}
+                      className={`w-full flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                        selectedIndex === itemIndex
+                          ? 'bg-accent text-tool-active-text'
+                          : 'text-foreground hover:bg-accent hover:text-foreground'
+                      }`}
+                      onClick={() => {
+                        command.perform();
+                        close();
+                      }}
+                      onMouseEnter={() => setSelectedIndex(itemIndex)}
+                    >
+                      {Icon && <Icon size={16} className="text-muted-foreground" />}
+                      <span className="flex-1 text-left">{command.label}</span>
+                      {selectedIndex === itemIndex && (
+                        <span className="text-[10px] text-muted-foreground">↵</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      <div
+        className="flex justify-between items-center px-3 py-2 text-[11px] text-muted-foreground bg-background"
+        style={{ borderTop: '1px solid var(--color-border)' }}
+      >
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1">
+            <kbd className="px-1 py-0.5 bg-secondary rounded text-[10px]">↑↓</kbd> navigate
+          </span>
+          <span className="flex items-center gap-1">
+            <kbd className="px-1 py-0.5 bg-secondary rounded text-[10px]">↵</kbd> select
+          </span>
+        </div>
+        <span>Ctrl/Cmd + K</span>
+      </div>
+    </CanvasModal>
   );
 }

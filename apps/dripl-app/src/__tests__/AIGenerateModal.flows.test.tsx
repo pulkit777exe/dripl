@@ -573,7 +573,7 @@ describe('AIGenerateModal keyboard and focus', () => {
     expect(document.activeElement).toBe(textarea);
   });
 
-  it('ignores a Tab when there is nothing focusable to wrap between', async () => {
+  it('keeps focus on the dialog when there are no focusable children', async () => {
     render(<AIGenerateModal isOpen onClose={vi.fn()} />);
     await settle();
 
@@ -589,7 +589,8 @@ describe('AIGenerateModal keyboard and focus', () => {
       notCancelled = fireEvent.keyDown(document, { key: 'Tab', cancelable: true });
     });
 
-    expect(notCancelled).toBe(true);
+    expect(notCancelled).toBe(false);
+    expect(document.activeElement).toBe(dialog);
     expect(screen.queryAllByRole('dialog')).toHaveLength(1);
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
   });
@@ -693,10 +694,7 @@ describe('AIGenerateModal chrome', () => {
     await settle();
 
     const close = screen.getByRole('button', { name: 'Close AI diagram generator' });
-    fireEvent.mouseEnter(close);
-    expect(close.style.color).toBe('rgb(26, 25, 23)');
-    fireEvent.mouseLeave(close);
-    expect(close.style.color).toBe('rgb(107, 104, 96)');
+    expect(close).toHaveClass('canvas-dialog-close');
 
     await act(async () => {
       fireEvent.click(close);

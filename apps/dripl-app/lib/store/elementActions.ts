@@ -16,6 +16,7 @@ import {
 } from '@/lib/canvas/arrow-binding-coordinator';
 import { projectStyleForElement } from '@/lib/canvas/style-transfer';
 import { rebaseHistory } from './historySlice';
+import { canTransformElement } from './selection';
 import type { CanvasStoreState, CanvasSlice } from './types';
 import {
   cloneElements,
@@ -26,7 +27,6 @@ import {
   withHistoryBeforeMutation,
   commitPresentFromHistory,
 } from './helpers';
-
 
 function restoreUniqueElements(elements: DriplElement[]): DriplElement[] {
   const byId = new Map<string, DriplElement>();
@@ -105,7 +105,9 @@ export const createElementActions: StateCreator<
         element.fractionalIndex && isValidFractionalIndex(element.fractionalIndex)
           ? element
           : { ...element, fractionalIndex: generateFractionalIndexAfterAll(state.elements) };
-      const indexTaken = state.elements.some(item => item.fractionalIndex === withIndex.fractionalIndex);
+      const indexTaken = state.elements.some(
+        item => item.fractionalIndex === withIndex.fractionalIndex
+      );
       const prepared = indexTaken
         ? { ...withIndex, fractionalIndex: generateFractionalIndexAfterAll(state.elements) }
         : withIndex;
@@ -160,7 +162,8 @@ export const createElementActions: StateCreator<
     set(state => {
       const previous = state.elementsById.get(id);
       if (state.readOnly || !previous) return state;
-      if (previous.locked && !(updates.locked === false && Object.keys(updates).length === 1)) return state;
+      if (previous.locked && !(updates.locked === false && Object.keys(updates).length === 1))
+        return state;
 
       const updated = mutateElement(previous, updates, { clearUndefined: true });
 
@@ -246,7 +249,9 @@ export const createElementActions: StateCreator<
 
       const finalElements = remainingElements.map(element => {
         const previous = state.elementsById.get(element.id);
-        return previous && previous !== element ? mutateElement(previous, element, { clearUndefined: true }) : element;
+        return previous && previous !== element
+          ? mutateElement(previous, element, { clearUndefined: true })
+          : element;
       });
 
       idSet.forEach(id => invalidateElementCache(id));
@@ -286,7 +291,8 @@ export const createElementActions: StateCreator<
       const idSet = new Set(ids);
 
       const nextElements = state.elements.map(el => {
-        if (!idSet.has(el.id) || el.locked) return el;
+        if (!idSet.has(el.id) || !canTransformElement(el, state.elementLocks, state.userId))
+          return el;
         return mutateElement(el, { x: el.x + dx, y: el.y + dy });
       });
       const movedIds = new Set<string>();
@@ -297,16 +303,11 @@ export const createElementActions: StateCreator<
 
       const nextMap = buildElementsById(nextElements);
       const boundUpdates = new Map<string, Partial<DriplElement>>();
-      syncBoundArrowsAfterMove(
-        movedIds,
-        nextMap,
-        buildBoundArrowIndex(nextElements),
-        boundUpdates
-      );
+      syncBoundArrowsAfterMove(movedIds, nextMap, buildBoundArrowIndex(nextElements), boundUpdates);
       syncBoundLabelsAfterMove(movedIds, nextMap, boundUpdates);
       boundUpdates.forEach((partial, id) => {
         const prev = nextMap.get(id);
-        if (!prev) return;
+        if (!prev || !canTransformElement(prev, state.elementLocks, state.userId)) return;
         const updated = mutateElement(prev, partial);
         if (updated === prev) return;
         const index = nextElements.findIndex(el => el.id === id);

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { DriplElement, Point } from '@dripl/common';
+import { deleteLinearVertex, editLinearVertices } from '@/lib/canvas/linear-actions';
 import { getElementBounds, elementLocalPointToWorld } from '@dripl/math/intersection';
 
 interface SelectionOverlayProps {
@@ -39,6 +40,11 @@ export function SelectionOverlay({
   onRotateStart,
   marqueeSelection,
 }: SelectionOverlayProps) {
+  const [vertices, setVertices] = React.useState<{ id: string; indices: Set<number> } | null>(null);
+  const selectionKey = selectedIds.size === 1 ? [...selectedIds][0] : undefined;
+  React.useEffect(() => {
+    setVertices(null);
+  }, [selectionKey]);
   if (marqueeSelection?.active) return null;
 
   if (selectedIds.size === 0) return null;
@@ -71,6 +77,8 @@ export function SelectionOverlay({
     .dripl-corner-handle.se-handle { bottom: -6px; right: -6px; cursor: se-resize; }
     .dripl-corner-handle.sw-handle { bottom: -6px; left: -6px; cursor: sw-resize; }
 
+    .dripl-corner-handle.e-handle { right: -6px; top: calc(50% - 5px); cursor: ew-resize; }
+    .dripl-corner-handle.w-handle { left: -6px; top: calc(50% - 5px); cursor: ew-resize; }
     .dripl-rotate-handle {
       width: 10px;
       height: 10px;
@@ -339,8 +347,72 @@ export function SelectionOverlay({
               top: isEndpoint ? top - 6 : top - 5,
               pointerEvents: isEndpoint ? 'auto' : undefined,
               cursor: isEndpoint ? 'move' : undefined,
+              backgroundColor:
+                !isInsert &&
+                !isEndpoint &&
+                vertices?.id === el.id &&
+                vertices.indices.has(Number(id.slice('arrow-point-'.length)))
+                  ? 'var(--color-primary)'
+                  : undefined,
             }}
-            onPointerDown={e => onResizeStart(id as ResizeHandle, e)}
+            role="button"
+            tabIndex={0}
+            aria-label={isInsert ? 'Insert vertex' : isEndpoint ? 'Move endpoint' : 'Move vertex'}
+            title={
+              isEndpoint || isInsert ? undefined : 'Drag to move · double-click or Delete to remove'
+            }
+            onDoubleClick={event => {
+              if (isEndpoint || isInsert) return;
+              event.stopPropagation();
+              deleteLinearVertex(el.id, Number(id.slice('arrow-point-'.length)));
+            }}
+            onKeyDown={event => {
+              if (isEndpoint || isInsert) return;
+              const index = Number(id.slice('arrow-point-'.length));
+              const indices =
+                vertices?.id === el.id && vertices.indices.has(index)
+                  ? vertices.indices
+                  : new Set([index]);
+              if (event.key === 'Delete' || event.key === 'Backspace') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (editLinearVertices(el.id, indices, 'delete')) setVertices(null);
+              } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'd') {
+                event.preventDefault();
+                event.stopPropagation();
+                if (editLinearVertices(el.id, indices, 'duplicate', 10, 10)) setVertices(null);
+              } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+                event.preventDefault();
+                event.stopPropagation();
+                const step = event.shiftKey ? 10 : 1;
+                editLinearVertices(
+                  el.id,
+                  indices,
+                  'move',
+                  event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0,
+                  event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
+                );
+              }
+            }}
+            onPointerDown={event => {
+              if (!isEndpoint && !isInsert) {
+                const index = Number(id.slice('arrow-point-'.length));
+                event.currentTarget.focus();
+                if (event.shiftKey) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setVertices(previous => {
+                    const indices = new Set(previous?.id === el.id ? previous.indices : []);
+                    if (indices.has(index)) indices.delete(index);
+                    else indices.add(index);
+                    return { id: el.id, indices };
+                  });
+                  return;
+                }
+                setVertices({ id: el.id, indices: new Set([index]) });
+              } else setVertices(null);
+              onResizeStart(id as ResizeHandle, event);
+            }}
           >
             {isInsert ? '+' : null}
           </div>
@@ -380,6 +452,8 @@ export function SelectionOverlay({
       <div className="dripl-corner-handle se-handle" onPointerDown={e => onResizeStart('se', e)} />
       <div className="dripl-corner-handle sw-handle" onPointerDown={e => onResizeStart('sw', e)} />
 
+      <div className="dripl-corner-handle e-handle" onPointerDown={e => onResizeStart('e', e)} />
+      <div className="dripl-corner-handle w-handle" onPointerDown={e => onResizeStart('w', e)} />
       <div className="dripl-rotate-handle" onPointerDown={onRotateStart} />
     </div>
   );

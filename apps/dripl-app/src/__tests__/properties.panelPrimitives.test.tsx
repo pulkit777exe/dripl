@@ -194,6 +194,7 @@ describe('Panel palette constants', () => {
   });
 
   it('exports the shared arrange button class verbatim', () => {
-    expect(ARRANGE_BUTTON_CLASS).toBe('h-7 rounded text-[11px] transition-colors hover:opacity-80');
+    expect(ARRANGE_BUTTON_CLASS).toContain('min-h-9');
+    expect(ARRANGE_BUTTON_CLASS).toContain('disabled:opacity-40');
   });
 });

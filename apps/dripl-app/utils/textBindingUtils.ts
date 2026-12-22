@@ -28,11 +28,14 @@ function lineHeight(fontSize: number): number {
   return Math.ceil(fontSize * 1.25);
 }
 
-function measureText(text: string, fontSize: number): { width: number; height: number } {
+function measureText(
+  text: string,
+  fontSize: number,
+  fontFamily = getFontFamily()
+): { width: number; height: number } {
   const ctx = measurementContext();
   if (!ctx) return { width: 0, height: 0 };
 
-  const fontFamily = getFontFamily();
   const key = `${fontFamily}|${fontSize}|${text}`;
   const cached = measuredWidths.get(key);
   if (cached !== undefined) return { width: cached, height: lineHeight(fontSize) };
@@ -45,7 +48,12 @@ function measureText(text: string, fontSize: number): { width: number; height: n
   return { width, height: lineHeight(fontSize) };
 }
 
-function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
+function wrapText(
+  text: string,
+  fontSize: number,
+  maxWidth: number,
+  fontFamily = getFontFamily()
+): string[] {
   const words = text.split(' ').filter(word => word.length > 0);
   const lines: string[] = [];
 
@@ -58,7 +66,7 @@ function wrapText(text: string, fontSize: number, maxWidth: number): string[] {
   for (let i = 1; i < words.length; i++) {
     const word = words[i] as string;
     const testLine = `${currentLine} ${word}`;
-    const testWidth = measureText(testLine, fontSize).width;
+    const testWidth = measureText(testLine, fontSize, fontFamily).width;
 
     if (testWidth <= maxWidth) {
       currentLine = testLine;
@@ -86,18 +94,23 @@ export function updateBoundTextPosition(
   ]);
 
   const fontSize = textElement.fontSize ?? DEFAULT_FONT_SIZE;
-  const originalText = textElement.text.replace(/\n/g, ' ');
-  const wrappedText = wrapText(originalText, fontSize, bounds.width - 10);
-  const textHeight = wrappedText.length * measureText('A', fontSize).height;
+  const originalText = textElement.originalText ?? textElement.text;
+  const wrappedText = originalText
+    .split('\n')
+    .flatMap(line =>
+      wrapText(line, fontSize, Math.max(1, bounds.width - 10), textElement.fontFamily)
+    );
+  const textHeight = wrappedText.length * measureText('A', fontSize, textElement.fontFamily).height;
 
-  const x = bounds.x + bounds.width / 2;
+  const x = bounds.x + Math.min(5, bounds.width / 2);
   const y = bounds.y + bounds.height / 2 - textHeight / 2;
   return {
     ...textElement,
+    originalText,
     text: wrappedText.join('\n'),
     x,
     y,
-    width: bounds.width - 10,
+    width: Math.max(1, bounds.width - 10),
     height: textHeight,
   };
 }

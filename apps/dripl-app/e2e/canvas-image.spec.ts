@@ -155,3 +155,31 @@ test.describe('canvas image insertion', () => {
     await expectElementCount(page, 0);
   });
 });
+
+test('crops an image reversibly and retains its original source', async ({ page }) => {
+  await stubFilePicker(page);
+  await stubImageBackend(page);
+  await openFreshCanvas(page);
+  await selectTool(page, '9', 'Insert Image');
+  const box = await canvasBox(page);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expectElementCount(page, 1);
+  const original = (await persistedElements(page))[0]!;
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.getByRole('button', { name: 'Crop image', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Crop image' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Crop width percent').fill('50');
+  await dialog.getByRole('button', { name: 'Apply crop' }).click();
+  await expect(dialog).toBeHidden();
+  await expect
+    .poll(
+      async () =>
+        ((await persistedElements(page))[0] as unknown as { crop?: { width: number } })?.crop?.width
+    )
+    .toBeCloseTo(0.5);
+  expect((await persistedElements(page))[0]?.src).toBe(original.src);
+  await page.getByRole('application', { name: 'Dripl drawing canvas' }).focus();
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect.poll(async () => (await persistedElements(page))[0]?.width).toBe(original.width);
+});

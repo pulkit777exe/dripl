@@ -30,7 +30,7 @@ export function useHitTesting(spatialIndex: SpatialIndexState) {
   );
 
   const getElementAtPosition = useCallback(
-    (x: number, y: number): DriplElement | null => {
+    (x: number, y: number, includeLocked = false): DriplElement | null => {
       const state = useCanvasStore.getState();
       const hitThreshold = Math.max(2, 8 / state.zoom);
       const candidates = getOrderedSpatialCandidates({
@@ -46,7 +46,10 @@ export function useHitTesting(spatialIndex: SpatialIndexState) {
         ) {
           continue;
         }
-        if (element.locked || !isPointVisibleInParentFrame({ x, y }, element, state.elementsById))
+        if (
+          (!includeLocked && element.locked) ||
+          !isPointVisibleInParentFrame({ x, y }, element, state.elementsById)
+        )
           continue;
         const elThreshold = Math.max((element.strokeWidth ?? 2) / 2 + 0.1, 8 / state.zoom);
         const hit = shouldTestInside(element)
@@ -61,7 +64,7 @@ export function useHitTesting(spatialIndex: SpatialIndexState) {
             const container = state.elementsById.get(containerId);
             if (
               container &&
-              !container.locked &&
+              (includeLocked || !container.locked) &&
               (!state.elementLocks.has(container.id) ||
                 state.elementLocks.get(container.id) === state.userId)
             ) {
@@ -101,10 +104,21 @@ export function useHitTesting(spatialIndex: SpatialIndexState) {
           ? isPointNearElement({ x, y }, element, elThreshold)
           : isPointOnElementOutline({ x, y }, element, elThreshold);
         if (!hit) continue;
-        if (element.type === 'text' && ('boundElementId' in element || 'containerId' in element)) {
-          continue;
+        if (element.type === 'text') {
+          const parentId = element.boundElementId ?? element.containerId;
+          const parent = parentId ? state.elementsById.get(parentId) : undefined;
+          if (parent && !parent.isDeleted) {
+            if (
+              !parent.locked &&
+              (!state.elementLocks.has(parent.id) ||
+                state.elementLocks.get(parent.id) === state.userId) &&
+              !hits.some(hit => hit.id === parent.id)
+            )
+              hits.push(parent);
+            continue;
+          }
         }
-        hits.push(element);
+        if (!hits.some(hit => hit.id === element.id)) hits.push(element);
       }
       return hits;
     },

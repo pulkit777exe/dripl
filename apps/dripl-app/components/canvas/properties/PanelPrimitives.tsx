@@ -9,7 +9,8 @@ export interface PanelSectionProps {
 
 export { BACKGROUND_COLORS, STROKE_COLORS } from '@/lib/canvas/colors';
 
-export const ARRANGE_BUTTON_CLASS = 'h-7 rounded text-[11px] transition-colors hover:opacity-80';
+export const ARRANGE_BUTTON_CLASS =
+  'grid min-h-9 place-items-center rounded-lg border border-border bg-card text-foreground hover:bg-secondary disabled:opacity-40 disabled:cursor-not-allowed';
 
 export function SectionLabel({ children }: { children: React.ReactNode }) {
   return (

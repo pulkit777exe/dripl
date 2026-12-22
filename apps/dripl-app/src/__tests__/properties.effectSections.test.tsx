@@ -3,11 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
 import {
   ActionsSection,
-  AlignSection,
   GlobalExportSection,
   LayersSection,
   OpacitySection,
 } from '@/components/canvas/properties/EffectSections';
+import { ArrangeSection } from '@/components/canvas/properties/ArrangeSection';
 import type { DriplElement } from '@dripl/common';
 
 function element(id: string, overrides: Partial<DriplElement> = {}): DriplElement {
@@ -190,9 +190,9 @@ describe('OpacitySection', () => {
   });
 });
 
-describe('AlignSection', () => {
+describe('ArrangeSection', () => {
   it('aligns horizontally and vertically with the right mode per button', () => {
-    const { unmount } = render(<AlignSection />);
+    const { unmount } = render(<ArrangeSection />);
 
     const freshScene = () =>
       seedElements(
@@ -216,18 +216,18 @@ describe('AlignSection', () => {
     expect(rightEdges()).toEqual([260, 260]);
 
     freshScene();
-    fireEvent.click(screen.getByRole('button', { name: 'Align center' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Align horizontal centers' }));
     expect(xCentres()).toEqual([130, 130]);
 
     freshScene();
-    fireEvent.click(screen.getByRole('button', { name: 'Align middle' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Align vertical centers' }));
     expect(yCentres()).toEqual([190, 190]);
     unmount();
   });
 
   it('reads the selection from the store rather than from props', () => {
     seedElements([element('a'), element('b', { x: 200 })], ['a', 'b']);
-    render(<AlignSection />);
+    render(<ArrangeSection />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Align left' }));
 

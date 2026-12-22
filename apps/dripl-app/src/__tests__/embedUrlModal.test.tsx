@@ -182,6 +182,10 @@ describe('NameInputModal', () => {
       target: { value: 'Bo' },
     });
     expect(button).not.toBeDisabled();
+    fireEvent.change(screen.getByPlaceholderText('Your Name (e.g. Alice)'), {
+      target: { value: 'a'.repeat(51) },
+    });
+    expect(button).toBeDisabled();
   });
 
   it('portals into the document body rather than the render tree', () => {

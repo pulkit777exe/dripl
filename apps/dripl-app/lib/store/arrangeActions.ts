@@ -1,10 +1,15 @@
 import { sceneChange } from './sceneState';
 import type { StateCreator } from 'zustand';
 import type { DriplElement } from '@dripl/common';
-import { invalidateElementCache } from '@dripl/element/staticScene';
-import { clearShapeFromCache } from '@dripl/element/shape-cache';
 import { mutateElement } from '@dripl/element/mutateElement';
-import { getElementBounds } from '@dripl/math/intersection';
+import { getParentFrameId, getLegacyFrameId } from '@dripl/common/frame-membership';
+import {
+  canTransformElement,
+  expandSelectionWithGroups,
+  getSelectionBounds,
+  groupAncestry,
+} from './selection';
+import { buildBoundArrowsByShape, resolveGestureUpdates } from '@/lib/canvas/binding-sync';
 import type { CanvasStoreState, CanvasSlice } from './types';
 import { reorderLayers } from './layerOrder';
 import {
@@ -32,6 +37,98 @@ function moveSelection(state: CanvasStoreState, ids: string[], direction: 1 | -1
   return next === ordered ? state : commitOrder(state, next);
 }
 
+type ArrangeUnit = {
+  elements: DriplElement[];
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export function arrangementUnits(
+  state: Pick<CanvasStoreState, 'elements' | 'selectedIds' | 'elementLocks' | 'userId'>
+): ArrangeUnit[] {
+  const elements = state.elements.filter(element => !element.isDeleted);
+  const expanded = expandSelectionWithGroups(state.selectedIds, elements);
+  const parents = new Map(elements.map(element => [element.id, element.id]));
+  function root(id: string): string {
+    let current = id;
+    while (parents.get(current) !== current) current = parents.get(current)!;
+    parents.set(id, current);
+    return current;
+  }
+  function join(a: string, b: string) {
+    if (parents.has(a) && parents.has(b)) parents.set(root(a), root(b));
+  }
+  const groups = new Map<string, string>();
+  for (const element of elements) {
+    if (element.groupId && !getLegacyFrameId(element.groupId)) {
+      const first = groups.get(element.groupId);
+      if (first) join(element.id, first);
+      else groups.set(element.groupId, element.id);
+    }
+    const frameId = getParentFrameId(element);
+    if (frameId && expanded.has(frameId)) join(element.id, frameId);
+    if (element.labelId) join(element.id, element.labelId);
+    if (element.type === 'text' && element.containerId) join(element.id, element.containerId);
+    for (const ref of element.boundElements ?? [])
+      if (ref.type === 'text') join(element.id, ref.id);
+  }
+  const units = new Map<string, DriplElement[]>();
+  for (const element of elements) {
+    const key = root(element.id);
+    const members = units.get(key) ?? [];
+    members.push(element);
+    units.set(key, members);
+  }
+  return [...units.values()].flatMap(members => {
+    if (
+      !members.some(element => expanded.has(element.id)) ||
+      members.some(element => !canTransformElement(element, state.elementLocks, state.userId))
+    )
+      return [];
+    const box = getSelectionBounds(new Set(members.map(element => element.id)), members);
+    return box
+      ? [
+          {
+            elements: members,
+            x: box.minX,
+            y: box.minY,
+            width: box.maxX - box.minX,
+            height: box.maxY - box.minY,
+          },
+        ]
+      : [];
+  });
+}
+
+function arrange(
+  state: CanvasStoreState,
+  units: ArrangeUnit[],
+  deltas: { x: number; y: number }[]
+) {
+  const primary = new Map<string, Partial<DriplElement>>();
+  units.forEach((unit, index) => {
+    const delta = deltas[index]!;
+    if (!Number.isFinite(delta.x) || !Number.isFinite(delta.y) || (!delta.x && !delta.y)) return;
+    for (const element of unit.elements)
+      primary.set(element.id, { x: element.x + delta.x, y: element.y + delta.y });
+  });
+  if (!primary.size) return state;
+  const updates = resolveGestureUpdates(
+    state.elementsById,
+    primary,
+    buildBoundArrowsByShape(state.elements)
+  );
+  const next = state.elements.map(element => {
+    const patch = updates.get(element.id);
+    return patch && canTransformElement(element, state.elementLocks, state.userId)
+      ? mutateElement(element, patch)
+      : element;
+  });
+  return commitOrder(state, next);
+}
+
 export const createArrangeActions: StateCreator<
   CanvasStoreState,
   [],
@@ -56,121 +153,90 @@ export const createArrangeActions: StateCreator<
   alignElements: mode =>
     set(state => {
       if (state.readOnly) return state;
-      const selectedElements = state.elements.filter(
-        element => state.selectedIds.has(element.id) && !element.locked
+      const units = arrangementUnits(state);
+      if (units.length < 2) return state;
+      const minX = Math.min(...units.map(unit => unit.x));
+      const minY = Math.min(...units.map(unit => unit.y));
+      const maxX = Math.max(...units.map(unit => unit.x + unit.width));
+      const maxY = Math.max(...units.map(unit => unit.y + unit.height));
+      return arrange(
+        state,
+        units,
+        units.map(unit => ({
+          x:
+            mode === 'left'
+              ? minX - unit.x
+              : mode === 'center'
+                ? (minX + maxX - unit.width) / 2 - unit.x
+                : mode === 'right'
+                  ? maxX - unit.x - unit.width
+                  : 0,
+          y:
+            mode === 'top'
+              ? minY - unit.y
+              : mode === 'middle'
+                ? (minY + maxY - unit.height) / 2 - unit.y
+                : mode === 'bottom'
+                  ? maxY - unit.y - unit.height
+                  : 0,
+        }))
       );
-      if (selectedElements.length < 2) return state;
-
-      const bounds = selectedElements.map(element => ({
-        element,
-        bounds: getElementBounds(element),
-      }));
-      const minX = Math.min(...bounds.map(item => item.bounds.x));
-      const minY = Math.min(...bounds.map(item => item.bounds.y));
-      const maxX = Math.max(...bounds.map(item => item.bounds.x + item.bounds.width));
-      const maxY = Math.max(...bounds.map(item => item.bounds.y + item.bounds.height));
-      const nextById = new Map<string, DriplElement>();
-      let changed = false;
-
-      for (const { element, bounds: elementBounds } of bounds) {
-        let deltaX = 0;
-        let deltaY = 0;
-        if (mode === 'left') deltaX = minX - elementBounds.x;
-        if (mode === 'center') {
-          deltaX = (minX + maxX) / 2 - (elementBounds.x + elementBounds.width / 2);
-        }
-        if (mode === 'right') deltaX = maxX - (elementBounds.x + elementBounds.width);
-        if (mode === 'top') deltaY = minY - elementBounds.y;
-        if (mode === 'middle') {
-          deltaY = (minY + maxY) / 2 - (elementBounds.y + elementBounds.height / 2);
-        }
-        if (mode === 'bottom') deltaY = maxY - (elementBounds.y + elementBounds.height);
-        if (deltaX === 0 && deltaY === 0) {
-          nextById.set(element.id, element);
-          continue;
-        }
-        const updated = mutateElement(element, { x: element.x + deltaX, y: element.y + deltaY });
-        nextById.set(element.id, updated);
-        changed ||= updated !== element;
-      }
-
-      if (!changed) return state;
-      const nextElements = state.elements.map(element => nextById.get(element.id) ?? element);
-      const history = withHistoryBeforeMutation(
-        { past: state.past, future: state.future },
-        state.elements
-      );
-      const historyPayload = commitPresentFromHistory(history.past, history.future);
-      return {
-        ...sceneChange(state, nextElements),
-        past: historyPayload.past,
-        future: historyPayload.future,
-      };
     }),
-
   distributeElements: axis =>
     set(state => {
       if (state.readOnly) return state;
-      const selectedElements = state.elements.filter(
-        element => state.selectedIds.has(element.id) && !element.locked
+      const units = arrangementUnits(state);
+      if (units.length < 3) return state;
+      const start = (unit: ArrangeUnit) => (axis === 'horizontal' ? unit.x : unit.y);
+      const size = (unit: ArrangeUnit) => (axis === 'horizontal' ? unit.width : unit.height);
+      units.sort((a, b) => start(a) - start(b));
+      const first = units[0]!,
+        last = units.at(-1)!;
+      const gap =
+        (start(last) +
+          size(last) -
+          start(first) -
+          units.reduce((sum, unit) => sum + size(unit), 0)) /
+        (units.length - 1);
+      let cursor = start(first);
+      return arrange(
+        state,
+        units,
+        units.map(unit => {
+          const delta = cursor - start(unit);
+          cursor += size(unit) + gap;
+          return axis === 'horizontal' ? { x: delta, y: 0 } : { x: 0, y: delta };
+        })
       );
-      if (selectedElements.length < 3) return state;
-
-      const ordered = selectedElements
-        .map(element => ({ element, bounds: getElementBounds(element) }))
-        .sort((a, b) =>
-          axis === 'horizontal' ? a.bounds.x - b.bounds.x : a.bounds.y - b.bounds.y
-        );
-      const first = ordered[0]!.bounds;
-      const last = ordered[ordered.length - 1]!.bounds;
-      const totalSize = ordered.reduce(
-        (sum, item) => sum + item.bounds.width + item.bounds.height,
-        0
-      );
-      const outerSpan =
-        axis === 'horizontal' ? last.x + last.width - first.x : last.y + last.height - first.y;
-      const totalPrimarySize = ordered.reduce(
-        (sum, item) => sum + (axis === 'horizontal' ? item.bounds.width : item.bounds.height),
-        0
-      );
-      const gap = (outerSpan - totalPrimarySize) / (ordered.length - 1);
-      const nextById = new Map<string, DriplElement>();
-      let cursor = axis === 'horizontal' ? first.x : first.y;
-      let changed = false;
-
-      for (const item of ordered) {
-        const current = axis === 'horizontal' ? item.bounds.x : item.bounds.y;
-        const delta = cursor - current;
-        if (delta === 0) {
-          nextById.set(item.element.id, item.element);
-        } else {
-          const updated = mutateElement(
-            item.element,
-            axis === 'horizontal' ? { x: item.element.x + delta } : { y: item.element.y + delta }
-          );
-          nextById.set(item.element.id, updated);
-          changed ||= updated !== item.element;
-        }
-        cursor += (axis === 'horizontal' ? item.bounds.width : item.bounds.height) + gap;
-      }
-
-      if (!changed || !Number.isFinite(totalSize) || !Number.isFinite(gap)) return state;
-      const nextElements = state.elements.map(element => nextById.get(element.id) ?? element);
-      const history = withHistoryBeforeMutation(
-        { past: state.past, future: state.future },
-        state.elements
-      );
-      const historyPayload = commitPresentFromHistory(history.past, history.future);
-      return {
-        ...sceneChange(state, nextElements),
-        past: historyPayload.past,
-        future: historyPayload.future,
-      };
     }),
   groupElements: ids =>
     set(state => {
       if (state.readOnly || ids.length < 2) return state;
-      const idSet = new Set(ids);
+      const idSet = expandSelectionWithGroups(new Set(ids), state.elements);
+      const selectedGroups = new Set(
+        state.elements
+          .filter(element => idSet.has(element.id))
+          .map(element => groupAncestry(element).at(-1))
+          .filter(Boolean)
+      );
+      const members = state.elements.filter(
+        element =>
+          !element.isDeleted &&
+          (idSet.has(element.id) || selectedGroups.has(groupAncestry(element).at(-1)))
+      );
+      if (
+        idSet.size < 2 ||
+        members.some(
+          element =>
+            !canTransformElement(element, state.elementLocks, state.userId) ||
+            groupAncestry(element).length >= 32
+        )
+      )
+        return state;
+      const topGroups = new Set(
+        members.map(element => groupAncestry(element).at(-1) ?? element.id)
+      );
+      if (topGroups.size < 2) return state;
       const groupId = crypto.randomUUID();
 
       const history = withHistoryBeforeMutation(
@@ -179,8 +245,12 @@ export const createArrangeActions: StateCreator<
       );
 
       const nextElements = state.elements.map(element => {
-        if (idSet.has(element.id) && !element.locked) {
-          return mutateElement(element, { groupId });
+        if (idSet.has(element.id)) {
+          return mutateElement(element, {
+            groupId,
+            groupIds: [...groupAncestry(element), groupId],
+            ...(getLegacyFrameId(element.groupId) ? { frameId: getParentFrameId(element) } : {}),
+          });
         }
         return element;
       });
@@ -197,25 +267,32 @@ export const createArrangeActions: StateCreator<
   ungroupElements: ids =>
     set(state => {
       if (state.readOnly || ids.length === 0) return state;
-
+      const outer = new Set(
+        state.elements
+          .filter(element => ids.includes(element.id))
+          .map(element => groupAncestry(element).at(-1))
+          .filter(Boolean)
+      );
+      if (!outer.size) return state;
+      const members = state.elements.filter(
+        element => !element.isDeleted && outer.has(groupAncestry(element).at(-1))
+      );
+      if (members.some(element => !canTransformElement(element, state.elementLocks, state.userId)))
+        return state;
+      const memberIds = new Set(members.map(element => element.id));
       const history = withHistoryBeforeMutation(
         { past: state.past, future: state.future },
         state.elements
       );
 
       const nextElements = state.elements.map(element => {
-        if (ids.includes(element.id) && !element.locked && element.groupId) {
-          const { groupId: _omittedGroupId, ...rest } = element;
-          void _omittedGroupId;
-          const updated = {
-            ...rest,
-            version: (rest.version ?? 0) + 1,
-            versionNonce: Math.floor(Math.random() * 2000000000),
-            updated: Date.now(),
-          } as DriplElement;
-          invalidateElementCache(element.id);
-          clearShapeFromCache(element);
-          return updated;
+        if (memberIds.has(element.id)) {
+          const ancestry = groupAncestry(element).slice(0, -1);
+          return mutateElement(
+            element,
+            { groupId: ancestry.at(-1), groupIds: ancestry.length ? ancestry : undefined },
+            { clearUndefined: true }
+          );
         }
         return element;
       });

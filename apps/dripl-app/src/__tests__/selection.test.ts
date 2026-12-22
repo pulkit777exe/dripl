@@ -30,6 +30,15 @@ describe('expandSelectionWithGroups', () => {
     expect(expandSelectionWithGroups(new Set(['a']), scene)).toEqual(new Set(['a', 'b']));
   });
 
+  it('excludes deleted and locked members during group expansion', () => {
+    const scene = [
+      rect('a', { groupId: 'g' }),
+      rect('b', { groupId: 'g', locked: true }),
+      rect('c', { groupId: 'g', isDeleted: true }),
+    ];
+    expect(expandSelectionWithGroups(new Set(['a', 'b', 'c']), scene)).toEqual(new Set(['a']));
+  });
+
   it('returns an empty set for empty input', () => {
     expect(expandSelectionWithGroups(new Set(), [rect('a')])).toEqual(new Set());
   });

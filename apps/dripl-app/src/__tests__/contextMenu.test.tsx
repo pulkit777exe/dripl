@@ -33,9 +33,9 @@ afterEach(() => {
 });
 
 describe('ContextMenu', () => {
-  it('renders nothing without a target element', () => {
+  it('renders canvas actions without a target element', () => {
     const { container } = setup({ element: null });
-    expect(container).toBeEmptyDOMElement();
+    expect(container.firstElementChild).toHaveAttribute('aria-label', 'Canvas context menu');
   });
 
   it('positions itself at the given screen point', () => {

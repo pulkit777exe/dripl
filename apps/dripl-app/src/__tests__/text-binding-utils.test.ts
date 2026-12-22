@@ -30,7 +30,7 @@ function textElement(id: string, overrides: Partial<TextElement> = {}): TextElem
     ...rectangle(id, { x: 0, y: 0, width: 200, height: 20 }),
     type: 'text',
     text: 'Label',
-    originalText: 'Label',
+    originalText: overrides.text ?? 'Label',
     fontSize: 20,
     fontFamily: 'Caveat',
     textAlign: 'left',
@@ -53,7 +53,7 @@ describe('updateBoundTextPosition', () => {
     const label = textElement('label', { text: 'Login' });
     const placed = updateBoundTextPosition(shape, label);
 
-    expect(placed.x).toBe(200);
+    expect(placed.x).toBe(105);
     expect(placed.y).toBe(200 + 50 - LINE_HEIGHT / 2);
     expect(placed.width).toBe(190);
     expect(placed.height).toBe(LINE_HEIGHT);
@@ -169,7 +169,7 @@ describe('updateBoundTextPosition', () => {
     );
 
     expect(placed.text).toBe('aaaa bbbb cccc dddd');
-    expect(placed.x).toBe(200);
+    expect(placed.x).toBe(105);
     expect(placed.height).toBe(0);
     expect(placed.y).toBe(250);
   });

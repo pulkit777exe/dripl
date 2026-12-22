@@ -481,7 +481,7 @@ export function FileCanvasRoute({
 
   return (
     <div
-      className={`w-screen h-dvh relative overflow-hidden ${effectiveTheme === 'dark' ? 'bg-[#121112]' : 'bg-[#f7f5f6]'}`}
+      className={`w-screen h-dvh relative overflow-clip ${effectiveTheme === 'dark' ? 'bg-[#121112]' : 'bg-[#f7f5f6]'}`}
     >
       <TopBar ownedFileId={fileId} />
       {saveError && (

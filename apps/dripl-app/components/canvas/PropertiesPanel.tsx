@@ -2,8 +2,14 @@
 
 import dynamic from 'next/dynamic';
 import { useCanvasStore } from '@/lib/store';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { DriplElement } from '@dripl/common';
+import { ImageCropModal } from './ImageCropModal';
+import { SelectionUtilities } from './properties/SelectionUtilities';
+import { FrameSection } from './properties/FrameSection';
+import { ElementNavigationSection } from './properties/ElementNavigationSection';
+import { PasteChartModal } from './PasteChartModal';
+import { findEditableChart, replaceChart, type EditableChart } from '@/lib/canvas/edit-chart';
 import { ArrangeSection } from './properties/ArrangeSection';
 import { BackgroundSection, StrokeSection } from './properties/ColorSections';
 import { FontFamilySection, FontSizeSection } from './properties/TypographySection';
@@ -16,7 +22,6 @@ import {
 import { ArrowTypeSection, ArrowheadsSection } from './properties/ArrowSections';
 import {
   ActionsSection,
-  AlignSection,
   GlobalExportSection,
   LayersSection,
   OpacitySection,
@@ -41,7 +46,6 @@ const SHAPE_PROPERTIES: Record<string, string[]> = {
     'edges',
     'opacity',
     'layers',
-    'align',
     'actions',
   ],
   diamond: [
@@ -53,7 +57,6 @@ const SHAPE_PROPERTIES: Record<string, string[]> = {
     'edges',
     'opacity',
     'layers',
-    'align',
     'actions',
   ],
   ellipse: [
@@ -64,7 +67,6 @@ const SHAPE_PROPERTIES: Record<string, string[]> = {
     'sloppiness',
     'opacity',
     'layers',
-    'align',
     'actions',
   ],
   arrow: [
@@ -80,8 +82,8 @@ const SHAPE_PROPERTIES: Record<string, string[]> = {
   ],
   line: ['strokeColor', 'strokeWidth', 'strokeStyle', 'sloppiness', 'opacity', 'layers', 'actions'],
   freedraw: ['strokeColor', 'strokeWidth', 'opacity', 'layers', 'actions'],
-  text: ['strokeColor', 'fontSize', 'fontFamily', 'opacity', 'layers', 'align', 'actions'],
-  image: ['opacity', 'layers', 'align', 'actions'],
+  text: ['strokeColor', 'fontSize', 'fontFamily', 'opacity', 'layers', 'actions'],
+  image: ['opacity', 'layers', 'actions'],
   frame: ['strokeColor', 'opacity', 'layers', 'actions'],
   embed: ['strokeColor', 'opacity', 'layers', 'actions'],
 };
@@ -95,7 +97,12 @@ export function PropertiesPanel({
   const [showExportModal, setShowExportModal] = useState(false);
 
   const selectedIds = useCanvasStore(s => s.selectedIds);
+  const elements = useCanvasStore(s => s.elements);
+  const chart = useMemo(() => findEditableChart(elements, selectedIds), [elements, selectedIds]);
+  const [editingChart, setEditingChart] = useState<EditableChart | null>(null);
+  const [chartError, setChartError] = useState<string | null>(null);
 
+  const [cropping, setCropping] = useState(false);
   const updateProp = (property: string, value: unknown) => {
     if (!selectedElement || !onUpdateElement) return;
     onUpdateElement({ ...selectedElement, [property]: value } as DriplElement);
@@ -118,8 +125,38 @@ export function PropertiesPanel({
           border: '1px solid var(--color-panel-border)',
         }}
       >
+        {chart && (
+          <button
+            type="button"
+            className="canvas-dialog-secondary w-full text-xs"
+            onClick={() => {
+              setChartError(null);
+              setEditingChart(chart);
+            }}
+          >
+            Edit chart
+          </button>
+        )}
         {selectedIds.size > 1 && <ArrangeSection />}
+        {selectedIds.size === 1 && selectedElement && (
+          <ElementNavigationSection element={selectedElement} />
+        )}
 
+        {selectedElement?.type === 'image' && (
+          <>
+            <button
+              type="button"
+              className="canvas-dialog-secondary w-full text-xs"
+              onClick={() => setCropping(true)}
+            >
+              Crop image
+            </button>
+            {cropping && (
+              <ImageCropModal element={selectedElement} onClose={() => setCropping(false)} />
+            )}
+          </>
+        )}
+        {selectedElement?.type === 'frame' && <FrameSection frame={selectedElement} />}
         {showProp('strokeColor') && (
           <StrokeSection selectedElement={selectedElement} updateProp={updateProp} />
         )}
@@ -180,8 +217,6 @@ export function PropertiesPanel({
 
         {showProp('layers') && <LayersSection />}
 
-        {showProp('align') && selectedIds.size > 1 && <AlignSection />}
-
         {showProp('actions') && (
           <ActionsSection
             onDuplicate={onDuplicateElement}
@@ -190,9 +225,26 @@ export function PropertiesPanel({
           />
         )}
 
+        <SelectionUtilities />
         {!selectedElement && <GlobalExportSection onExport={() => setShowExportModal(true)} />}
       </div>
 
+      {editingChart && (
+        <PasteChartModal
+          data={editingChart.definition.data}
+          initialKind={editingChart.definition.kind}
+          initialOptions={editingChart.definition.options}
+          editing
+          error={chartError}
+          onClose={() => setEditingChart(null)}
+          onInsert={(kind, data, options) => {
+            if (kind === 'text' || !data || !options) return;
+            const error = replaceChart(editingChart, { kind, data, options });
+            setChartError(error);
+            if (!error) setEditingChart(null);
+          }}
+        />
+      )}
       <ExportModal isOpen={showExportModal} onClose={() => setShowExportModal(false)} />
     </div>
   );

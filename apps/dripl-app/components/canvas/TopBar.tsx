@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import dynamic from 'next/dynamic';
 import { Menu as MenuIcon } from 'lucide-react';
 import { useAuth } from '@/app/context/AuthContext';
@@ -9,14 +9,18 @@ import { logError } from '@dripl/common';
 import { useCanvasStore } from '@/lib/store';
 import { useTopBarFileOps } from '@/hooks/useTopBarFileOps';
 import { Menu } from './Menu';
+import { isCanvasModalOpen } from './CanvasModal';
 
 const ShareModal = dynamic(() => import('./ShareModal').then(m => m.ShareModal), { ssr: false });
+const ExportModal = dynamic(() => import('./ExportModal').then(m => m.ExportModal), { ssr: false });
 export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
   const { user } = useAuth();
   const router = useRouter();
   const fileId = useCanvasStore(state => state.fileId);
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean | null>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const closeMenu = useCallback(() => setIsMenuOpen(false), []);
   const { handleResetCanvas, handleSaveToFile, handleOpenFile, handleExportImage } =
     useTopBarFileOps({ onActionDone: closeMenu });
@@ -91,13 +95,7 @@ export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
   }, [clearShareMessages, router]);
 
   const handleFindOnCanvas = () => {
-    const query = window.prompt('Find on canvas', '');
-    if (!query || !query.trim()) return;
-    window.dispatchEvent(
-      new CustomEvent('dripl:find-on-canvas', {
-        detail: { query: query.trim() },
-      })
-    );
+    window.dispatchEvent(new CustomEvent('dripl:find-on-canvas'));
     setIsMenuOpen(false);
   };
 
@@ -119,6 +117,7 @@ export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || isCanvasModalOpen()) return;
       const target = event.target as HTMLElement;
       if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable) {
         return;
@@ -160,6 +159,7 @@ export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
     <>
       <div className="absolute top-4 left-4 z-40 flex gap-2 pointer-events-auto">
         <button
+          ref={menuButtonRef}
           className="canvas-chrome-btn p-2.5"
           onClick={e => {
             e.stopPropagation();
@@ -201,6 +201,11 @@ export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
         onOpenFile={handleOpenFile}
         onSaveToFile={handleSaveToFile}
         onExportImage={handleExportImage}
+        onOpenExport={() => {
+          setIsMenuOpen(false);
+          menuButtonRef.current?.focus({ preventScroll: true });
+          setIsExportModalOpen(true);
+        }}
         onFindOnCanvas={handleFindOnCanvas}
         onOpenHelp={handleOpenHelp}
         onOpenCommandPalette={handleOpenCommandPalette}
@@ -212,6 +217,9 @@ export const TopBar: React.FC<{ ownedFileId?: string }> = ({ ownedFileId }) => {
         }}
       />
 
+      {isExportModalOpen !== null && (
+        <ExportModal isOpen={isExportModalOpen} onClose={() => setIsExportModalOpen(false)} />
+      )}
       <ShareModal
         key={fileId ?? 'scratch'}
         isOpen={isShareModalOpen}

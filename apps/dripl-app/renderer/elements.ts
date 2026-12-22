@@ -420,7 +420,21 @@ function renderImage(
   }
   const cached = imageCache.get(element.src);
   if (cached?.loaded) {
-    ctx.drawImage(cached.image, element.x, element.y, element.width, element.height);
+    const crop = element.type === 'image' ? element.crop : undefined;
+    if (crop) {
+      const { naturalWidth, naturalHeight } = cached.image;
+      ctx.drawImage(
+        cached.image,
+        crop.x * naturalWidth,
+        crop.y * naturalHeight,
+        crop.width * naturalWidth,
+        crop.height * naturalHeight,
+        element.x,
+        element.y,
+        element.width,
+        element.height
+      );
+    } else ctx.drawImage(cached.image, element.x, element.y, element.width, element.height);
     return;
   }
 

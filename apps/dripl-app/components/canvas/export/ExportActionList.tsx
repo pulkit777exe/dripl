@@ -1,57 +1,21 @@
 'use client';
 
-import {
-  Clipboard,
-  Download,
-  FileCode,
-  FileJson,
-  FileSpreadsheet,
-  FileText,
-  Image as ImageIcon,
-  Loader2,
-} from 'lucide-react';
+import { Clipboard, Download, Loader2, Upload } from 'lucide-react';
 import type { ExportFormat } from './exportTypes';
 
-interface ExportActionRowProps {
-  icon: React.ReactNode;
-  title: React.ReactNode;
-  subtitle: string;
-  onClick: () => void;
-  disabled?: boolean;
-}
-
-function ExportActionRow({ icon, title, subtitle, onClick, disabled }: ExportActionRowProps) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-      style={{ border: '1px solid #E4E0D9', backgroundColor: '#FAFAF7' }}
-    >
-      <span style={{ color: '#E8462A', display: 'inline-flex' }}>{icon}</span>
-      <div className="text-left">
-        <div className="text-[13px] font-medium" style={{ color: '#1A1917' }}>
-          {title}
-        </div>
-        <div className="text-[11px]" style={{ color: '#6B6860' }}>
-          {subtitle}
-        </div>
-      </div>
-    </button>
-  );
-}
-
-function BusyLabel({ label }: { label: string }) {
-  return (
-    <span className="flex items-center gap-2">
-      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-      {label}
-    </span>
-  );
-}
+const FORMAT_DESCRIPTIONS: Record<ExportFormat, string> = {
+  png: 'Raster image',
+  svg: 'Scalable vector graphics',
+  json: 'Raw element data',
+  dripl: 'Editable Dripl scene',
+  csv: 'One row per element',
+  pdf: 'Document format',
+};
 
 export interface ExportActionListProps {
+  selectedFormat: ExportFormat;
   exporting: boolean;
+  canImport?: boolean;
   useCustomSize: boolean;
   customWidth: string;
   customHeight: string;
@@ -62,7 +26,9 @@ export interface ExportActionListProps {
 }
 
 export function ExportActionList({
+  selectedFormat,
   exporting,
+  canImport = true,
   useCustomSize,
   customWidth,
   customHeight,
@@ -71,57 +37,46 @@ export function ExportActionList({
   onCopy,
   onImport,
 }: ExportActionListProps) {
+  const subtitle =
+    selectedFormat === 'png'
+      ? useCustomSize
+        ? `${customWidth || '?'} × ${customHeight || '?'} px`
+        : `${scale}x scale`
+      : FORMAT_DESCRIPTIONS[selectedFormat];
+
   return (
-    <div className="space-y-1.5 pt-1">
-      <ExportActionRow
-        icon={<FileJson className="w-4 h-4" />}
-        title="Export as JSON"
-        subtitle="Save all elements as JSON data"
-        onClick={() => onExport('json')}
-      />
-      <ExportActionRow
-        icon={<ImageIcon className="w-4 h-4" />}
-        title={exporting ? <BusyLabel label="Exporting..." /> : 'Export as PNG'}
-        subtitle={
-          useCustomSize ? `${customWidth || '?'} × ${customHeight || '?'} px` : `${scale}x scale`
-        }
-        onClick={() => onExport('png')}
+    <div className="space-y-3 border-t border-border pt-4">
+      <button
+        type="button"
+        onClick={() => onExport(selectedFormat)}
         disabled={exporting}
-      />
-      <ExportActionRow
-        icon={<FileCode className="w-4 h-4" />}
-        title={exporting ? <BusyLabel label="Exporting..." /> : 'Export as SVG'}
-        subtitle="Vector graphics (scalable)"
-        onClick={() => onExport('svg')}
-        disabled={exporting}
-      />
-      <ExportActionRow
-        icon={<FileText className="w-4 h-4" />}
-        title={exporting ? <BusyLabel label="Exporting..." /> : 'Export as PDF'}
-        subtitle="Document format"
-        onClick={() => onExport('pdf')}
-        disabled={exporting}
-      />
-      <ExportActionRow
-        icon={<FileSpreadsheet className="w-4 h-4" />}
-        title={exporting ? <BusyLabel label="Exporting..." /> : 'Export as CSV'}
-        subtitle="One row per element, for spreadsheets"
-        onClick={() => onExport('csv')}
-        disabled={exporting}
-      />
-      <ExportActionRow
-        icon={<Clipboard className="w-4 h-4" />}
-        title={exporting ? <BusyLabel label="Copying..." /> : 'Copy to Clipboard'}
-        subtitle="Copy as PNG image"
-        onClick={onCopy}
-        disabled={exporting}
-      />
-      <ExportActionRow
-        icon={<Download className="w-4 h-4" />}
-        title="Import JSON"
-        subtitle="Merge or replace from exported JSON"
-        onClick={onImport}
-      />
+        aria-busy={exporting}
+        className="flex min-h-12 w-full items-center justify-center gap-2 rounded-lg bg-action px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-action-hover disabled:opacity-60"
+      >
+        {exporting ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+        {exporting ? 'Exporting…' : `Export as ${selectedFormat.toUpperCase()}`}
+      </button>
+      <p className="text-center text-xs text-muted-foreground">{subtitle}</p>
+      <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
+        <button
+          type="button"
+          onClick={onCopy}
+          disabled={exporting}
+          className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+        >
+          <Clipboard className="size-4" aria-hidden="true" />
+          Copy PNG
+        </button>
+        <button
+          type="button"
+          onClick={onImport}
+          disabled={exporting || !canImport}
+          className="flex min-h-11 items-center justify-center gap-2 rounded-lg border border-border bg-card px-3 py-2.5 text-sm font-medium hover:bg-secondary disabled:opacity-60"
+        >
+          <Upload className="size-4" aria-hidden="true" />
+          Import scene
+        </button>
+      </div>
     </div>
   );
 }

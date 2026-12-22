@@ -83,10 +83,10 @@ describe('ArrangeSection grid structure', () => {
       ['Distribute vertically', 'Distribute vertically', 'Distribute V'],
     ];
 
-    for (const [label, title, text] of expected) {
+    for (const [label, title] of expected) {
       const button = screen.getByRole('button', { name: label });
       expect(button.getAttribute('title')).toBe(title);
-      expect(button).toHaveTextContent(text);
+      expect(button.querySelector('svg')).not.toBeNull();
     }
     expect(screen.getAllByRole('button')).toHaveLength(8);
   });

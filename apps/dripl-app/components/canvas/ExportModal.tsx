@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useEffect, useRef } from 'react';
-import { X } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import { useShallow } from 'zustand/shallow';
 import { logError } from '@dripl/common';
@@ -22,6 +21,7 @@ import { ExportScaleOptions } from './export/ExportScaleOptions';
 import { ExportStatus } from './export/ExportStatus';
 import type { ExportFormat, ExportScale } from './export/exportTypes';
 import { CanvasModal } from './CanvasModal';
+import { CanvasDialogHeader, CanvasDialogDone } from './CanvasDialogChrome';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -44,7 +44,7 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
       activeTool: state.activeTool,
     }))
   );
-  const setElements = useCanvasStore(state => state.setElements);
+  const readOnly = useCanvasStore(state => state.readOnly);
   const selectedIds = useCanvasStore(state => state.selectedIds);
   const canvasBackground = useCanvasStore(state => state.canvasBackground);
   const theme = useCanvasStore(state => state.theme);
@@ -59,6 +59,20 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
   const [customHeight, setCustomHeight] = useState<string>('');
   const [useCustomSize, setUseCustomSize] = useState(false);
   const [exportSelectionOnly, setExportSelectionOnly] = useState(false);
+  const [pendingImport, setPendingImport] = useState<{
+    raw: string;
+    name: string;
+    fileId: string | null;
+    roomId: string | null;
+  } | null>(null);
+  const importRequest = useRef(0);
+
+  useEffect(() => {
+    if (!isOpen) {
+      importRequest.current++;
+      setPendingImport(null);
+    }
+  }, [isOpen]);
 
   const { isVisible, modalState } = useModalAnimation(isOpen);
   const successRef = useRef<HTMLDivElement>(null);
@@ -99,26 +113,37 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
         );
         const url = URL.createObjectURL(pngBlob);
         const img = new window.Image();
-        img.src = url;
-        await new Promise<void>((resolve, reject) => {
-          img.onload = () => resolve();
-          img.onerror = () => reject(new Error('Failed to load image for PDF'));
-          setTimeout(() => reject(new Error('PDF image load timed out')), 10000);
-        });
+        try {
+          await new Promise<void>((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error('PDF image load timed out')), 10000);
+            img.onload = () => {
+              clearTimeout(timeout);
+              resolve();
+            };
+            img.onerror = () => {
+              clearTimeout(timeout);
+              reject(new Error('Failed to load image for PDF'));
+            };
+            img.src = url;
+          });
 
-        const pdf = new jsPDF({
-          orientation: img.width > img.height ? 'landscape' : 'portrait',
-          unit: 'px',
-          format: [img.width, img.height],
-        });
-        const base64 = await new Promise<string>(resolve => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve(reader.result as string);
-          reader.readAsDataURL(pngBlob);
-        });
-        pdf.addImage(base64, 'PNG', 0, 0, img.width, img.height);
-        pdf.save(exportFileName('pdf'));
-        URL.revokeObjectURL(url);
+          const pdf = new jsPDF({
+            orientation: img.width > img.height ? 'landscape' : 'portrait',
+            unit: 'px',
+            format: [img.width, img.height],
+          });
+          const base64 = await new Promise<string>(resolve => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(reader.result as string);
+            reader.readAsDataURL(pngBlob);
+          });
+          pdf.addImage(base64, 'PNG', 0, 0, img.width, img.height);
+          pdf.save(exportFileName('pdf'));
+        } finally {
+          img.onload = null;
+          img.onerror = null;
+          URL.revokeObjectURL(url);
+        }
         setExportSuccess('PDF exported successfully');
         return;
       }
@@ -170,6 +195,9 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
   };
 
   const handleImport = async () => {
+    const { fileId, roomId } = useCanvasStore.getState();
+    if (useCanvasStore.getState().readOnly) return;
+    const request = ++importRequest.current;
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.dripl,application/json';
@@ -178,16 +206,10 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
       if (!file) return;
       try {
         const raw = await file.text();
-        const replace = window.confirm(
-          'Replace current canvas?\nPress Cancel to merge imported elements.'
-        );
-        const imported = importFromJson(raw, elements, replace ? 'replace' : 'merge');
-        setElements(imported.elements);
-        setExportSuccess(
-          imported.dropped > 0
-            ? `Canvas imported, but ${imported.dropped} element(s) in the file could not be read and were skipped.`
-            : 'Canvas imported successfully'
-        );
+        if (request !== importRequest.current) return;
+        const current = useCanvasStore.getState();
+        if (current.readOnly || current.fileId !== fileId || current.roomId !== roomId) return;
+        setPendingImport({ raw, name: file.name, fileId, roomId });
       } catch (err) {
         logError('Import failed:', err);
         setExportError('Failed to import canvas. Please check the file format.');
@@ -196,45 +218,46 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
     input.click();
   };
 
+  function commitImport(mode: 'merge' | 'replace') {
+    const pending = pendingImport;
+    setPendingImport(null);
+    if (!pending) return;
+    const current = useCanvasStore.getState();
+    if (current.readOnly || current.fileId !== pending.fileId || current.roomId !== pending.roomId)
+      return;
+    try {
+      const imported = importFromJson(pending.raw, current.elements, mode);
+      current.setElements(imported.elements);
+      setExportError(null);
+      setExportSuccess(
+        imported.dropped > 0
+          ? `Canvas imported, but ${imported.dropped} element(s) in the file could not be read and were skipped.`
+          : 'Canvas imported successfully'
+      );
+    } catch (error) {
+      logError('Import failed:', error);
+      setExportError('Failed to import canvas. Please check the file format.');
+    }
+  }
+
   return (
     <CanvasModal
       className={modalState}
       onClose={onClose}
       labelledBy="export-canvas-title"
       overlayStyle={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}
-      contentClassName="rounded-xl shadow-lg w-[440px] max-h-[85vh] overflow-y-auto"
+      contentClassName="rounded-xl shadow-lg w-full max-w-lg"
       contentStyle={{
         backgroundColor: 'var(--color-panel-bg)',
         border: '1px solid var(--color-panel-border)',
       }}
     >
-      <div
-        className="flex items-center justify-between px-5 py-3.5"
-        style={{ borderBottom: '1px solid #E4E0D9' }}
-      >
-        <h2
-          id="export-canvas-title"
-          className="text-[15px] font-semibold"
-          style={{ color: 'var(--color-panel-text)' }}
-        >
-          Export Canvas
-        </h2>
-        <button
-          onClick={onClose}
-          className="p-1 rounded-md transition-colors"
-          style={{ color: '#6B6860' }}
-          onMouseEnter={e => {
-            e.currentTarget.style.color = '#1A1917';
-            e.currentTarget.style.backgroundColor = '#E8E5DE';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.color = '#6B6860';
-            e.currentTarget.style.backgroundColor = 'transparent';
-          }}
-        >
-          <X size={18} />
-        </button>
-      </div>
+      <CanvasDialogHeader
+        id="export-canvas-title"
+        title="Export Canvas"
+        closeLabel="Close export dialog"
+        onClose={onClose}
+      />
 
       <div className="p-5 space-y-4">
         <ExportFormatPicker selectedFormat={selectedFormat} onSelect={setSelectedFormat} />
@@ -255,7 +278,9 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
         />
 
         <ExportActionList
+          selectedFormat={selectedFormat}
           exporting={exporting}
+          canImport={!readOnly}
           useCustomSize={useCustomSize}
           customWidth={customWidth}
           customHeight={customHeight}
@@ -272,6 +297,52 @@ export function ExportModal({ isOpen, onClose }: ExportModalProps) {
         successRef={successRef}
         onDismissError={() => setExportError(null)}
       />
+      <CanvasDialogDone onClick={onClose} />
+      {pendingImport && (
+        <CanvasModal
+          labelledBy="canvas-import-title"
+          onClose={() => setPendingImport(null)}
+          contentClassName="max-w-md"
+        >
+          <CanvasDialogHeader
+            id="canvas-import-title"
+            title="Import scene"
+            closeLabel="Close import confirmation"
+            onClose={() => setPendingImport(null)}
+          />
+          <div className="space-y-3 p-5">
+            <p className="break-all text-sm font-semibold">{pendingImport.name}</p>
+            <p className="text-sm text-muted-foreground">
+              Merge to keep the current drawing, or replace it with this file. You can undo the
+              import.
+            </p>
+          </div>
+          <footer className="canvas-dialog-footer flex-wrap">
+            <button
+              type="button"
+              className="canvas-dialog-secondary"
+              data-autofocus
+              onClick={() => setPendingImport(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="canvas-dialog-secondary"
+              onClick={() => commitImport('replace')}
+            >
+              Replace canvas
+            </button>
+            <button
+              type="button"
+              className="canvas-dialog-primary"
+              onClick={() => commitImport('merge')}
+            >
+              Merge drawing
+            </button>
+          </footer>
+        </CanvasModal>
+      )}
     </CanvasModal>
   );
 }

@@ -8,12 +8,22 @@ export interface PersistedElement {
   width: number;
   height: number;
   src?: string;
+  link?: string;
+  text?: string;
+  locked?: boolean;
 }
 
 export async function openFreshCanvas(page: Page): Promise<void> {
   await page.goto('/login');
   await page.evaluate(async () => {
     localStorage.clear();
+    localStorage.setItem(
+      'dripl-cookie-consent',
+      JSON.stringify({
+        accepted: false,
+        preferences: { necessary: true, analytics: false, marketing: false },
+      })
+    );
     localStorage.setItem(
       'dripl:local-canvas',
       JSON.stringify({

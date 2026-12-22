@@ -12,20 +12,20 @@ export function ExportFormatPicker({
 }) {
   return (
     <div>
-      <label className="text-[12px] font-medium mb-2 block" style={{ color: '#6B6860' }}>
+      <label
+        className="text-[12px] font-medium mb-2 block"
+        style={{ color: 'var(--color-muted-foreground)' }}
+      >
         Format
       </label>
-      <div className="grid grid-cols-6 gap-2">
+      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {(['png', 'svg', 'json', 'dripl', 'csv', 'pdf'] as ExportFormat[]).map(format => (
           <button
             key={format}
+            type="button"
+            aria-pressed={selectedFormat === format}
             onClick={() => onSelect(format)}
-            className="flex items-center justify-center gap-1.5 py-2 rounded-md text-[12px] font-medium transition-colors"
-            style={{
-              border: selectedFormat === format ? '1px solid #E8462A' : '1px solid #D4D0C9',
-              backgroundColor: selectedFormat === format ? '#FAE8E5' : '#FAFAF7',
-              color: selectedFormat === format ? '#E8462A' : '#6B6860',
-            }}
+            className="flex min-h-11 flex-col items-center justify-center gap-1 rounded-lg border border-border px-2 py-2 text-xs font-medium transition-colors hover:bg-secondary aria-pressed:border-ring aria-pressed:bg-accent aria-pressed:text-tool-active-text"
           >
             {getFormatIcon(format)}
             <span className="uppercase">{FORMAT_LABELS[format]}</span>

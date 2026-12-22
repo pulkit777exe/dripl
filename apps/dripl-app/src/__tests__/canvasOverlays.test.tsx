@@ -150,7 +150,7 @@ describe('TextInputOverlay', () => {
     expect(useCanvasStore.getState().textInput).toBeNull();
   });
 
-  it('submits the trimmed content on blur, but not whitespace', () => {
+  it('submits on blur so the controller can discard empty drafts', () => {
     const onSubmit = vi.fn();
     const { rerender } = render(
       <TextInputOverlay
@@ -164,7 +164,7 @@ describe('TextInputOverlay', () => {
     );
 
     fireEvent.blur(screen.getByPlaceholderText('Type text…'), { target: { value: '   ' } });
-    expect(onSubmit).not.toHaveBeenCalled();
+    expect(onSubmit).toHaveBeenCalledWith('   ');
 
     rerender(
       <TextInputOverlay

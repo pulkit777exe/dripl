@@ -10,7 +10,6 @@ import {
 } from '@/hooks/canvas/useCanvasPointerEvents';
 import type { DriplElement, LinearElement } from '@dripl/common';
 
-
 interface Fixture {
   [key: string]: unknown;
 }
@@ -211,7 +210,10 @@ function armResize(
   });
 }
 
-function armRotate(result: { current: ReturnType<typeof useCanvasPointerEvents> }, elementId = 'a') {
+function armRotate(
+  result: { current: ReturnType<typeof useCanvasPointerEvents> },
+  elementId = 'a'
+) {
   act(() => {
     const interaction = result.current.interactionRef.current;
     interaction.rotating = true;
@@ -290,7 +292,10 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
     act(() => {
       result.current.handlePointerMove(pointerEvent(50, 30));
     });
-    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ width: 150, height: 110 });
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({
+      width: 150,
+      height: 110,
+    });
     const pastBeforeCancel = useCanvasStore.getState().past.length;
 
     let cancelled = false;
@@ -446,7 +451,7 @@ describe('pointer-cancel / cancelActiveGesture rollback (characterization)', () 
       result.current.handlePointerMove(pointerEvent(155, 145));
     });
     act(runFrames);
-    expect(useCanvasStore.getState().elementsById.has('a')).toBe(false);
+    expect(useCanvasStore.getState().elementsById.has('a')).toBe(true);
     let cancelled = false;
     act(() => {
       cancelled = result.current.cancelActiveGesture();
@@ -628,7 +633,8 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
     staticCanvas.setAttribute('data-layer', 'static');
     const interactiveCanvas = document.createElement('canvas');
     interactiveCanvas.setAttribute('data-layer', 'interactive');
-    interactiveCanvas.setPointerCapture = vi.fn() as unknown as HTMLCanvasElement['setPointerCapture'];
+    interactiveCanvas.setPointerCapture =
+      vi.fn() as unknown as HTMLCanvasElement['setPointerCapture'];
     container.appendChild(staticCanvas);
     container.appendChild(interactiveCanvas);
 
@@ -641,7 +647,10 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
       return useCanvasPointerEvents({
         readOnly: false,
         containerRef: { current: container },
-        getCanvasCoordinates: (e: { clientX: number; clientY: number }) => ({ x: e.clientX, y: e.clientY }),
+        getCanvasCoordinates: (e: { clientX: number; clientY: number }) => ({
+          x: e.clientX,
+          y: e.clientY,
+        }),
         snapPointToGrid: (p: { x: number; y: number }) => p,
         broadcastCursor: vi.fn(),
         addElement: store.addElement,
@@ -677,20 +686,22 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
 
   it('resize start arms interaction state that pointer move/up consume with same lock lifecycle', () => {
     const elements = [rect('a', 100, 100)];
-    const { pointer, interactiveCanvas, lockElementsForGesture, unlockElement, unlockGestureElements } =
-      setupContract(elements, ['a']);
+    const {
+      pointer,
+      interactiveCanvas,
+      lockElementsForGesture,
+      unlockElement,
+      unlockGestureElements,
+    } = setupContract(elements, ['a']);
 
     act(() => {
-      pointer.result.current.controller.beginResize(
-        'se',
-        {
-          pointerId: 7,
-          clientX: 0,
-          clientY: 0,
-          stopPropagation: vi.fn(),
-          preventDefault: vi.fn(),
-        } as unknown as React.PointerEvent
-      );
+      pointer.result.current.controller.beginResize('se', {
+        pointerId: 7,
+        clientX: 0,
+        clientY: 0,
+        stopPropagation: vi.fn(),
+        preventDefault: vi.fn(),
+      } as unknown as React.PointerEvent);
     });
 
     expect(pointer.result.current.interactionRef.current.resizing).toBe(true);
@@ -702,7 +713,10 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
     act(() => {
       pointer.result.current.handlePointerMove(pointerEvent(40, 20));
     });
-    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({ width: 140, height: 100 });
+    expect(useCanvasStore.getState().elementsById.get('a')).toMatchObject({
+      width: 140,
+      height: 100,
+    });
     expect(useCanvasStore.getState().past).toHaveLength(1);
 
     act(() => {
@@ -717,19 +731,22 @@ describe('begin resize/rotate parity via controller + useCanvasPointerEvents (ch
 
   it('rotate start arms interaction state that pointer move/up consume with same lock lifecycle', () => {
     const elements = [rect('a', 100, 100)];
-    const { pointer, interactiveCanvas, lockElementsForGesture, unlockElement, unlockGestureElements } =
-      setupContract(elements, ['a']);
+    const {
+      pointer,
+      interactiveCanvas,
+      lockElementsForGesture,
+      unlockElement,
+      unlockGestureElements,
+    } = setupContract(elements, ['a']);
 
     act(() => {
-      pointer.result.current.controller.beginRotate(
-        {
-          pointerId: 9,
-          clientX: 150,
-          clientY: 40,
-          stopPropagation: vi.fn(),
-          preventDefault: vi.fn(),
-        } as unknown as React.PointerEvent
-      );
+      pointer.result.current.controller.beginRotate({
+        pointerId: 9,
+        clientX: 150,
+        clientY: 40,
+        stopPropagation: vi.fn(),
+        preventDefault: vi.fn(),
+      } as unknown as React.PointerEvent);
     });
 
     expect(pointer.result.current.interactionRef.current.rotating).toBe(true);
@@ -822,15 +839,112 @@ describe('arrow endpoint live-binding regression (L893-962 characterization)', (
     act(() => {
       result.current.handlePointerMove(pointerEvent(110, 0));
     });
-    expect((useCanvasStore.getState().elementsById.get('ar') as LinearElement).endBinding).toMatchObject({
+    expect(
+      (useCanvasStore.getState().elementsById.get('ar') as LinearElement).endBinding
+    ).toMatchObject({
       elementId: 'box',
     });
-    expect((result.current.interactionRef.current.resizeInitialEl as LinearElement).endBinding).toBeFalsy();
+    expect(
+      (result.current.interactionRef.current.resizeInitialEl as LinearElement).endBinding
+    ).toBeFalsy();
 
     act(() => {
       result.current.handlePointerMove(pointerEvent(-90, 0));
     });
-    expect((useCanvasStore.getState().elementsById.get('ar') as LinearElement).endBinding).toBeFalsy();
+    expect(
+      (useCanvasStore.getState().elementsById.get('ar') as LinearElement).endBinding
+    ).toBeFalsy();
     expect(result.current.hoveredBindingId).toBeNull();
   });
+});
+
+describe('frame membership when dragging', () => {
+  it('attaches a fully contained drop and reverts membership with one undo', () => {
+    const card = rect('card', 0, 0);
+    const frame = element('frame', { type: 'frame', x: 200, y: 0, width: 300, height: 300 });
+    const { result } = setup({ elements: [frame, card], getElementsAtPosition: () => [card] });
+
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(50, 40));
+      result.current.handlePointerMove(pointerEvent(300, 90));
+      result.current.handlePointerUp(pointerEvent(300, 90));
+    });
+    expect(useCanvasStore.getState().elementsById.get('card')).toMatchObject({
+      x: 250,
+      y: 50,
+      frameId: 'frame',
+    });
+    act(() => useCanvasStore.getState().undo());
+    expect(useCanvasStore.getState().elementsById.get('card')).toMatchObject({ x: 0, y: 0 });
+    expect(useCanvasStore.getState().elementsById.get('card')?.frameId).toBeUndefined();
+  });
+
+  it('keeps a partly overlapping new drop outside the frame', () => {
+    const card = rect('card', 0, 0);
+    const frame = element('frame', { type: 'frame', x: 200, y: 0, width: 300, height: 300 });
+    const { result } = setup({ elements: [frame, card], getElementsAtPosition: () => [card] });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(50, 40));
+      result.current.handlePointerMove(pointerEvent(210, 90));
+      result.current.handlePointerUp(pointerEvent(210, 90));
+    });
+    expect(useCanvasStore.getState().elementsById.get('card')?.frameId).toBeUndefined();
+  });
+
+  it('detaches bound labels when their owner leaves a frame', () => {
+    const frame = element('frame', { type: 'frame', x: 0, y: 0, width: 200, height: 200 });
+    const card = rect('card', 20, 20, { frameId: 'frame', labelId: 'label' });
+    const label = element('label', {
+      type: 'text',
+      x: 30,
+      y: 30,
+      width: 30,
+      height: 15,
+      text: 'Hi',
+      fontSize: 12,
+      containerId: 'card',
+      frameId: 'frame',
+    });
+    const { result } = setup({
+      elements: [frame, card, label],
+      getElementsAtPosition: () => [card],
+    });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(50, 40));
+      result.current.handlePointerMove(pointerEvent(350, 40));
+      result.current.handlePointerUp(pointerEvent(350, 40));
+    });
+    expect(useCanvasStore.getState().elementsById.get('card')?.frameId).toBeUndefined();
+    expect(useCanvasStore.getState().elementsById.get('label')?.frameId).toBeUndefined();
+  });
+
+  it('does not split a group across a frame boundary when dropped', () => {
+    const a = rect('a', 0, 0, { groupId: 'group' });
+    const b = rect('b', 160, 0, { groupId: 'group' });
+    const frame = element('frame', { type: 'frame', x: 200, y: 0, width: 220, height: 300 });
+    const { result } = setup({ elements: [frame, a, b], getElementsAtPosition: () => [a] });
+    act(() => {
+      result.current.handlePointerDown(pointerEvent(50, 40));
+      result.current.handlePointerMove(pointerEvent(260, 90));
+      result.current.handlePointerUp(pointerEvent(260, 90));
+    });
+    expect(useCanvasStore.getState().elementsById.get('a')?.frameId).toBeUndefined();
+    expect(useCanvasStore.getState().elementsById.get('b')?.frameId).toBeUndefined();
+  });
+});
+
+it('rolls back the active drag when a canvas modal opens', () => {
+  const card = rect('card', 0, 0);
+  const { result, props } = setup({ elements: [card], getElementsAtPosition: () => [card] });
+  act(() => {
+    result.current.handlePointerDown(pointerEvent(50, 40));
+    result.current.handlePointerMove(pointerEvent(100, 90));
+  });
+  expect(useCanvasStore.getState().elementsById.get('card')).toMatchObject({ x: 50, y: 50 });
+  act(() => {
+    window.dispatchEvent(new Event('dripl:canvas-modal-open'));
+  });
+  expect(useCanvasStore.getState().elementsById.get('card')).toMatchObject({ x: 0, y: 0 });
+  expect(result.current.interactionRef.current.dragging).toBe(false);
+  expect(props.unlockGestureElements).toHaveBeenCalled();
 });

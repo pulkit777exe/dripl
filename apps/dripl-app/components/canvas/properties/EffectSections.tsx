@@ -1,10 +1,6 @@
 'use client';
 
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  AlignVerticalJustifyCenter,
   ChevronDown,
   ChevronUp,
   ChevronsDown,
@@ -82,30 +78,6 @@ export function LayersSection() {
           disabled={disabled}
         >
           <ChevronsUp size={13} />
-        </ActionBtn>
-      </div>
-    </div>
-  );
-}
-
-export function AlignSection() {
-  const alignElements = useCanvasStore(s => s.alignElements);
-
-  return (
-    <div className="space-y-1.5">
-      <SectionLabel>Align</SectionLabel>
-      <div className="flex gap-1 flex-wrap">
-        <ActionBtn title="Align left" onClick={() => alignElements('left')}>
-          <AlignLeft size={13} />
-        </ActionBtn>
-        <ActionBtn title="Align center" onClick={() => alignElements('center')}>
-          <AlignCenter size={13} />
-        </ActionBtn>
-        <ActionBtn title="Align right" onClick={() => alignElements('right')}>
-          <AlignRight size={13} />
-        </ActionBtn>
-        <ActionBtn title="Align middle" onClick={() => alignElements('middle')}>
-          <AlignVerticalJustifyCenter size={13} />
         </ActionBtn>
       </div>
     </div>

@@ -5,7 +5,14 @@ import { useCanvasStore, type ActiveTool } from '@/lib/store';
 import { collectCascadeDeleteIds } from '@dripl/common/cascade-delete';
 import { getParentFrameId } from '@dripl/common/frame-membership';
 import { mutateElement } from '@dripl/element/mutateElement';
-import type { DriplElement } from '@dripl/common';
+import { updateArrowLabelPosition, updateBoundTextPosition } from '@/utils/textBindingUtils';
+import { canTransformElement } from '@/lib/store/selection';
+import {
+  MAX_SCENE_ELEMENTS,
+  type TextElement,
+  type LinearElement,
+  type DriplElement,
+} from '@dripl/common';
 import { findContainingFrame, isFullyContainedInFrame } from '@/lib/canvas/frame-membership';
 import { getDefaultFontFamily } from '@/utils/fontPreferences';
 
@@ -81,49 +88,79 @@ export function useCanvasActions({ elements }: UseCanvasActionsOptions) {
         return;
       }
 
-      const lines = text.split('\n');
-      const lineHeightFactor = 1.25;
-      const baseFontSize = input.existingElementId
-        ? (elements.find(el => el.id === input.existingElementId)?.fontSize ?? 20)
-        : 20;
-      const lineHeight = baseFontSize * lineHeightFactor;
-      const measuredWidth = Math.max(40, ...lines.map(line => line.length * (baseFontSize * 0.55)));
-      const measuredHeight = Math.max(lineHeight, lines.length * lineHeight);
-
-      if (input.existingElementId) {
-        const existingElement = elements.find(el => el.id === input.existingElementId);
-        store.updateElement(input.existingElementId, {
-          text,
-          width: measuredWidth,
-          height: measuredHeight,
-          fontSize: existingElement?.fontSize ?? 20,
-          fontFamily: existingElement?.fontFamily ?? getDefaultFontFamily(),
-        } as Partial<DriplElement>);
+      const candidate = input.existingElementId
+        ? store.elementsById.get(input.existingElementId)
+        : undefined;
+      const existing = candidate?.type === 'text' ? candidate : undefined;
+      if (
+        input.existingElementId &&
+        (!existing ||
+          existing.type !== 'text' ||
+          !canTransformElement(existing, store.elementLocks, store.userId))
+      ) {
         store.setTextInput(null);
-        if (store.activeTool === 'text') {
-          if (!store.toolLocked) store.setActiveTool('select');
-        }
         return;
       }
-
-      const textElement: DriplElement = {
-        id: input.id,
+      const ownerId = input.containerId ?? existing?.containerId ?? existing?.boundElementId;
+      const owner = ownerId ? store.elementsById.get(ownerId) : undefined;
+      if (ownerId && (!owner || !canTransformElement(owner, store.elementLocks, store.userId))) {
+        store.setTextInput(null);
+        return;
+      }
+      if (!existing && store.elements.length >= MAX_SCENE_ELEMENTS) {
+        store.setTextInput(null);
+        return;
+      }
+      const fontSize = existing?.fontSize ?? 20;
+      const fontFamily = existing?.fontFamily ?? getDefaultFontFamily();
+      const lines = text.split('\n');
+      const context = document.createElement('canvas').getContext('2d');
+      if (context) context.font = `${fontSize}px ${fontFamily}`;
+      const width = Math.max(
+        40,
+        ...lines.map(line => context?.measureText(line).width ?? line.length * (fontSize * 0.55))
+      );
+      let label: TextElement = {
+        id: existing?.id ?? input.id,
         type: 'text',
         x: input.x,
         y: input.y,
-        width: measuredWidth,
-        height: measuredHeight,
-        strokeColor: store.currentStrokeColor,
+        strokeColor: owner?.strokeColor ?? store.currentStrokeColor,
         backgroundColor: 'transparent',
         strokeWidth: 1,
         opacity: 1,
+        ...existing,
         text,
-        fontSize: baseFontSize,
-        fontFamily: getDefaultFontFamily(),
+        originalText: text,
+        fontSize,
+        fontFamily,
+        width,
+        height: lines.length * fontSize * 1.25,
       };
-
-      const frame = findContainingFrame(store.elements, textElement);
-      store.addElement(frame ? { ...textElement, frameId: frame.id } : textElement);
+      if (owner) {
+        label = { ...label, containerId: owner.id, frameId: owner.frameId, textAlign: 'center' };
+        label =
+          owner.type === 'arrow' || owner.type === 'line'
+            ? updateArrowLabelPosition(owner as LinearElement, label)
+            : updateBoundTextPosition(owner, label);
+        if (existing) {
+          store.updateElement(existing.id, label);
+        } else {
+          const updatedOwner = mutateElement(owner, {
+            ...(owner.type === 'arrow' ? { labelId: label.id } : {}),
+            boundElements: [...(owner.boundElements ?? []), { id: label.id, type: 'text' }],
+          });
+          store.setElements([
+            ...store.elements.map(element => (element.id === owner.id ? updatedOwner : element)),
+            label,
+          ]);
+        }
+      } else if (existing) {
+        store.updateElement(existing.id, label);
+      } else {
+        const frame = findContainingFrame(store.elements, label);
+        store.addElement(frame ? { ...label, frameId: frame.id } : label);
+      }
       store.setTextInput(null);
       if (store.activeTool === 'text') {
         if (!store.toolLocked) store.setActiveTool('select');

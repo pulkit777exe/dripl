@@ -31,7 +31,10 @@ export function readShapeLibrary(storage: Storage, prefix: string): SavedShapeSe
       )
         continue;
       const parsed = CanvasContentSchema.safeParse(record.elements);
-      if (parsed.success) {
+      if (
+        parsed.success &&
+        new Set(parsed.data.map(element => element.id)).size === parsed.data.length
+      ) {
         entries.push({
           id: key.slice(prefix.length),
           name: record.name,

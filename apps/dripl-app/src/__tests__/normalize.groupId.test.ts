@@ -18,8 +18,11 @@ describe('normalizeImportedElement — group membership', () => {
     expect(element!.groupId).not.toBe('legacy');
   });
 
-  it('falls back to the first legacy groupIds entry when groupId is absent', () => {
-    expect(imported({ groupIds: ['g1', 'g2'] })!.groupId).toBe('g1');
+  it('preserves nested legacy groupIds with the outermost groupId', () => {
+    expect(imported({ groupIds: ['g1', 'g2'] })).toMatchObject({
+      groupId: 'g2',
+      groupIds: ['g1', 'g2'],
+    });
   });
 
   it('falls back to the legacy array when groupId is not a string', () => {

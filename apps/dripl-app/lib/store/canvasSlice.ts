@@ -18,7 +18,6 @@ import {
   getSelectionBounds as selectionBounds,
 } from './selection';
 
-
 export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSlice> = (
   set,
   get,
@@ -35,6 +34,12 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
   panX: 0,
   panY: 0,
   gridEnabled: false,
+  wheelZoom: false,
+  objectSnap: false,
+  penMode: false,
+  setPenMode: penMode => set({ penMode }),
+  setWheelZoom: wheelZoom => set({ wheelZoom }),
+  setObjectSnap: objectSnap => set({ objectSnap }),
   gridSize: 20,
   canvasBackground: null,
   marqueeSelectionMode: 'intersecting',
@@ -117,7 +122,10 @@ export const createCanvasSlice: StateCreator<CanvasStoreState, [], [], CanvasSli
         : []
     );
     const scene = state.elements.map(element => {
-      if (!targetIds.has(element.id) || element.boundElements?.some(ref => ref.id === committed.id)) {
+      if (
+        !targetIds.has(element.id) ||
+        element.boundElements?.some(ref => ref.id === committed.id)
+      ) {
         return element;
       }
       return mutateElement(element, {

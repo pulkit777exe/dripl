@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useCanvasStore } from '@/lib/store';
+import { createCopies } from '@/lib/canvas/insert-copies';
+import { CanvasContentSchema } from '@dripl/common';
 import type { DriplElement } from '@dripl/common';
 
 function element(id: string, x: number, width = 100): DriplElement {
@@ -32,6 +34,41 @@ describe('canvas arrangement actions', () => {
       spatialChangedIds: [],
       spatialChangedIdsVersion: 0,
     });
+  });
+
+  it('preserves inner groups when grouping and ungrouping an outer group', () => {
+    const store = useCanvasStore.getState();
+    store.setElements([element('a', 0), element('b', 200), element('c', 400)], {
+      skipHistory: true,
+    });
+    store.groupElements(['a', 'b']);
+    const inner = useCanvasStore.getState().elementsById.get('a')!.groupId;
+    store.groupElements(['a', 'c']);
+    const nested = useCanvasStore.getState();
+    const outer = nested.elementsById.get('a')!.groupId;
+    expect(outer).not.toBe(inner);
+    expect(nested.elementsById.get('b')!.groupIds).toEqual([inner, outer]);
+    expect(nested.elementsById.get('c')!.groupIds).toEqual([outer]);
+    store.ungroupElements(['a']);
+    expect(useCanvasStore.getState().elementsById.get('b')!.groupId).toBe(inner);
+    expect(useCanvasStore.getState().elementsById.get('c')!.groupId).toBeUndefined();
+    store.undo();
+    expect(useCanvasStore.getState().elementsById.get('b')!.groupIds).toEqual([inner, outer]);
+  });
+
+  it('remaps nested ancestry on duplication and round trips through the scene schema', () => {
+    const originals = [
+      { ...element('a', 0), groupId: 'outer', groupIds: ['inner', 'outer'] },
+      { ...element('b', 100), groupId: 'outer', groupIds: ['inner', 'outer'] },
+      { ...element('c', 200), groupId: 'outer', groupIds: ['outer'] },
+    ];
+    const copies = createCopies(originals, 50, 0);
+    expect(copies[0]!.groupIds).toEqual(copies[1]!.groupIds);
+    expect(copies[2]!.groupIds).toEqual([copies[0]!.groupId]);
+    expect(copies[0]!.groupIds).not.toContain('inner');
+    expect(copies[0]!.groupId).not.toBe('outer');
+    const restored = CanvasContentSchema.parse(JSON.parse(JSON.stringify(copies)));
+    expect(restored.map(item => item.groupIds)).toEqual(copies.map(item => item.groupIds));
   });
 
   it('batches transient updates into one array and spatial revision', () => {
@@ -134,5 +171,31 @@ describe('canvas arrangement actions', () => {
       .elements.map(item => item.x)
       .sort((a, b) => a - b);
     expect(positions).toEqual([0, 150, 300]);
+  });
+
+  it('aligns a grouped selection as a unit and excludes a peer-locked group', () => {
+    const store = useCanvasStore.getState();
+    store.setElements(
+      [
+        element('anchor', 0),
+        { ...element('g1', 200), groupId: 'group' },
+        { ...element('g2', 340), groupId: 'group' },
+        { ...element('l1', 500), groupId: 'locked-group' },
+        { ...element('l2', 640), groupId: 'locked-group' },
+      ],
+      { skipHistory: true }
+    );
+    useCanvasStore.setState({ elementLocks: new Map([['l2', 'peer']]), userId: 'local' });
+    store.setSelectedIds(new Set(['anchor', 'g1', 'l1']));
+    store.alignElements('left');
+    const byId = useCanvasStore.getState().elementsById;
+    expect(byId.get('g1')?.x).toBe(0);
+    expect(byId.get('g2')?.x).toBe(140);
+    expect(byId.get('l1')?.x).toBe(500);
+    expect(byId.get('l2')?.x).toBe(640);
+    expect(useCanvasStore.getState().past).toHaveLength(1);
+    store.undo();
+    expect(useCanvasStore.getState().elementsById.get('g1')?.x).toBe(200);
+    useCanvasStore.setState({ elementLocks: new Map(), userId: null });
   });
 });

@@ -221,7 +221,7 @@ describe('wheel pan and undo', () => {
     useCanvasStore.getState().pushHistory();
     const { zoom, panX, panY } = useCanvasStore.getState();
 
-    wheel(-100, 0, { clientX: 200, clientY: 150 });
+    wheel(-100, 0, { clientX: 200, clientY: 150, ctrlKey: true });
     flushFrames();
     const zoomed = useCanvasStore.getState();
     expect(zoomed.zoom).not.toBe(zoom);
@@ -258,7 +258,7 @@ describe('wheel pan and undo', () => {
     });
 
     for (let i = 0; i < 12; i++) {
-      wheel(i % 2 === 0 ? -40 : 25, 0, { clientX: anchorX, clientY: anchorY });
+      wheel(i % 2 === 0 ? -40 : 25, 0, { clientX: anchorX, clientY: anchorY, ctrlKey: true });
       flushFrames();
       const state = useCanvasStore.getState();
       const back = canvasToScreen(world.x, world.y, {
@@ -276,7 +276,7 @@ describe('wheel pan and undo', () => {
   it('always leaves the zoom inside the configured limits', () => {
     render(<Harness />);
     for (let i = 0; i < 40; i++) {
-      wheel(i % 3 === 0 ? -500 : 500, 0, { clientX: 100, clientY: 100 });
+      wheel(i % 3 === 0 ? -500 : 500, 0, { clientX: 100, clientY: 100, ctrlKey: true });
       flushFrames();
       const { zoom } = useCanvasStore.getState();
       expect(zoom).toBeGreaterThanOrEqual(DEFAULT_ZOOM_SETTINGS.minZoom);

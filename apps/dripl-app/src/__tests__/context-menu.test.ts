@@ -35,7 +35,7 @@ describe('useContextMenu', () => {
     expect(result.current.contextMenuState).toEqual({ x: 100, y: 100, elementId: 'a' });
   });
 
-  it('dismisses on empty space and in read-only mode', () => {
+  it('opens the canvas menu on empty space and dismisses in read-only mode', () => {
     const { result, rerender } = renderHook(
       ({ readOnly }: { readOnly: boolean }) =>
         useContextMenu({
@@ -51,7 +51,7 @@ describe('useContextMenu', () => {
     act(() => {
       result.current.openContextMenu(contextMenuEvent(50, 50));
     });
-    expect(result.current.contextMenuState).toBeNull();
+    expect(result.current.contextMenuState).toEqual({ x: 40, y: 30, elementId: null });
 
     rerender({ readOnly: true });
     expect(result.current.contextMenuState).toBeNull();

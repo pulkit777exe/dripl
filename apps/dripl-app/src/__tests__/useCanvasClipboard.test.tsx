@@ -306,6 +306,36 @@ describe('useCanvasClipboard.pasteFromClipboard', () => {
     });
   });
 
+  it('offers chart conversion without mutating until confirmed and undoes insertion once', async () => {
+    seed();
+    stubRead([
+      {
+        types: ['text/plain'],
+        getType: async () =>
+          ({ text: async () => 'Month\tSales\nJan\t10\nFeb\t20' }) as unknown as Blob,
+      },
+    ]);
+    const { result } = renderHook(() => useCanvasClipboard());
+    await act(async () => {
+      await result.current.pasteFromClipboard();
+    });
+    expect(result.current.pendingChart?.data.labels).toEqual(['Jan', 'Feb']);
+    expect(useCanvasStore.getState().elements).toHaveLength(0);
+    act(() => result.current.closeChart());
+    expect(useCanvasStore.getState().elements).toHaveLength(0);
+    await act(async () => {
+      await result.current.pasteFromClipboard();
+    });
+    act(() => result.current.insertChart('bar'));
+    expect(result.current.pendingChart).toBeNull();
+    expect(useCanvasStore.getState().elements.filter(el => el.type === 'rectangle')).toHaveLength(
+      2
+    );
+    expect(useCanvasStore.getState().past).toHaveLength(1);
+    act(() => useCanvasStore.getState().undo());
+    expect(useCanvasStore.getState().elements).toHaveLength(0);
+  });
+
   it('ignores an empty JSON array', async () => {
     seed();
     stubRead([

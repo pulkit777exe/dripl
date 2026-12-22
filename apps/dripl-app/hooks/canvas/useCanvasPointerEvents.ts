@@ -2,7 +2,8 @@ import { toast } from 'sonner';
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { useShallow } from 'zustand/shallow';
 import { useCanvasStore, type ActiveTool } from '@/lib/store';
-import type { DriplElement } from '@dripl/common';
+import { collectCopyElements, createCopies } from '@/lib/canvas/insert-copies';
+import { MAX_SCENE_ELEMENTS, type DriplElement } from '@dripl/common';
 import { uploadImageToServer, loadImage } from '@/utils/tools/image';
 import { v4 as uuidv4 } from 'uuid';
 import type { ToolType } from '@/hooks/useDrawingTools';
@@ -22,7 +23,10 @@ export type { InteractionState };
 interface CanvasPointerEventsProps {
   readOnly: boolean;
   containerRef?: React.RefObject<HTMLDivElement | null>;
-  getCanvasCoordinates: (e: React.PointerEvent | React.DragEvent) => { x: number; y: number };
+  getCanvasCoordinates: (e: React.MouseEvent | React.PointerEvent | React.DragEvent) => {
+    x: number;
+    y: number;
+  };
   snapPointToGrid: (point: { x: number; y: number }) => { x: number; y: number };
   broadcastCursor: (x: number, y: number) => void;
   addElement: (element: DriplElement) => void;
@@ -153,6 +157,30 @@ export function useCanvasPointerEvents({
       snapPointToGrid,
       store: {
         getSnapshot: useCanvasStore.getState,
+        duplicateForDrag: elements => {
+          const state = useCanvasStore.getState();
+          if (state.readOnly) return null;
+          const sources = collectCopyElements(
+            state.elements,
+            new Set(elements.map(element => element.id))
+          );
+          if (
+            sources.some(
+              element =>
+                element.locked ||
+                (state.elementLocks.has(element.id) &&
+                  state.elementLocks.get(element.id) !== state.userId)
+            )
+          )
+            return null;
+          if (sources.length > MAX_SCENE_ELEMENTS - state.elements.length) {
+            toast.error('Duplicating this selection would exceed the canvas element limit.');
+            return null;
+          }
+          const copies = createCopies(sources, 0, 0);
+          const finish = state.beginGestureHistory(() => state.addElements(copies));
+          return { copies, finish };
+        },
         setSelectedIds,
         clearSelection,
         setIsDragging,
@@ -168,19 +196,14 @@ export function useCanvasPointerEvents({
         setViewport,
         setActiveTool,
         setEditingElementId,
-        expandSelectionWithGroups: expandSelectionWithGroups as CanvasInteractionControllerDeps['store']['expandSelectionWithGroups'],
-        getSelectionBounds: getSelectionBounds as CanvasInteractionControllerDeps['store']['getSelectionBounds'],
+        expandSelectionWithGroups:
+          expandSelectionWithGroups as CanvasInteractionControllerDeps['store']['expandSelectionWithGroups'],
+        getSelectionBounds:
+          getSelectionBounds as CanvasInteractionControllerDeps['store']['getSelectionBounds'],
         collectCascadeDeleteIds,
         deleteElements,
         pushHistory,
-        pushGestureHistory: () => {
-          const { past, future } = useCanvasStore.getState();
-          pushHistory();
-          const checkpoint = useCanvasStore.getState().past;
-          return () => {
-            if (useCanvasStore.getState().past === checkpoint) useCanvasStore.setState({ past, future });
-          };
-        },
+        pushGestureHistory: () => useCanvasStore.getState().beginGestureHistory(pushHistory),
         restoreErased: originals => {
           const state = useCanvasStore.getState();
           if (state.readOnly || originals.size === 0) return;
@@ -206,11 +229,12 @@ export function useCanvasPointerEvents({
       },
       env: {
         now: () => Date.now(),
-        reportImageError: () => toast.error('Could not add the image. Try again or choose another file.'),
-        requestFrame: (cb) => requestAnimationFrame(cb),
-        cancelFrame: (id) => cancelAnimationFrame(id),
+        reportImageError: () =>
+          toast.error('Could not add the image. Try again or choose another file.'),
+        requestFrame: cb => requestAnimationFrame(cb),
+        cancelFrame: id => cancelAnimationFrame(id),
         hasAnimationFrame: () => typeof requestAnimationFrame !== 'undefined',
-        dispatchEvent: (event) => window.dispatchEvent(event),
+        dispatchEvent: event => window.dispatchEvent(event),
       },
       hitTest: { getElementAtPosition, getElementsAtPosition, spatialIndex },
       addElement,
@@ -276,13 +300,18 @@ export function useCanvasPointerEvents({
   useEffect(() => {
     const controller = controllerRef.current;
     controller?.resume();
+    const cancelGesture = () => controller?.cancelActiveGesture();
+    window.addEventListener('dripl:canvas-modal-open', cancelGesture);
+    window.addEventListener('blur', cancelGesture);
     return () => {
+      window.removeEventListener('dripl:canvas-modal-open', cancelGesture);
+      window.removeEventListener('blur', cancelGesture);
       controller?.dispose();
     };
   }, []);
 
   const viewState = useSyncExternalStore(
-    (listener) => controllerRef.current!.subscribeViewState(listener),
+    listener => controllerRef.current!.subscribeViewState(listener),
     () => controllerRef.current!.getViewState(),
     () => controllerRef.current!.getViewState()
   );
@@ -291,10 +320,13 @@ export function useCanvasPointerEvents({
     interactionRef: controllerRef.current.interactionRef,
     lastToolBeforeSpaceRef: controllerRef.current.lastToolBeforeSpaceRef,
     eraserHitIdsRef: controllerRef.current.eraserHitIdsRef,
+    snapGuides: viewState.snapGuides,
+    eraserCandidates: viewState.eraserCandidates,
     hoveredBindingId: viewState.hoveredBindingId,
     startPointBindingId: viewState.startPointBindingId,
     handleDragOver: controllerRef.current.handlers.handleDragOver,
     handleDrop: controllerRef.current.handlers.handleDrop,
+    handleDoubleClick: controllerRef.current.handleDoubleClick,
     handlePointerDown: controllerRef.current.handlers.handlePointerDown,
     handlePointerMove: controllerRef.current.handlers.handlePointerMove,
     handlePointerUp: controllerRef.current.handlers.handlePointerUp,

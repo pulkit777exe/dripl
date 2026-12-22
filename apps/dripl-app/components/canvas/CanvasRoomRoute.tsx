@@ -28,7 +28,7 @@ export function CanvasRoomRoute({ roomId }: { roomId: string }) {
 
   return (
     <div
-      className={`w-screen h-dvh relative overflow-hidden ${
+      className={`w-screen h-dvh relative overflow-clip ${
         effectiveTheme === 'dark' ? 'bg-[#1A1714]' : 'bg-[#F5F0E8]'
       }`}
     >

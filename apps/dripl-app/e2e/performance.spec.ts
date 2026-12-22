@@ -331,7 +331,9 @@ async function zoomToFit(page: Page, centerX: number, centerY: number): Promise<
     Math.log(DEFAULT_ZOOM_SETTINGS.minZoom) / Math.log(wheelZoomFactor(wheelDelta))
   );
   for (let step = 0; step < steps; step += 1) {
+    await page.keyboard.down('Control');
     await page.mouse.wheel(0, wheelDelta);
+    await page.keyboard.up('Control');
     await page.waitForTimeout(40);
   }
   await page.waitForTimeout(250);

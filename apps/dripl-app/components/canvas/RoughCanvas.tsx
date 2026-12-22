@@ -1,11 +1,13 @@
 'use client';
 
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/shallow';
 import { selectEraserCursorPosition, useCanvasStore } from '@/lib/store';
 import { getOrCreateCollaboratorName } from '@/utils/username';
 import { useAuth } from '@/app/context/AuthContext';
+import { CanvasSearch } from './CanvasSearch';
 import { CanvasLayerUI } from './CanvasLayerUI';
+import { PasteChartModal } from './PasteChartModal';
 import { Viewport } from '@/utils/canvas-coordinates';
 import { useDrawingTools } from '@/hooks/useDrawingTools';
 import { perfMark, perfMeasure } from '@/utils/performance';
@@ -22,6 +24,7 @@ import { useCanvasCoordinates } from '@/hooks/canvas/useCanvasCoordinates';
 import { useCanvasActions } from '@/hooks/canvas/useCanvasActions';
 import { useContextMenu } from '@/hooks/canvas/useContextMenu';
 import { useStyleTransfer } from '@/hooks/canvas/useStyleTransfer';
+import { elementIdFromPageUrl } from '@/lib/canvas/link';
 import { resolveCanvasBackground } from '@/lib/canvas/background';
 
 interface CanvasProps {
@@ -127,6 +130,27 @@ export default function RoughCanvas({
   );
 
   const { fitAllToScreen, fitElementsToScreen } = useCanvasViewport(containerRef);
+  const handledDeepLink = useRef<string | null>(null);
+  const [deepLinkId, setDeepLinkId] = useState<string | null>(null);
+  useEffect(() => {
+    const read = () => {
+      handledDeepLink.current = null;
+      setDeepLinkId(elementIdFromPageUrl(window.location.href));
+    };
+    read();
+    window.addEventListener('popstate', read);
+    return () => window.removeEventListener('popstate', read);
+  }, [roomSlug]);
+  useEffect(() => {
+    if (!containerReady || !deepLinkId || handledDeepLink.current === deepLinkId) return;
+    const target = elements.find(element => element.id === deepLinkId && !element.isDeleted);
+    if (!target) return;
+    handledDeepLink.current = deepLinkId;
+    const store = useCanvasStore.getState();
+    store.setSelectedIds(new Set([target.id]));
+    store.setActiveTool('select');
+    fitElementsToScreen([target.id]);
+  }, [containerReady, elements, deepLinkId, fitElementsToScreen]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -135,12 +159,33 @@ export default function RoughCanvas({
         fitElementsToScreen(customEvent.detail.elementIds);
       }
     };
+    const navigate = (event: Event) => {
+      const id = (event as CustomEvent<{ id: string }>).detail?.id;
+      if (!id) return;
+      const store = useCanvasStore.getState();
+      const target = store.elementsById.get(id);
+      if (!target || target.isDeleted) return;
+      store.setSelectedIds(new Set([id]));
+      store.setActiveTool('select');
+      fitElementsToScreen([id]);
+    };
     window.addEventListener('dripl:fit-elements', handler);
-    return () => window.removeEventListener('dripl:fit-elements', handler);
+    window.addEventListener('dripl:navigate-element', navigate);
+    return () => {
+      window.removeEventListener('dripl:fit-elements', handler);
+      window.removeEventListener('dripl:navigate-element', navigate);
+    };
   }, [fitElementsToScreen]);
 
-  const { duplicateSelection, copySelectedToClipboard, pasteFromClipboard, findOnCanvas } =
-    useCanvasClipboard();
+  const {
+    duplicateSelection,
+    copySelectedToClipboard,
+    pasteFromClipboard,
+    findOnCanvas,
+    pendingChart,
+    closeChart,
+    insertChart,
+  } = useCanvasClipboard();
 
   const { spatialIndex, visibleElements } = useSpatialIndex(elements, viewport);
 
@@ -169,6 +214,9 @@ export default function RoughCanvas({
     startPointBindingId,
     handleDragOver,
     handleDrop: hookHandleDrop,
+    snapGuides,
+    eraserCandidates,
+    handleDoubleClick,
     handlePointerDown,
     handlePointerMove,
     handlePointerUp,
@@ -205,13 +253,14 @@ export default function RoughCanvas({
   const handleResizeStart = interactionController.beginResize;
   const handleRotateStart = interactionController.beginRotate;
 
-  const { contextMenuState, setContextMenuState, openContextMenu } = useContextMenu({
-    readOnly,
-    viewport,
-    getElementAtPosition,
-    selectedIds,
-    setSelectedIds,
-  });
+  const { contextMenuState, setContextMenuState, openContextMenu, openContextMenuAt } =
+    useContextMenu({
+      readOnly,
+      viewport,
+      getElementAtPosition,
+      selectedIds,
+      setSelectedIds,
+    });
 
   useCanvasKeyboard({
     interactionRef,
@@ -257,7 +306,11 @@ export default function RoughCanvas({
   }, [activeTool, isPanning]);
   const primarySelectedElement = useMemo(
     () =>
-      selectedIds.size > 0 ? (elements.find(element => selectedIds.has(element.id)) ?? null) : null,
+      selectedIds.size > 0
+        ? (elements.find(element => element.type === 'frame' && selectedIds.has(element.id)) ??
+          elements.find(element => selectedIds.has(element.id)) ??
+          null)
+        : null,
     [elements, selectedIds]
   );
 
@@ -271,71 +324,91 @@ export default function RoughCanvas({
   };
 
   return (
-    <CanvasLayerUI
-      scene={{ elements, visibleElements, selectedIds, draftElement, eraserPath }}
-      view={{
-        viewport,
-        theme,
-        backgroundColor: canvasBackground
-          ? resolveCanvasBackground(canvasBackground, theme)
-          : 'var(--color-canvas-bg)',
-        gridEnabled,
-        gridSize,
-        shouldCacheIgnoreZoom,
-        canvasCursor,
-        activeTool,
-      }}
-      interaction={{
-        isDrawing,
-        isDragging,
-        isResizing,
-        marqueeSelection,
-        cursorPosition,
-        hoveredBindingId,
-        startPointBindingId,
-        textInput,
-      }}
-      collaboration={{
-        roomSlug,
-        isLocalCanvas,
-        collaborators: collaboratorCursors,
-        elementLocks,
-        userId,
-        userName,
-        isConnected,
-        connectionMessage,
-        readOnly,
-      }}
-      ui={{
-        containerRef: containerRef as React.RefObject<HTMLDivElement>,
-        containerReady,
-        contextMenuState,
-        primarySelectedElement,
-      }}
-      handlers={{
-        setContainerRef,
-        onDragOver: handleDragOver,
-        onDrop: hookHandleDrop,
-        onContextMenu: openContextMenu,
-        onPointerDown: handlePointerDown,
-        onPointerMove: handlePointerMove,
-        onPointerUp: handlePointerUp,
-        onPointerCancel: handlePointerCancel,
-        onResizeStart: handleResizeStart,
-        onRotateStart: handleRotateStart,
-        onTextSubmit: handleTextSubmit,
-        onNameSubmit: handleNameSubmit,
-        onUpdateElement: element => updateElement(element.id, element),
-        onDuplicate: duplicateSelection,
-        onDelete: deleteSelection,
-        onBringToFront: () => bringToFront(Array.from(useCanvasStore.getState().selectedIds)),
-        onSendToBack: () => sendToBack(Array.from(useCanvasStore.getState().selectedIds)),
-        onCopy: () => void copySelectedToClipboard(),
-        onPaste: () => void pasteFromClipboard(),
-        onCopyStyle: copyElementStyle,
-        onPasteStyle: pasteElementStyle,
-        onCloseContextMenu: () => setContextMenuState(null),
-      }}
-    />
+    <>
+      <CanvasLayerUI
+        scene={{ elements, visibleElements, selectedIds, draftElement, eraserPath }}
+        view={{
+          viewport,
+          theme,
+          backgroundColor: canvasBackground
+            ? resolveCanvasBackground(canvasBackground, theme)
+            : 'var(--color-canvas-bg)',
+          gridEnabled,
+          gridSize,
+          shouldCacheIgnoreZoom,
+          canvasCursor,
+          activeTool,
+        }}
+        interaction={{
+          isDrawing,
+          isDragging,
+          isResizing,
+          marqueeSelection,
+          cursorPosition,
+          snapGuides,
+          eraserCandidates,
+          hoveredBindingId,
+          startPointBindingId,
+          textInput,
+        }}
+        collaboration={{
+          roomSlug,
+          isLocalCanvas,
+          collaborators: collaboratorCursors,
+          elementLocks,
+          userId,
+          userName,
+          isConnected,
+          connectionMessage,
+          readOnly,
+        }}
+        ui={{
+          containerRef: containerRef as React.RefObject<HTMLDivElement>,
+          containerReady,
+          contextMenuState,
+          primarySelectedElement,
+        }}
+        handlers={{
+          setContainerRef,
+          onDragOver: handleDragOver,
+          onDrop: hookHandleDrop,
+          onContextMenu: openContextMenu,
+          onLongPress: (x, y) => {
+            const rect = containerRef.current?.getBoundingClientRect();
+            if (!rect) return;
+            cancelActiveGesture();
+            openContextMenuAt(x, y, rect);
+          },
+          onDoubleClick: handleDoubleClick,
+          onPointerDown: handlePointerDown,
+          onPointerMove: handlePointerMove,
+          onPointerUp: handlePointerUp,
+          onPointerCancel: handlePointerCancel,
+          onResizeStart: handleResizeStart,
+          onRotateStart: handleRotateStart,
+          onTextSubmit: handleTextSubmit,
+          onNameSubmit: handleNameSubmit,
+          onUpdateElement: element => updateElement(element.id, element),
+          onDuplicate: duplicateSelection,
+          onDelete: deleteSelection,
+          onBringToFront: () => bringToFront(Array.from(useCanvasStore.getState().selectedIds)),
+          onSendToBack: () => sendToBack(Array.from(useCanvasStore.getState().selectedIds)),
+          onCopy: () => void copySelectedToClipboard(),
+          onPaste: () =>
+            void pasteFromClipboard(
+              contextMenuState
+                ? { x: (contextMenuState.x - panX) / zoom, y: (contextMenuState.y - panY) / zoom }
+                : undefined
+            ),
+          onCopyStyle: copyElementStyle,
+          onPasteStyle: pasteElementStyle,
+          onCloseContextMenu: () => setContextMenuState(null),
+        }}
+      />
+      <CanvasSearch fitElements={fitElementsToScreen} />
+      {pendingChart && !readOnly && (
+        <PasteChartModal data={pendingChart.data} onClose={closeChart} onInsert={insertChart} />
+      )}
+    </>
   );
 }

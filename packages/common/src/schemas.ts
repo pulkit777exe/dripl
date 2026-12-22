@@ -52,6 +52,38 @@ export const ElementTypeSchema = z.enum([
   'embed',
 ]);
 
+export const ChartDefinitionSchema = z
+  .object({
+    data: z.object({
+      labels: z.array(z.string().min(1).max(60)).min(1).max(40),
+      series: z
+        .array(
+          z.object({
+            name: z.string().min(1).max(60),
+            values: z.array(z.number().finite().min(-1e12).max(1e12)).min(1).max(40),
+          })
+        )
+        .min(1)
+        .max(4),
+    }),
+    kind: z.enum(['bar', 'line', 'radar']),
+    options: z.object({
+      title: z.string().max(80).optional(),
+      showValues: z.boolean().optional(),
+      palette: z.number().int().min(0).max(3).optional(),
+    }),
+    partCount: z.number().int().min(1).max(1000),
+  })
+  .refine(
+    chart => chart.data.series.every(series => series.values.length === chart.data.labels.length),
+    'Chart values must match categories'
+  )
+  .refine(
+    chart =>
+      chart.kind !== 'radar' || (chart.data.labels.length >= 3 && chart.data.labels.length <= 12),
+    'Radar charts require 3–12 categories'
+  );
+
 export const BaseElementSchema = z.object({
   id: z.string().min(1).max(100),
   type: ElementTypeSchema,
@@ -79,6 +111,13 @@ export const BaseElementSchema = z.object({
     .optional(),
   seed: z.number().optional(),
   groupId: z.string().max(100).optional(),
+  groupIds: z
+    .array(z.string().min(1).max(100))
+    .max(32)
+    .refine(ids => new Set(ids).size === ids.length)
+    .optional(),
+  chartPart: z.number().int().min(0).max(999).optional(),
+  chart: ChartDefinitionSchema.optional(),
   frameId: z.string().min(1).max(100).optional(),
   zIndex: z.number().int().optional(),
   fractionalIndex: z.string().min(1).max(256).optional(),
@@ -167,6 +206,15 @@ export const ImageElementSchema = BaseElementSchema.extend({
   type: z.literal('image'),
   dataUrl: ImageSourceSchema.optional(),
   src: ImageSourceSchema.optional(),
+  crop: z
+    .object({
+      x: z.number().finite().min(0).max(1),
+      y: z.number().finite().min(0).max(1),
+      width: z.number().finite().positive().max(1),
+      height: z.number().finite().positive().max(1),
+    })
+    .refine(crop => crop.x + crop.width <= 1.000001 && crop.y + crop.height <= 1.000001)
+    .optional(),
   naturalWidth: z.number().finite().positive().optional(),
   naturalHeight: z.number().finite().positive().optional(),
 });
