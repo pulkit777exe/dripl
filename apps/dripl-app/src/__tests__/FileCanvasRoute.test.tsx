@@ -465,6 +465,35 @@ describe('FileCanvasRoute conflict handling', () => {
     expect(screen.queryByText(/changed elsewhere/)).toBeNull();
   });
 
+  it('accepts a 409 when the server already holds exactly the attempted save', async () => {
+    let attempted: { content: unknown } | null = null;
+    updateFile.mockImplementationOnce(async (_id: string, body: { content: unknown }) => {
+      attempted = body;
+      throw Object.assign(new Error('conflict'), { status: 409 });
+    });
+    getFile.mockImplementation(async () => ({
+      file: { updatedAt: '2026-01-04T00:00:00.000Z', content: attempted!.content },
+    }));
+
+    await renderRoute();
+    act(() => {
+      useCanvasStore.setState({ elements: [element('a')] } as never);
+    });
+    await flushSave();
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(updateFile).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/changed elsewhere/)).toBeNull();
+
+    act(() => {
+      useCanvasStore.setState({ elements: [element('a'), element('b')] } as never);
+    });
+    await flushSave();
+    expect(updateFile).toHaveBeenCalledTimes(2);
+  });
+
   it('compares the original stored content even when the editor assigned missing indexes', async () => {
     const elements = [element('legacy')];
     const appState = { zoom: 2, panX: 5, panY: -4 };

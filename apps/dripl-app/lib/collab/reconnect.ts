@@ -1,4 +1,6 @@
-export const MAX_RECONNECT_ATTEMPTS = 5;
+// Eight attempts span about two minutes with the 30 s cap below, which covers
+// a Render Free cold start (~1 min) without retrying forever.
+export const MAX_RECONNECT_ATTEMPTS = 8;
 export const RECONNECT_BASE_MS = 1_000;
 export const RECONNECT_MAX_MS = 30_000;
 
