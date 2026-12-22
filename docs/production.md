@@ -64,6 +64,31 @@ interpolation only) and run against disposable PostgreSQL 16
 | `render.yaml` health checks                                        | Point at `/live` (no I/O), not `/health` (DB-backed 503) — a DB blip must not restart processes                                                                                                                                                                                                                                                                                                                                                                           |
 | Root `pnpm db:migrate`                                             | Now runs via `@dripl/db` so Prisma finds its config (previously failed config discovery from root). CI deploys with `migrate deploy`; `migrate dev` remains dev-only                                                                                                                                                                                                                                                                                                      |
 
+## Image storage: durability and recovery
+
+In production the HTTP server now refuses to start with local filesystem
+image storage unless `ALLOW_FILESYSTEM_IMAGE_STORAGE=true`. Set
+`IMAGE_S3_*` (or `IMAGE_FIREBASE_*`) on Render instead, or the deploy fails
+loudly at boot rather than losing uploads on the next spin-down.
+
+Recovering images that predate object storage:
+
+1. Do not let the instance restart or spin down. On Render Free there is no
+   shell, but a running instance still serves every stored image at
+   `GET /api/images/<id>`, and the ids are the `Image.id` rows in Postgres and
+   the image URLs saved in canvas content. Download them while it is up.
+2. If the files exist somewhere you can reach (a local Docker `image_data`
+   volume, a self-hosted disk), migrate them directly:
+   `pnpm exec tsx scripts/migrate-images-to-object-store.ts --source <dir>`
+   is a dry run; add `--apply` to copy. Each copy is verified by reading it
+   back, and the script never deletes the source.
+3. Configure the object store first, then deploy. If the new production
+   instance fails the storage check, Render keeps the old instance serving;
+   images on that old instance survive only until it is replaced.
+
+An image whose instance has already restarted, redeployed or spun down is
+gone; no code in this repository can recover it.
+
 ## Provider requirements
 
 Redis (`UPSTASH_*`) enables shared rate limiting, tickets, and room ownership.

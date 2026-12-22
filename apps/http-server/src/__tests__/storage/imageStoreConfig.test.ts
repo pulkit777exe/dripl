@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   DEFAULT_S3_REGION,
   DEFAULT_S3_REQUEST_TIMEOUT_MS,
+  assertDurableImageStorage,
   createImageStore,
   describeImageStoreConfig,
   getImageStore,
@@ -78,6 +79,34 @@ describe('resolveImageStoreConfig — the default path', () => {
     });
 
     expect(config.kind).toBe('filesystem');
+  });
+});
+
+describe('assertDurableImageStorage — production must not use an ephemeral disk', () => {
+  it('refuses filesystem storage in production', () => {
+    expectNotConfigured(
+      () => assertDurableImageStorage({ NODE_ENV: 'production' }),
+      'IMAGE_S3_BUCKET'
+    );
+  });
+
+  it('allows filesystem storage in production only with the explicit volume opt-in', () => {
+    expect(() =>
+      assertDurableImageStorage({
+        NODE_ENV: 'production',
+        ALLOW_FILESYSTEM_IMAGE_STORAGE: 'true',
+      })
+    ).not.toThrow();
+  });
+
+  it('allows object storage in production', () => {
+    expect(() => assertDurableImageStorage({ NODE_ENV: 'production', ...FULL_S3_ENV })).not.toThrow();
+  });
+
+  it('leaves development and test unchanged', () => {
+    expect(() => assertDurableImageStorage({})).not.toThrow();
+    expect(() => assertDurableImageStorage({ NODE_ENV: 'development' })).not.toThrow();
+    expect(() => assertDurableImageStorage({ NODE_ENV: 'test' })).not.toThrow();
   });
 });
 

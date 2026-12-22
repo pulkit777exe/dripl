@@ -51,6 +51,9 @@ services:
       # to bounded process-local limiters when these are absent.
       UPSTASH_REDIS_REST_URL: ${UPSTASH_REDIS_REST_URL:-}
       UPSTASH_REDIS_REST_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:-}
+      # This stack gives the image directory a real named volume, so local
+      # filesystem storage is durable here. On Render it is not.
+      ALLOW_FILESYSTEM_IMAGE_STORAGE: 'true'
     volumes:
       - image_data:/app/apps/http-server/uploads/images
     depends_on:

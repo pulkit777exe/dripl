@@ -51,6 +51,30 @@ export type ImageStoreConfig =
 export const DEFAULT_IMAGE_STORAGE_DIR = join(process.cwd(), 'uploads', 'images');
 export const DEFAULT_S3_REGION = 'us-east-1';
 
+export const ALLOW_FILESYSTEM_IMAGE_STORAGE = 'ALLOW_FILESYSTEM_IMAGE_STORAGE';
+
+/**
+ * Refuses to boot a production server that would write images to an ephemeral
+ * filesystem. Render (and any container without a persistent volume) loses
+ * local files on restart, redeploy or spin-down, so the default in production
+ * must be external object storage. The opt-in exists for self-hosted
+ * deployments whose image directory really is on a persistent volume.
+ */
+export function assertDurableImageStorage(env: NodeJS.ProcessEnv = process.env): void {
+  if (env.NODE_ENV !== 'production') return;
+  if (resolveImageStoreConfig(env).kind !== 'filesystem') return;
+  const optedIn = ['1', 'true', 'yes', 'on'].includes(
+    trim(env[ALLOW_FILESYSTEM_IMAGE_STORAGE]).toLowerCase()
+  );
+  if (optedIn) return;
+  throw new ImageStoreError({
+    code: 'not_configured',
+    storeKind: 'filesystem',
+    message:
+      'Image storage is the local filesystem in production, which is ephemeral on Render: uploaded images are lost on restart, redeploy or spin-down. Set IMAGE_S3_BUCKET (or IMAGE_FIREBASE_BUCKET), or set ALLOW_FILESYSTEM_IMAGE_STORAGE=true only when the directory is on a persistent volume.',
+  });
+}
+
 export function resolveImageStoreConfig(env: NodeJS.ProcessEnv = process.env): ImageStoreConfig {
   const s3Bucket = trim(env.IMAGE_S3_BUCKET);
   const firebaseBucket = trim(env.IMAGE_FIREBASE_BUCKET);
