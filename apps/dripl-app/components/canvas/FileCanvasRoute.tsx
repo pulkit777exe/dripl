@@ -451,10 +451,6 @@ export function FileCanvasRoute({
   }, []);
 
   useEffect(() => {
-    void apiClient.getCsrfToken().catch(() => {});
-  }, []);
-
-  useEffect(() => {
     const onPageHide = () => flushPendingSave(true);
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') flushPendingSave(true);
