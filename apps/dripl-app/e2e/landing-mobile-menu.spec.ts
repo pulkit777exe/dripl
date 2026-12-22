@@ -49,6 +49,7 @@ test.describe('landing navbar — mobile', () => {
       'false'
     );
     await expect(panel).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Open menu' })).toBeFocused();
   });
 
   test('closes the panel after choosing a link', async ({ page }) => {
@@ -61,4 +62,19 @@ test.describe('landing navbar — mobile', () => {
     await panel.getByRole('link', { name: 'Features' }).click();
     await expect(panel).toBeHidden();
   });
+});
+
+test('switches themes without introducing horizontal overflow', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveClass(/light/);
+  const action = page.getByRole('link', { name: 'Start for free', exact: true });
+  await expect(action).toHaveCSS('background-color', 'rgb(185, 59, 37)');
+  await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(28, 26, 23)');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.reload();
+  await expect(page.locator('html')).toHaveClass(/dark/);
 });

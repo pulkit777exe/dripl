@@ -17,12 +17,12 @@ function tokens(classList: string): string[] {
 }
 
 const VARIANT_MARKERS: Record<Variant, string[]> = {
-  default: ['bg-primary', 'text-primary-foreground', 'hover:bg-primary/90'],
+  default: ['bg-action', 'text-primary-foreground', 'hover:bg-action-hover'],
   destructive: ['bg-destructive', 'text-destructive-foreground', 'hover:bg-destructive/90'],
   outline: ['border-input', 'bg-background', 'hover:bg-accent', 'hover:text-accent-foreground'],
   secondary: ['bg-secondary', 'text-secondary-foreground', 'hover:bg-secondary/80'],
   ghost: ['hover:bg-accent', 'hover:text-accent-foreground'],
-  link: ['text-primary', 'underline-offset-4', 'hover:underline'],
+  link: ['text-foreground', 'underline-offset-4', 'hover:underline'],
 };
 
 const VARIANT_NAMES = Object.keys(VARIANT_MARKERS) as Variant[];
@@ -235,8 +235,8 @@ describe('Button', () => {
 
     const out = tokens(screen.getByTestId('btn').className);
     expect(out).toContain('bg-red-500');
-    expect(out).not.toContain('bg-primary');
-    expect(out).toContain('hover:bg-primary/90');
+    expect(out).not.toContain('bg-action');
+    expect(out).toContain('hover:bg-action-hover');
     for (const cls of BASE_CLASSES) {
       expect(out).toContain(cls);
     }

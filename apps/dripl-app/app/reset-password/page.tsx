@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { Spinner } from '@/components/button/Spinner';
 
 const fieldClassName =
-  'w-full rounded-md border border-[#D4D0C9] bg-white px-3 py-2 text-sm text-[#1A1917] outline-none t-theme placeholder:text-[#9B9890] focus:border-[#E8462A] focus:ring-1 focus:ring-[#E8462A]/20';
+  'w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none t-theme placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-[#E8462A]/20';
 
 function ResetPasswordForm() {
   const [password, setPassword] = useState('');
@@ -22,12 +22,12 @@ function ResetPasswordForm() {
   if (!token) {
     return (
       <div className="space-y-6 text-center">
-        <p className="rounded-md border border-[#C0392B] bg-[#FAE8E5] px-4 py-3 text-sm text-[#C0392B]">
+        <p className="rounded-md border border-[#C0392B] bg-accent px-4 py-3 text-sm text-error">
           Invalid or missing reset token.
         </p>
         <Link
           href="/forgot-password"
-          className="inline-flex rounded-md border border-[#D4D0C9] bg-white px-4 py-2 text-sm font-medium text-[#1A1917] transition-colors hover:bg-[#E8E5DE]"
+          className="inline-flex rounded-md border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
         >
           Request a new link
         </Link>
@@ -50,7 +50,7 @@ function ResetPasswordForm() {
 
   if (status === 'success') {
     return (
-      <div className="rounded-md border border-[#2f9e44] bg-[#b2f2bb] px-4 py-4 text-center text-sm text-[#1A1917]">
+      <div className="rounded-md border border-[#2f9e44] bg-[#b2f2bb] px-4 py-4 text-center text-sm text-foreground">
         Password reset successful. Redirecting you to login...
       </div>
     );
@@ -59,13 +59,13 @@ function ResetPasswordForm() {
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
       {error && (
-        <div className="rounded-md border border-[#C0392B] bg-[#FAE8E5] px-4 py-3 text-sm text-[#C0392B] t-error-msg">
+        <div className="rounded-md border border-[#C0392B] bg-accent px-4 py-3 text-sm text-error t-error-msg">
           {error}
         </div>
       )}
 
       <div className="space-y-1.5">
-        <label className="block text-xs font-medium uppercase tracking-wider text-[#6B6860]">
+        <label className="block text-xs font-medium uppercase tracking-wider text-muted-foreground">
           New password
         </label>
         <input
@@ -80,7 +80,7 @@ function ResetPasswordForm() {
       <button
         type="submit"
         disabled={status === 'loading' || !password}
-        className="mt-2 w-full rounded-md bg-[#E8462A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#D93D22] disabled:opacity-50"
+        className="mt-2 w-full rounded-md bg-action px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-action-hover disabled:opacity-50"
       >
         {status === 'loading' ? 'Resetting...' : 'Reset password'}
       </button>
@@ -94,7 +94,7 @@ export default function ResetPasswordPage(): React.ReactNode {
       <Suspense
         fallback={
           <div className="flex justify-center py-4">
-            <Spinner className="size-5 text-[#6B6860]" />
+            <Spinner className="size-5 text-muted-foreground" />
           </div>
         }
       >

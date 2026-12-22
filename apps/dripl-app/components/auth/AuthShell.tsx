@@ -36,7 +36,7 @@ export function AuthShell({ title, subtitle, children, isError, onErrorShake }: 
         <header className="mx-auto flex w-full max-w-xl items-center justify-between gap-4">
           <Link
             href="/"
-            className="inline-flex items-center gap-2.5 rounded-md text-xl font-semibold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-ring)"
+            className="inline-flex items-center gap-2.5 rounded-md font-pixel text-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-(--color-ring)"
           >
             <span className="grid size-8 place-items-center rounded-lg bg-[#B93B25] text-white">
               <PenLine className="size-4" aria-hidden="true" />
@@ -58,7 +58,7 @@ export function AuthShell({ title, subtitle, children, isError, onErrorShake }: 
           >
             <h1
               id="auth-title"
-              className="text-[clamp(1.75rem,4vw,2.35rem)] leading-tight font-semibold tracking-[-0.045em]"
+              className="font-pixel text-[clamp(1.75rem,4vw,2.35rem)] leading-tight"
             >
               {title}
             </h1>

@@ -25,7 +25,7 @@ describe('ThemeToggle', () => {
   it('renders a sized placeholder, not a button, before it has mounted', () => {
     const html = renderToStaticMarkup(<ThemeToggle />);
 
-    expect(html).toContain('w-9');
+    expect(html).toContain('size-11');
     expect(html).not.toContain('<button');
   });
 
@@ -35,7 +35,7 @@ describe('ThemeToggle', () => {
     });
 
     expect(toggleButton()).toBeInTheDocument();
-    expect(toggleButton()).toHaveAttribute('title', 'Switch to dark mode');
+    expect(toggleButton()).toHaveAccessibleName('Switch to dark mode');
   });
 
   it('requests dark when the resolved theme is light', async () => {
@@ -55,7 +55,7 @@ describe('ThemeToggle', () => {
       render(<ThemeToggle />);
     });
 
-    expect(toggleButton()).toHaveAttribute('title', 'Switch to light mode');
+    expect(toggleButton()).toHaveAccessibleName('Switch to light mode');
     await act(async () => {
       toggleButton().click();
     });
@@ -85,7 +85,7 @@ describe('ThemeToggle', () => {
       render(<ThemeToggle />);
     });
 
-    expect(toggleButton()).toHaveAttribute('title', 'Switch to dark mode');
+    expect(toggleButton()).toHaveAccessibleName('Switch to dark mode');
     await act(async () => {
       toggleButton().click();
     });

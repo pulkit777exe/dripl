@@ -215,8 +215,8 @@ describe('InlineError', () => {
 
     const box = screen.getByRole('alert');
     expect(box).toHaveClass('t-error-msg');
-    expect(box).toHaveClass('bg-[#FEF3F2]', 'border-[#FECACA]', 'rounded-md');
-    expect(box.querySelector('svg')).toHaveClass('text-[#e03131]', 'w-4', 'h-4');
+    expect(box).toHaveClass('bg-error-bg', 'border-error-border', 'rounded-md');
+    expect(box.querySelector('svg')).toHaveClass('text-error', 'w-4', 'h-4');
     expect(iconName(screen.getByRole('alert').ownerDocument.body)).toBe('lucide-circle-alert');
   });
 

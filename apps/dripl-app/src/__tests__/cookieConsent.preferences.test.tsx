@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CookieConsent from '@/components/CookieConsent';
 
@@ -28,21 +28,11 @@ async function openPreferences() {
 const written = (spy: ReturnType<typeof vi.spyOn<Storage, 'setItem'>>) =>
   spy.mock.calls.find(([key]) => key === STORED_KEY)?.[1];
 
-const toggleFor = (name: string) => {
-  const row = screen.getByText(name).closest('div.flex.items-center.justify-between');
-  if (!row) throw new Error(`no preference row for "${name}"`);
-  return within(row as HTMLElement).getByRole('button');
-};
+const toggleFor = (name: string) => screen.getByRole('switch', { name });
 
-const isOn = (toggle: HTMLElement) =>
-  toggle.querySelector('span')?.getAttribute('style')?.includes('translateX(18px)');
+const isOn = (toggle: HTMLElement) => toggle.getAttribute('aria-checked') === 'true';
 
-const closeButton = () => {
-  const heading = screen.getByText('Cookie Preferences');
-  const header = heading.parentElement?.parentElement;
-  if (!header) throw new Error('no modal header');
-  return within(header).getByRole('button');
-};
+const closeButton = () => screen.getByRole('button', { name: 'Close cookie preferences' });
 
 describe('CookieConsent preferences', () => {
   let setItem: ReturnType<typeof vi.spyOn<Storage, 'setItem'>>;

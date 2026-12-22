@@ -13,7 +13,7 @@ export function ThemeToggle() {
   }, []);
 
   if (!mounted) {
-    return <div className="w-9 h-9 rounded-md bg-[#E8E5DE]" />;
+    return <div className="size-11 shrink-0 rounded-lg" />;
   }
 
   const isDark = resolvedTheme === 'dark';
@@ -28,11 +28,13 @@ export function ThemeToggle() {
 
   return (
     <button
+      type="button"
       onClick={toggleTheme}
-      className="p-2 rounded-md bg-[#E8E5DE] hover:bg-[#D4D0C9] transition-colors text-[#1A1917]"
+      className="flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+      aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
     >
-      <div className="t-icon-swap" data-state={isDark ? 'b' : 'a'}>
+      <div aria-hidden="true" className="t-icon-swap" data-state={isDark ? 'b' : 'a'}>
         <span className="t-icon" data-icon="a">
           <Sun className="h-4 w-4" />
         </span>

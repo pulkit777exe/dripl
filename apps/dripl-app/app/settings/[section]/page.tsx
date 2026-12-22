@@ -44,15 +44,10 @@ interface SectionCardProps {
 
 function SectionCard({ title, description, children }: SectionCardProps) {
   return (
-    <section className="rounded-2xl border border-[#E4E0D9] bg-[#FAFAF7] p-6 shadow-sm">
+    <section className="rounded-2xl border border-border bg-card p-6 shadow-sm">
       <header className="mb-5">
-        <h2
-          className="text-[24px] leading-tight text-[#10332B]"
-          style={{ fontFamily: 'Georgia, serif' }}
-        >
-          {title}
-        </h2>
-        <p className="mt-1 text-[13px] text-[#6B6860]">{description}</p>
+        <h2 className="font-pixel text-2xl leading-tight text-foreground">{title}</h2>
+        <p className="mt-1 text-[13px] text-muted-foreground">{description}</p>
       </header>
       {children}
     </section>
@@ -91,7 +86,7 @@ function ProfileSettings() {
     <SectionCard title="Account" description="Manage how your name appears across Dripl.">
       <div className="space-y-5">
         <div className="flex items-center gap-4">
-          <div className="h-16 w-16 rounded-xl overflow-hidden bg-white border border-[#E4E0D9] flex items-center justify-center flex-shrink-0">
+          <div className="h-16 w-16 rounded-xl overflow-hidden bg-card border border-border flex items-center justify-center flex-shrink-0">
             {user?.image ? (
               <Image
                 src={user.image}
@@ -102,22 +97,22 @@ function ProfileSettings() {
                 className="h-full w-full object-cover"
               />
             ) : (
-              <span className="text-[22px] font-medium text-[#6B6860] uppercase">
+              <span className="text-[22px] font-medium text-muted-foreground uppercase">
                 {user?.name?.[0] || user?.email?.[0] || 'U'}
               </span>
             )}
           </div>
           <div>
-            <p className="text-[15px] font-medium text-[#1A1917]">{user?.name || 'No name set'}</p>
-            <p className="text-[13px] text-[#6B6860]">{user?.email}</p>
+            <p className="text-[15px] font-medium text-foreground">{user?.name || 'No name set'}</p>
+            <p className="text-[13px] text-muted-foreground">{user?.email}</p>
             {user?.image && (
-              <p className="text-[11px] text-[#9B9890] mt-0.5">From Google account</p>
+              <p className="text-[11px] text-muted-foreground mt-0.5">From Google account</p>
             )}
           </div>
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#6B6860] mb-1.5">
+          <label className="block text-[12px] font-medium text-muted-foreground mb-1.5">
             What should Dripl call you?
           </label>
           <input
@@ -125,21 +120,21 @@ function ProfileSettings() {
             value={name}
             onChange={event => setName(event.target.value)}
             placeholder="Your name"
-            className="w-full max-w-md rounded-xl border border-[#D4D0C9] bg-white px-4 py-2.5 text-[18px] text-[#10332B] focus:outline-none focus:border-[#0E6655]"
+            className="w-full max-w-md rounded-xl border border-border bg-card px-4 py-2.5 text-[18px] text-foreground focus:outline-none focus:border-ring"
           />
         </div>
 
         <button
           onClick={handleSave}
           disabled={loading || name === (user?.name || '')}
-          className="inline-flex items-center gap-2 rounded-xl border border-[#D4D0C9] bg-[#FAFAF7] px-4 py-2 text-[13px] font-medium text-[#1A1917] hover:bg-[#E8E5DE] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-2 rounded-xl border border-border bg-card px-4 py-2 text-[13px] font-medium text-foreground hover:bg-secondary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading && <Loader2 className="size-4 animate-spin" />}
-          {success && <Check className="size-4 text-[#0E6655]" />}
+          {success && <Check className="size-4 text-success" />}
           {success ? 'Saved' : 'Save changes'}
         </button>
       </div>
-      {error && <p className="text-[12px] text-[#C0392B]">{error}</p>}
+      {error && <p className="text-[12px] text-error">{error}</p>}
     </SectionCard>
   );
 }
@@ -185,7 +180,7 @@ function PasswordSettings() {
     <SectionCard title="Password" description="Update your password to keep your account secure.">
       <div className="grid gap-4 max-w-lg">
         <div>
-          <label className="block text-[12px] font-medium text-[#6B6860] mb-1.5">
+          <label className="block text-[12px] font-medium text-muted-foreground mb-1.5">
             Current password
           </label>
           <input
@@ -193,12 +188,12 @@ function PasswordSettings() {
             value={currentPassword}
             onChange={event => setCurrentPassword(event.target.value)}
             placeholder="Enter current password"
-            className="w-full rounded-xl border border-[#D4D0C9] bg-white px-3 py-2 text-[13px] text-[#1A1917] focus:outline-none focus:border-[#0E6655]"
+            className="w-full rounded-xl border border-border bg-card px-3 py-2 text-[13px] text-foreground focus:outline-none focus:border-ring"
           />
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#6B6860] mb-1.5">
+          <label className="block text-[12px] font-medium text-muted-foreground mb-1.5">
             New password
           </label>
           <input
@@ -206,12 +201,12 @@ function PasswordSettings() {
             value={newPassword}
             onChange={event => setNewPassword(event.target.value)}
             placeholder="Minimum 8 characters"
-            className="w-full rounded-xl border border-[#D4D0C9] bg-white px-3 py-2 text-[13px] text-[#1A1917] focus:outline-none focus:border-[#0E6655]"
+            className="w-full rounded-xl border border-border bg-card px-3 py-2 text-[13px] text-foreground focus:outline-none focus:border-ring"
           />
         </div>
 
         <div>
-          <label className="block text-[12px] font-medium text-[#6B6860] mb-1.5">
+          <label className="block text-[12px] font-medium text-muted-foreground mb-1.5">
             Confirm new password
           </label>
           <input
@@ -219,17 +214,17 @@ function PasswordSettings() {
             value={confirmPassword}
             onChange={event => setConfirmPassword(event.target.value)}
             placeholder="Confirm password"
-            className="w-full rounded-xl border border-[#D4D0C9] bg-white px-3 py-2 text-[13px] text-[#1A1917] focus:outline-none focus:border-[#0E6655]"
+            className="w-full rounded-xl border border-border bg-card px-3 py-2 text-[13px] text-foreground focus:outline-none focus:border-ring"
           />
         </div>
 
-        {error && <p className="text-[12px] text-[#C0392B]">{error}</p>}
-        {success && <p className="text-[12px] text-[#0E6655]">Password changed successfully.</p>}
+        {error && <p className="text-[12px] text-error">{error}</p>}
+        {success && <p className="text-[12px] text-success">Password changed successfully.</p>}
 
         <button
           onClick={handleChange}
           disabled={loading || !currentPassword || !newPassword || !confirmPassword}
-          className="inline-flex w-fit items-center gap-2 rounded-xl bg-[#10332B] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0C2821] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          className="inline-flex w-fit items-center gap-2 rounded-xl bg-action px-4 py-2 text-[13px] font-medium text-white hover:bg-action-hover transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading && <Loader2 className="size-4 animate-spin" />}
           {success && <Check className="size-4" />}
@@ -279,15 +274,20 @@ function FontPreferencesSettings() {
         {FONT_OPTIONS.map(font => (
           <button
             key={font.id}
+            type="button"
+            aria-pressed={selectedFont === font.id}
             onClick={() => setSelectedFont(font.id)}
             className={`rounded-xl border p-3 text-left transition-colors ${
               selectedFont === font.id
-                ? 'border-[#0E6655] bg-[#E6F2EF]'
-                : 'border-[#E4E0D9] bg-white hover:border-[#D4D0C9]'
+                ? 'border-ring bg-accent'
+                : 'border-border bg-card hover:border-border'
             }`}
           >
-            <p className="text-[14px] font-medium text-[#1A1917]">{font.name}</p>
-            <p className="mt-1 text-[20px] text-[#6B6860]" style={{ fontFamily: font.family }}>
+            <p className="text-[14px] font-medium text-foreground">{font.name}</p>
+            <p
+              className="mt-1 text-[20px] text-muted-foreground"
+              style={{ fontFamily: font.family }}
+            >
               {font.preview}
             </p>
           </button>
@@ -297,7 +297,7 @@ function FontPreferencesSettings() {
       <button
         onClick={handleSave}
         disabled={loading}
-        className="mt-5 inline-flex items-center gap-2 rounded-xl bg-[#10332B] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0C2821] transition-colors disabled:opacity-50"
+        className="mt-5 inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-[13px] font-medium text-white hover:bg-action-hover transition-colors disabled:opacity-50"
       >
         {loading && <Loader2 className="size-4 animate-spin" />}
         {success && <Check className="size-4" />}
@@ -311,14 +311,16 @@ function PlanSettings() {
   return (
     <SectionCard title="Billing" description="Manage your current plan and upgrades.">
       <div className="space-y-4">
-        <div className="inline-flex items-center gap-2 rounded-full border border-[#D4D0C9] bg-[#E8E5DE] px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-[#6B6860]">
+        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-secondary px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
           Free plan
         </div>
-        <p className="text-[13px] text-[#6B6860] max-w-xl">
+        <p className="text-[13px] text-muted-foreground max-w-xl">
           You are currently on the free plan. Upgrade to unlock team workspaces, unlimited canvases,
           and advanced collaboration controls.
         </p>
-        <p className="text-[12px] text-[#6B6860]">Upgrade flow is not available in this build.</p>
+        <p className="text-[12px] text-muted-foreground">
+          Upgrade flow is not available in this build.
+        </p>
       </div>
     </SectionCard>
   );
@@ -336,19 +338,19 @@ function AccountSettings() {
   return (
     <SectionCard title="Notifications" description="Account identity and session controls.">
       <div className="space-y-4">
-        <div className="rounded-xl border border-[#E4E0D9] bg-white p-4">
-          <p className="text-[12px] font-medium text-[#6B6860]">Email</p>
-          <p className="mt-1 text-[14px] text-[#1A1917]">{user?.email ?? 'No email available'}</p>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-[12px] font-medium text-muted-foreground">Email</p>
+          <p className="mt-1 text-[14px] text-foreground">{user?.email ?? 'No email available'}</p>
         </div>
 
-        <div className="rounded-xl border border-[#E4E0D9] bg-white p-4">
-          <p className="text-[12px] font-medium text-[#6B6860]">Account type</p>
-          <p className="mt-1 text-[14px] text-[#1A1917]">Email / Google</p>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <p className="text-[12px] font-medium text-muted-foreground">Account type</p>
+          <p className="mt-1 text-[14px] text-foreground">Email / Google</p>
         </div>
 
         <button
           onClick={handleLogout}
-          className="inline-flex items-center gap-2 rounded-xl border border-[#F0B7A9] bg-[#FAE8E5] px-4 py-2 text-[13px] font-medium text-[#C0392B] hover:bg-[#F6D8D2] transition-colors"
+          className="inline-flex items-center gap-2 rounded-xl border border-[#F0B7A9] bg-accent px-4 py-2 text-[13px] font-medium text-error hover:bg-[#F6D8D2] transition-colors"
         >
           <LogOut className="size-4" />
           Log out
@@ -362,14 +364,14 @@ function CookieSettings() {
   return (
     <SectionCard title="Cookies" description="Control the cookies Dripl is allowed to use.">
       <div className="space-y-4">
-        <p className="text-[13px] text-[#6B6860] max-w-xl">
+        <p className="text-[13px] text-muted-foreground max-w-xl">
           Necessary cookies are always on because the site cannot work without them. Analytics and
           marketing are your call, and changing them takes effect on the categories you switch off.
         </p>
 
         <button
           onClick={() => window.dispatchEvent(new CustomEvent(OPEN_PREFERENCES_EVENT))}
-          className="inline-flex items-center gap-2 rounded-xl bg-[#10332B] px-4 py-2 text-[13px] font-medium text-white hover:bg-[#0C2821] transition-colors"
+          className="inline-flex items-center gap-2 rounded-xl bg-action px-4 py-2 text-[13px] font-medium text-white hover:bg-action-hover transition-colors"
         >
           <Cookie className="size-4" />
           Cookie settings
@@ -419,8 +421,8 @@ export default function SettingsPage(): React.ReactNode {
 
   if (loading) {
     return (
-      <div className="flex h-dvh items-center justify-center bg-[#F0EDE6]">
-        <Loader2 className="size-6 animate-spin text-[#0E6655]" />
+      <div className="flex h-dvh items-center justify-center bg-background">
+        <Loader2 className="size-6 animate-spin text-success" />
       </div>
     );
   }
@@ -431,12 +433,12 @@ export default function SettingsPage(): React.ReactNode {
   };
 
   return (
-    <div className="flex h-dvh bg-[#F0EDE6] overflow-hidden">
-      <aside className="w-[280px] border-r border-[#E4E0D9] bg-[#EDE9DF] flex flex-col">
+    <div className="flex h-dvh bg-background overflow-hidden">
+      <aside className="w-[280px] border-r border-border bg-[#EDE9DF] flex flex-col">
         <div className="px-5 pt-5">
           <button
             onClick={() => router.push('/dashboard')}
-            className="inline-flex items-center gap-2 text-[14px] font-medium text-[#0E6655] hover:text-[#0A4A3D] transition-colors"
+            className="inline-flex items-center gap-2 text-[14px] font-medium text-success hover:text-[#0A4A3D] transition-colors"
           >
             <ChevronLeft className="size-4" />
             Back to dashboard
@@ -445,7 +447,7 @@ export default function SettingsPage(): React.ReactNode {
 
         <div className="px-5 pt-7 pb-5 border-b border-[#D8D2C8]">
           <div className="flex items-center gap-4 mb-4">
-            <div className="h-14 w-14 rounded-xl overflow-hidden bg-white border border-[#E4E0D9] flex items-center justify-center flex-shrink-0">
+            <div className="h-14 w-14 rounded-xl overflow-hidden bg-card border border-border flex items-center justify-center flex-shrink-0">
               {user?.image ? (
                 <Image
                   src={user.image}
@@ -456,30 +458,22 @@ export default function SettingsPage(): React.ReactNode {
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <span className="text-[20px] font-medium text-[#6B6860] uppercase">
+                <span className="text-[20px] font-medium text-muted-foreground uppercase">
                   {user?.name?.[0] || user?.email?.[0] || 'U'}
                 </span>
               )}
             </div>
             <div>
-              <h2
-                className="text-[28px] leading-none text-[#10332B]"
-                style={{ fontFamily: 'Georgia, serif' }}
-              >
+              <h2 className="font-pixel text-[28px] leading-tight text-foreground">
                 {user?.name || 'Account'}
               </h2>
-              <p
-                className="mt-1 text-[16px] leading-none text-[#A7A195]"
-                style={{ fontFamily: 'Georgia, serif' }}
-              >
-                Settings
-              </p>
+              <p className="mt-1 text-sm text-muted-foreground">Settings</p>
             </div>
           </div>
-          <p className="text-[15px] text-[#6B6860] break-all">
+          <p className="text-[15px] text-muted-foreground break-all">
             {user?.email ?? 'No email connected'}
           </p>
-          <p className="mt-1 text-[13px] text-[#9B9890]">Workspace preferences</p>
+          <p className="mt-1 text-[13px] text-muted-foreground">Workspace preferences</p>
         </div>
 
         <nav className="px-3 py-4 space-y-1.5">
@@ -492,14 +486,18 @@ export default function SettingsPage(): React.ReactNode {
                 key={item.id}
                 onClick={() => router.push(`/settings/${item.id}`)}
                 className={`w-full rounded-xl px-3 py-2.5 text-left transition-colors ${
-                  isActive ? 'bg-[#DCD5C8] text-[#1A1917]' : 'text-[#6B6860] hover:bg-[#E6DFD3]'
+                  isActive
+                    ? 'bg-[#DCD5C8] text-foreground'
+                    : 'text-muted-foreground hover:bg-[#E6DFD3]'
                 }`}
               >
                 <div className="flex items-center gap-2.5">
                   <Icon className="size-4" />
                   <span className="text-[14px] font-medium">{item.label}</span>
                 </div>
-                <p className={`mt-1 text-[11px] ${isActive ? 'text-[#4A4741]' : 'text-[#9B9890]'}`}>
+                <p
+                  className={`mt-1 text-[11px] ${isActive ? 'text-[#4A4741]' : 'text-muted-foreground'}`}
+                >
                   {item.helper}
                 </p>
               </button>
@@ -510,7 +508,7 @@ export default function SettingsPage(): React.ReactNode {
         <div className="mt-auto px-3 pb-4">
           <button
             onClick={handleLogout}
-            className="w-full rounded-xl border border-[#F0B7A9] bg-[#FAE8E5] px-3 py-2.5 text-[13px] font-medium text-[#C0392B] hover:bg-[#F6D8D2] transition-colors inline-flex items-center gap-2"
+            className="w-full rounded-xl border border-[#F0B7A9] bg-accent px-3 py-2.5 text-[13px] font-medium text-error hover:bg-[#F6D8D2] transition-colors inline-flex items-center gap-2"
           >
             <LogOut className="size-4" />
             Log out
@@ -521,7 +519,7 @@ export default function SettingsPage(): React.ReactNode {
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-8 py-10 sm:px-12">
           <header className="mb-7">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[#D4D0C9] bg-[#FAFAF7] px-3 py-1 text-[12px] text-[#6B6860]">
+            <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-[12px] text-muted-foreground">
               <Settings className="size-3.5" />
               {activeNav.label}
             </div>

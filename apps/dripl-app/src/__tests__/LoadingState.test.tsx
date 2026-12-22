@@ -21,7 +21,7 @@ describe('Skeleton', () => {
   it('declares its base pulse animation and paper fill when no className is given', () => {
     render(<Skeleton data-testid="sk" />);
 
-    expect(screen.getByTestId('sk')).toHaveClass('animate-pulse', 'rounded-md', 'bg-[#E8E5DE]');
+    expect(screen.getByTestId('sk')).toHaveClass('animate-pulse', 'rounded-md', 'bg-secondary');
   });
 
   it('resolves conflicting sizing and shape classes in the caller favour', () => {
@@ -30,7 +30,7 @@ describe('Skeleton', () => {
     const sk = screen.getByTestId('sk');
     expect(sk).toHaveClass('h-5', 'w-32', 'rounded-full');
     expect(sk.className).not.toContain('rounded-md');
-    expect(sk).toHaveClass('animate-pulse', 'bg-[#E8E5DE]');
+    expect(sk).toHaveClass('animate-pulse', 'bg-secondary');
   });
 
   it('hides itself from assistive technology', () => {
@@ -102,7 +102,7 @@ describe('LoadingState', () => {
     const { container } = render(<LoadingState message="Loading" />);
 
     const message = container.querySelector('p');
-    expect(message).toHaveClass('text-[13px]', 'text-[#6B6860]');
+    expect(message).toHaveClass('text-[13px]', 'text-muted-foreground');
   });
 });
 
@@ -113,7 +113,7 @@ describe('PageSkeleton', () => {
     const { container } = render(<PageSkeleton />);
 
     const page = container.firstElementChild as HTMLElement;
-    expect(page).toHaveClass('flex', 'h-dvh', 'w-full', 'bg-[#F0EDE6]');
+    expect(page).toHaveClass('flex', 'h-dvh', 'w-full', 'bg-background');
   });
 
   it('renders the twelve placeholder cards the grid is sized for', () => {
@@ -127,8 +127,8 @@ describe('PageSkeleton', () => {
       expect(card).toHaveClass(
         'rounded-lg',
         'border',
-        'border-[#E4E0D9]',
-        'bg-[#FAFAF7]',
+        'border-border',
+        'bg-card',
         'overflow-hidden'
       );
       expect(skeletons(card)).toHaveLength(3);
@@ -144,8 +144,8 @@ describe('PageSkeleton', () => {
       'items-center',
       'justify-between',
       'border-b',
-      'border-[#E4E0D9]',
-      'bg-[#FAFAF7]'
+      'border-border',
+      'bg-card'
     );
     const headerSkeletons = skeletons(header);
     expect(headerSkeletons).toHaveLength(2);

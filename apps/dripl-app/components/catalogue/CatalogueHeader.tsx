@@ -31,7 +31,7 @@ export function CatalogueHeader({
             {navigation.label}
           </Link>
         </nav>
-        <h1 className="mt-6 text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
+        <h1 className="mt-6 font-pixel text-3xl sm:text-4xl">{title}</h1>
         <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">{description}</p>
       </div>
     </header>

@@ -431,14 +431,14 @@ describe('/settings — font preferences', () => {
     localStorage.setItem('dripl_canvas_font', 'mono');
     renderSection('font');
 
-    expect(fontOption('Monospace').className).toContain('border-[#0E6655]');
-    expect(fontOption('Caveat').className).not.toContain('border-[#0E6655]');
+    expect(fontOption('Monospace')).toHaveAttribute('aria-pressed', 'true');
+    expect(fontOption('Caveat')).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('defaults to the handwritten font when nothing is stored', () => {
     renderSection('font');
 
-    expect(fontOption('Caveat').className).toContain('border-[#0E6655]');
+    expect(fontOption('Caveat')).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('writes the chosen font to the key the canvas reads', async () => {

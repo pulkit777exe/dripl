@@ -23,14 +23,16 @@ export function EmptyState({ icon, title, description, action, className }: Empt
     >
       {icon && (
         <div
-          className="w-24 h-24 mb-6 flex items-center justify-center rounded-2xl bg-[#FAE8E5]/30"
+          className="w-24 h-24 mb-6 flex items-center justify-center rounded-2xl bg-accent/30"
           aria-hidden="true"
         >
           {icon}
         </div>
       )}
-      <h3 className="text-[16px] font-semibold text-[#1A1917] mb-2">{title}</h3>
-      <p className="text-[14px] text-[#6B6860] max-w-sm mb-6 leading-relaxed">{description}</p>
+      <h3 className="text-[16px] font-semibold text-foreground mb-2">{title}</h3>
+      <p className="text-[14px] text-muted-foreground max-w-sm mb-6 leading-relaxed">
+        {description}
+      </p>
       {action && (
         <button
           type="button"
@@ -40,8 +42,8 @@ export function EmptyState({ icon, title, description, action, className }: Empt
           className={cn(
             'flex items-center gap-2 px-5 py-2.5 rounded-md text-[13px] font-medium t-theme',
             action.variant === 'primary'
-              ? 'bg-[#E8462A] text-white hover:bg-[#D93D22] shadow-sm'
-              : 'border border-[#D4D0C9] bg-white text-[#1A1917] hover:bg-[#E8E5DE]',
+              ? 'bg-action text-white hover:bg-action-hover shadow-sm'
+              : 'border border-border bg-card text-foreground hover:bg-secondary',
             action.disabled && 'opacity-60 cursor-wait'
           )}
         >
@@ -62,7 +64,7 @@ interface EmptyStateVariantProps {
 export function EmptyFilesState({ onCreateCanvas, className, isCreating }: EmptyStateVariantProps) {
   return (
     <EmptyState
-      icon={<FilePlus className="w-10 h-10 text-[#E8462A]" />}
+      icon={<FilePlus className="w-10 h-10 text-tool-active-text" />}
       title="No canvases yet"
       description="Start by creating your first canvas. Your work will appear here as you build your collection."
       action={{
@@ -79,7 +81,7 @@ export function EmptyFilesState({ onCreateCanvas, className, isCreating }: Empty
 export function EmptySearchState({ onCreateCanvas, className }: EmptyStateVariantProps) {
   return (
     <EmptyState
-      icon={<Sparkles className="w-10 h-10 text-[#6B6860]" />}
+      icon={<Sparkles className="w-10 h-10 text-muted-foreground" />}
       title="No results found"
       description="Try adjusting your search terms or create a new canvas to get started."
       action={{

@@ -79,9 +79,10 @@ describe('CookieConsent', () => {
       await new Promise(r => setTimeout(r, 0));
     });
 
-    const dismissButton = screen.getByText('Manage preferences');
+    const dismissButton = screen.getByRole('button', { name: 'Dismiss cookie notice' });
     fireEvent.click(dismissButton);
 
+    expect(screen.queryByText('Cookie Notice')).not.toBeInTheDocument();
     expect(localStorageMock.setItem).not.toHaveBeenCalled();
   });
 

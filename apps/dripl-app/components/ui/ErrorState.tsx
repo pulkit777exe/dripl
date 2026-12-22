@@ -102,27 +102,37 @@ export function ErrorState({
 interface InlineErrorProps {
   message: ReactNode;
   onRetry?: () => void;
+  onDismiss?: () => void;
   className?: string;
 }
 
-export function InlineError({ message, onRetry, className }: InlineErrorProps) {
+export function InlineError({ message, onRetry, onDismiss, className }: InlineErrorProps) {
   return (
     <div
       className={cn(
-        'flex items-center gap-2 px-3 py-2 rounded-md bg-[#FEF3F2] border border-[#FECACA] t-error-msg',
+        'flex items-center gap-2 px-3 py-2 rounded-md bg-error-bg border border-error-border t-error-msg',
         className
       )}
       role="alert"
     >
-      <AlertCircle className="w-4 h-4 text-[#e03131] flex-shrink-0" />
-      <p className="text-[12px] text-[#B42318] flex-1">{message}</p>
+      <AlertCircle className="w-4 h-4 text-error flex-shrink-0" aria-hidden="true" />
+      <p className="text-[12px] text-error flex-1">{message}</p>
       {onRetry && (
         <button
           type="button"
           onClick={onRetry}
-          className="flex-shrink-0 text-[12px] text-[#e03131] hover:text-[#c2252d] font-medium transition-colors"
+          className="flex-shrink-0 text-[12px] text-error hover:underline font-medium transition-colors"
         >
           Retry
+        </button>
+      )}
+      {onDismiss && (
+        <button
+          type="button"
+          onClick={onDismiss}
+          className="shrink-0 text-xs font-medium text-error hover:underline"
+        >
+          Dismiss
         </button>
       )}
     </div>

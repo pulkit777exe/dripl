@@ -6,7 +6,7 @@ import { AuthShell } from '@/components/auth/AuthShell';
 import { useAuth } from '../context/AuthContext';
 
 const fieldClassName =
-  'w-full rounded-md border border-[#D4D0C9] bg-white px-3 py-2 text-sm text-[#1A1917] outline-none t-theme placeholder:text-[#9B9890] focus:border-[#E8462A] focus:ring-1 focus:ring-[#E8462A]/20';
+  'w-full rounded-md border border-border bg-card px-3 py-2 text-sm text-foreground outline-none t-theme placeholder:text-muted-foreground focus:border-ring focus:ring-1 focus:ring-[#E8462A]/20';
 
 export default function ForgotPasswordPage(): React.ReactNode {
   const [email, setEmail] = useState('');
@@ -35,12 +35,12 @@ export default function ForgotPasswordPage(): React.ReactNode {
     >
       {status === 'success' ? (
         <div className="space-y-6 text-center">
-          <div className="rounded-md border border-[#2f9e44] bg-[#b2f2bb] px-4 py-4 text-sm text-[#1A1917]">
+          <div className="rounded-md border border-[#2f9e44] bg-[#b2f2bb] px-4 py-4 text-sm text-foreground">
             Reset link sent. Check your inbox and spam folder.
           </div>
           <Link
             href="/login"
-            className="inline-flex rounded-md border border-[#D4D0C9] bg-white px-4 py-2 text-sm font-medium text-[#1A1917] transition-colors hover:bg-[#E8E5DE]"
+            className="inline-flex rounded-md border border-border bg-card px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
           >
             Back to login
           </Link>
@@ -48,14 +48,14 @@ export default function ForgotPasswordPage(): React.ReactNode {
       ) : (
         <>
           {error && (
-            <div className="mb-5 rounded-md border border-[#C0392B] bg-[#FAE8E5] px-4 py-3 text-sm text-[#C0392B] t-error-msg">
+            <div className="mb-5 rounded-md border border-[#C0392B] bg-accent px-4 py-3 text-sm text-error t-error-msg">
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium uppercase tracking-wider text-[#6B6860]">
+              <label className="block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 Email
               </label>
               <input
@@ -70,16 +70,16 @@ export default function ForgotPasswordPage(): React.ReactNode {
             <button
               type="submit"
               disabled={status === 'loading' || !email}
-              className="mt-2 w-full rounded-md bg-[#E8462A] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#D93D22] disabled:opacity-50"
+              className="mt-2 w-full rounded-md bg-action px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-action-hover disabled:opacity-50"
             >
               {status === 'loading' ? 'Sending link...' : 'Send reset link'}
             </button>
           </form>
 
-          <div className="mt-8 border-t border-[#E4E0D9] pt-5">
-            <p className="text-center text-sm text-[#6B6860]">
+          <div className="mt-8 border-t border-border pt-5">
+            <p className="text-center text-sm text-muted-foreground">
               Remember your password?{' '}
-              <Link href="/login" className="font-medium text-[#E8462A] hover:underline">
+              <Link href="/login" className="font-medium text-tool-active-text hover:underline">
                 Sign in
               </Link>
             </p>

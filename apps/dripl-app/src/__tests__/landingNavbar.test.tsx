@@ -39,14 +39,14 @@ describe('LandingNavbar — scroll threshold', () => {
   it('is not in the scrolled style at the top of the page', () => {
     render(<LandingNavbar />);
     expect(nav().className).not.toContain('shadow-sm');
-    expect(nav().className).toContain('bg-[#F0EDE6]/90');
+    expect(nav().className).toContain('bg-background/90');
   });
 
   it('switches to the scrolled style past the threshold', () => {
     render(<LandingNavbar />);
     scrollTo(200);
     expect(nav().className).toContain('shadow-sm');
-    expect(nav().className).toContain('bg-[#F0EDE6]/95');
+    expect(nav().className).toContain('bg-background/95');
   });
 
   it('treats exactly 8px as not scrolled and 9px as scrolled', () => {
@@ -122,7 +122,7 @@ describe('LandingNavbar — mobile menu', () => {
 
     expect(trigger().getAttribute('aria-expanded')).toBe('true');
     expect(trigger().getAttribute('aria-label')).toBe('Close menu');
-    expect(panel().className).toContain('max-h-64');
+    expect(panel().className).toContain('max-h-[calc(100dvh-4.5rem)]');
     expect(panel().className).toContain('opacity-100');
   });
 

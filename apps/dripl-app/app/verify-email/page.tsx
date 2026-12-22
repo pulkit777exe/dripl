@@ -48,18 +48,18 @@ function VerifyEmailContent() {
     >
       {status === 'loading' && (
         <div className="flex justify-center py-8">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#E4E0D9] border-t-[#E8462A]"></div>
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-[#E8462A]"></div>
         </div>
       )}
 
       {status === 'success' && (
         <>
-          <div className="mb-4 rounded-md border border-[#2F9E44]/20 bg-[#E8F5E9] px-3 py-2.5 text-[13px] text-[#2F9E44]">
+          <div className="mb-4 rounded-md border border-success-border/20 bg-success-bg px-3 py-2.5 text-[13px] text-success">
             {message}
           </div>
           <Link
             href="/login"
-            className="block w-full rounded-md bg-[#E8462A] px-4 py-2 text-center text-[14px] font-medium text-white transition-colors hover:bg-[#D6302A]"
+            className="block w-full rounded-md bg-action px-4 py-2 text-center text-[14px] font-medium text-white transition-colors hover:bg-action-hover"
           >
             Go to login
           </Link>
@@ -68,12 +68,12 @@ function VerifyEmailContent() {
 
       {status === 'error' && (
         <>
-          <div className="mb-4 rounded-md border border-[#E8462A]/20 bg-[#FAE8E5] px-3 py-2.5 text-[13px] text-[#C0392B]">
+          <div className="mb-4 rounded-md border border-[#E8462A]/20 bg-accent px-3 py-2.5 text-[13px] text-error">
             {message}
           </div>
           <Link
             href="/signup"
-            className="block w-full rounded-md border border-[#D4D0C9] bg-white px-4 py-2 text-center text-[14px] font-medium text-[#1A1917] transition-colors hover:bg-[#E8E5DE]"
+            className="block w-full rounded-md border border-border bg-card px-4 py-2 text-center text-[14px] font-medium text-foreground transition-colors hover:bg-secondary"
           >
             Sign up again
           </Link>
@@ -87,8 +87,8 @@ export default function VerifyEmailPage(): React.ReactNode {
   return (
     <Suspense
       fallback={
-        <div className="flex h-dvh items-center justify-center bg-[#F0EDE6]">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#E4E0D9] border-t-[#E8462A]" />
+        <div className="flex h-dvh items-center justify-center bg-background">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-[#E8462A]" />
         </div>
       }
     >

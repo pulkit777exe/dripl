@@ -89,7 +89,13 @@ describe('FaqAccordion', () => {
     expect(rotated).toHaveLength(1);
     expect(rotated[0]).toBe(chevrons[1]);
     expect(classesOf(chevrons[1]!).split(' ')).toEqual(
-      expect.arrayContaining(['h-4', 'w-4', 'text-[#9B9890]', 'transition-transform', 'rotate-180'])
+      expect.arrayContaining([
+        'h-4',
+        'w-4',
+        'text-muted-foreground',
+        'transition-transform',
+        'rotate-180',
+      ])
     );
     for (const unrotated of [chevrons[0]!, chevrons[2]!]) {
       expect(classesOf(unrotated)).not.toContain('rotate-180');

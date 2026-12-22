@@ -38,21 +38,21 @@ function VerifyPendingContent() {
   return (
     <AuthShell title="Verify your email" subtitle="We've sent a verification email to your inbox.">
       {error && (
-        <div className="mb-4 rounded-md border border-[#E8462A]/20 bg-[#FAE8E5] px-3 py-2.5 text-[13px] text-[#C0392B]">
+        <div className="mb-4 rounded-md border border-[#E8462A]/20 bg-accent px-3 py-2.5 text-[13px] text-error">
           {error}
         </div>
       )}
 
       {message && (
-        <div className="mb-4 rounded-md border border-[#2F9E44]/20 bg-[#E8F5E9] px-3 py-2.5 text-[13px] text-[#2F9E44]">
+        <div className="mb-4 rounded-md border border-success-border/20 bg-success-bg px-3 py-2.5 text-[13px] text-success">
           {message}
         </div>
       )}
 
       {email && (
         <div className="mb-6 text-center">
-          <p className="text-[14px] text-[#6B6860]">
-            Sent to: <span className="font-medium text-[#1A1917]">{email}</span>
+          <p className="text-[14px] text-muted-foreground">
+            Sent to: <span className="font-medium text-foreground">{email}</span>
           </p>
         </div>
       )}
@@ -60,16 +60,16 @@ function VerifyPendingContent() {
       <button
         onClick={handleResend}
         disabled={loading || !email}
-        className="w-full rounded-md border border-[#D4D0C9] bg-white px-4 py-2 text-[14px] font-medium text-[#1A1917] transition-colors hover:bg-[#E8E5DE] disabled:opacity-50"
+        className="w-full rounded-md border border-border bg-card px-4 py-2 text-[14px] font-medium text-foreground transition-colors hover:bg-secondary disabled:opacity-50"
       >
         {loading ? 'Sending...' : 'Resend verification email'}
       </button>
 
-      <p className="mt-6 text-center text-[13px] text-[#6B6860]">
+      <p className="mt-6 text-center text-[13px] text-muted-foreground">
         Already verified?{' '}
         <Link
           href="/login"
-          className="font-medium text-[#1A1917] underline underline-offset-2 hover:text-[#E8462A]"
+          className="font-medium text-foreground underline underline-offset-2 hover:text-tool-active-text"
         >
           Sign in
         </Link>
@@ -82,8 +82,8 @@ export default function VerifyPendingPage(): React.ReactNode {
   return (
     <Suspense
       fallback={
-        <div className="flex h-dvh items-center justify-center bg-[#F0EDE6]">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#E4E0D9] border-t-[#E8462A]" />
+        <div className="flex h-dvh items-center justify-center bg-background">
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-border border-t-[#E8462A]" />
         </div>
       }
     >

@@ -77,13 +77,10 @@ function navButton(name: string): HTMLElement {
 }
 
 function toggleFor(name: string): HTMLElement {
-  const row = screen.getByText(name).closest('div.flex.items-center.justify-between');
-  if (!row) throw new Error(`no preference row for "${name}"`);
-  return within(row as HTMLElement).getByRole('button');
+  return screen.getByRole('switch', { name });
 }
 
-const isOn = (toggle: HTMLElement): boolean =>
-  toggle.querySelector('span')?.getAttribute('style')?.includes('translateX(18px)') === true;
+const isOn = (toggle: HTMLElement): boolean => toggle.getAttribute('aria-checked') === 'true';
 
 const modalOpen = () => screen.queryByText('Cookie Preferences') !== null;
 

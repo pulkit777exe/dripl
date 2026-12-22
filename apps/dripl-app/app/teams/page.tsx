@@ -36,7 +36,7 @@ export default async function RoomsPage() {
   return (
     <div className="mx-auto w-full max-w-4xl px-4 pb-16 pt-8 sm:px-8 sm:pt-12">
       <header>
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Collaboration rooms</h1>
+        <h1 className="font-pixel text-3xl sm:text-4xl">Collaboration rooms</h1>
         <p className="mt-2 max-w-prose text-sm leading-relaxed text-muted-foreground">
           Create a canvas room or return to a room you own or belong to.
         </p>

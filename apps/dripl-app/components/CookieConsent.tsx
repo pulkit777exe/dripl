@@ -97,32 +97,33 @@ export default function CookieConsent() {
 
   const preferencesModal = isVisible ? (
     <div
-      className={`fixed inset-0 z-400 flex items-center justify-center p-4 box-content backdrop-blur-sm pointer-events-auto t-modal ${modalState}`}
+      className={`fixed inset-0 z-400 flex items-center justify-center p-4 backdrop-blur-sm pointer-events-auto t-modal ${modalState}`}
       style={{ backgroundColor: 'rgba(26, 25, 23, 0.6)' }}
       onClick={handleClosePreferences}
     >
       <div
-        className="w-full max-w-md rounded-xl shadow-lg p-5 max-h-[85vh] overflow-y-auto"
-        style={{ backgroundColor: '#FAFAF7', border: '1px solid #E4E0D9' }}
+        className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-lg max-h-[85vh] overflow-y-auto"
+        role="dialog"
+        aria-labelledby="cookie-preferences-title"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2">
-            <Settings className="size-5" style={{ color: '#E8462A' }} />
-            <h3 className="text-[15px] font-semibold" style={{ color: '#1A1917' }}>
+            <Settings className="size-5 text-tool-active-text" />
+            <h3 id="cookie-preferences-title" className="text-[15px] font-semibold text-foreground">
               Cookie Preferences
             </h3>
           </div>
           <button
             onClick={handleClosePreferences}
-            className="p-1 rounded-md transition-colors"
-            style={{ color: '#6B6860' }}
+            className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-secondary"
+            aria-label="Close cookie preferences"
           >
             <X size={14} />
           </button>
         </div>
 
-        <p className="mb-4 text-[13px]" style={{ color: '#6B6860' }}>
+        <p className="mb-4 text-[13px] text-muted-foreground">
           Manage your cookie preferences. Necessary cookies are required for the site to function.
         </p>
 
@@ -146,31 +147,30 @@ export default function CookieConsent() {
           ].map(({ key, label, description }) => (
             <div
               key={key}
-              className="flex items-center justify-between rounded-lg p-3"
-              style={{ border: '1px solid #E4E0D9' }}
+              className="flex items-center justify-between gap-3 rounded-lg border border-border p-3"
             >
               <div>
-                <div className="text-[13px] font-medium" style={{ color: '#1A1917' }}>
-                  {label}
-                </div>
-                <div className="text-[11px]" style={{ color: '#6B6860' }}>
-                  {description}
-                </div>
+                <div className="text-[13px] font-medium text-foreground">{label}</div>
+                <div className="text-[11px] text-muted-foreground">{description}</div>
               </div>
               <button
                 onClick={() => handleTogglePreference(key)}
                 disabled={key === 'necessary'}
-                className="relative h-5 w-9 rounded-full transition-colors"
+                role="switch"
+                aria-label={label}
+                aria-checked={preferences[key]}
+                className="relative h-5 w-9 shrink-0 rounded-full transition-colors"
                 style={{
-                  backgroundColor: preferences[key] ? '#E8462A' : '#EAE6DE',
+                  backgroundColor: preferences[key]
+                    ? 'var(--color-action)'
+                    : 'var(--color-secondary)',
                   opacity: key === 'necessary' ? 0.5 : 1,
                   cursor: key === 'necessary' ? 'not-allowed' : 'pointer',
                 }}
               >
                 <span
-                  className="absolute top-0.5 h-4 w-4 rounded-full shadow transition-transform"
+                  className="absolute left-0 top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform"
                   style={{
-                    backgroundColor: '#FAFAF7',
                     transform: preferences[key] ? 'translateX(18px)' : 'translateX(2px)',
                   }}
                 />
@@ -182,15 +182,13 @@ export default function CookieConsent() {
         <div className="mt-5 flex justify-end gap-3">
           <button
             onClick={handleClosePreferences}
-            className="px-3 py-1.5 text-[13px] transition-colors"
-            style={{ color: '#6B6860' }}
+            className="rounded-md px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:bg-secondary"
           >
             Cancel
           </button>
           <button
             onClick={handleSavePreferences}
-            className="px-4 py-2 text-[13px] font-medium rounded-md transition-colors"
-            style={{ backgroundColor: '#E8462A', color: '#FAFAF7' }}
+            className="rounded-md bg-action px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-action-hover"
           >
             Save Preferences
           </button>
@@ -203,38 +201,28 @@ export default function CookieConsent() {
     <>
       {showConsent && (
         <div className="fixed inset-x-4 bottom-4 z-400 max-w-sm sm:bottom-5 sm:left-5">
-          <div
-            className="rounded-xl shadow-lg p-4 backdrop-blur-sm"
-            style={{ border: '1px solid #E4E0D9', backgroundColor: '#FAFAF7' }}
-          >
+          <div className="rounded-xl border border-border bg-card p-4 shadow-lg">
             <div className="flex items-start gap-3">
-              <div
-                className="flex size-9 shrink-0 items-center justify-center rounded-lg"
-                style={{ backgroundColor: '#EAE6DE' }}
-              >
-                <Cookie className="size-5" style={{ color: '#E8462A' }} />
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary">
+                <Cookie className="size-5 text-tool-active-text" />
               </div>
               <div className="flex-1">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-[14px] font-semibold" style={{ color: '#1A1917' }}>
-                    Cookie Notice
-                  </h4>
+                  <h4 className="text-[14px] font-semibold text-foreground">Cookie Notice</h4>
                   <button
                     onClick={handleDismiss}
-                    className="rounded-md p-1 transition-colors"
-                    style={{ color: '#6B6860' }}
+                    className="rounded-md p-2 text-muted-foreground transition-colors hover:bg-secondary"
                     aria-label="Dismiss cookie notice"
                   >
                     <X size={14} />
                   </button>
                 </div>
 
-                <p className="mt-2 text-[13px] leading-relaxed" style={{ color: '#6B6860' }}>
+                <p className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
                   We use cookies to enhance your experience.{' '}
                   <button
                     onClick={handleOpenPreferences}
-                    className="font-medium hover:underline"
-                    style={{ color: '#E8462A' }}
+                    className="font-medium text-foreground underline underline-offset-2"
                   >
                     Manage preferences
                   </button>
@@ -244,8 +232,7 @@ export default function CookieConsent() {
                 <div className="mt-4 flex items-center justify-end gap-3">
                   <button
                     onClick={handleAccept}
-                    className="rounded-lg px-4 py-2 text-[13px] font-medium transition-colors"
-                    style={{ backgroundColor: '#E8462A', color: '#FAFAF7' }}
+                    className="rounded-lg bg-action px-4 py-2 text-[13px] font-medium text-white transition-colors hover:bg-action-hover"
                     aria-label="Accept cookies"
                   >
                     Accept All
