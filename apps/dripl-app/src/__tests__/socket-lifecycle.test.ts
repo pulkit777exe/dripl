@@ -6,6 +6,7 @@ import {
   HEARTBEAT_INTERVAL_MS,
   type SocketLifecycleContext,
 } from '@/lib/collab/socket-lifecycle';
+import { MAX_RECONNECT_ATTEMPTS } from '@/lib/collab/reconnect';
 
 function fakeSocket() {
   return {
@@ -135,7 +136,7 @@ describe('handleSocketClose', () => {
     const ws = fakeSocket();
     const ctx = stubContext();
     ctx.wsRef.current = ws;
-    ctx.reconnectAttemptRef.current = 5;
+    ctx.reconnectAttemptRef.current = MAX_RECONNECT_ATTEMPTS;
     handleSocketClose(ws, 1006, ctx);
     expect(ctx.setConnectionMessage).toHaveBeenCalledWith('Connection lost — refresh to retry');
     expect(ctx.scheduled).toHaveLength(0);
