@@ -6,7 +6,9 @@ import { useShareLink, type SharePermission } from '@/hooks/useShareLink';
 import { useModalAnimation } from '@/hooks/useModalAnimation';
 import { apiClient } from '@/lib/api';
 import { CanvasModal } from './CanvasModal';
+import { CanvasDialogHeader } from './CanvasDialogChrome';
 import { SharePermissionToggle } from './SharePermissionToggle';
+import { FileRecipientAccess } from './FileRecipientAccess';
 
 interface Collaborator {
   userId: string;
@@ -103,41 +105,18 @@ export function ShareModal({
       onClose={onClose}
       labelledBy="share-modal-title"
       overlayStyle={{ backgroundColor: 'rgba(0, 0, 0, 0.3)' }}
-      contentClassName="rounded-xl shadow-lg w-[min(440px,calc(100vw-2rem))] max-h-[85dvh] overflow-y-auto"
+      contentClassName="rounded-xl shadow-lg w-full max-w-lg"
       contentStyle={{
         backgroundColor: 'var(--color-panel-bg)',
         border: '1px solid var(--color-panel-border)',
       }}
     >
-      <div
-        className="flex items-center justify-between px-5 py-3.5"
-        style={{ borderBottom: '1px solid var(--color-panel-border)' }}
-      >
-        <h2
-          id="share-modal-title"
-          className="text-[15px] font-semibold"
-          style={{ color: 'var(--color-panel-text)' }}
-        >
-          Share
-        </h2>
-        <button
-          onClick={onClose}
-          type="button"
-          className="canvas-tool-button rounded-md p-1 transition-colors"
-          style={{ color: 'var(--color-panel-text)' }}
-          aria-label="Close share dialog"
-          onMouseEnter={e => {
-            e.currentTarget.style.color = 'var(--color-panel-text)';
-            e.currentTarget.style.backgroundColor = '#E8E5DE';
-          }}
-          onMouseLeave={e => {
-            e.currentTarget.style.color = 'var(--color-panel-text)';
-            e.currentTarget.style.backgroundColor = 'transparent';
-          }}
-        >
-          <X size={18} />
-        </button>
-      </div>
+      <CanvasDialogHeader
+        id="share-modal-title"
+        title="Share"
+        closeLabel="Close share dialog"
+        onClose={onClose}
+      />
 
       <div className="p-5 space-y-4">
         <p className="text-[13px]" style={{ color: 'var(--color-panel-text)' }}>
@@ -177,9 +156,9 @@ export function ShareModal({
                 onClick={handleCopyLink}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-md text-[12px] font-medium transition-colors shrink-0"
                 style={{
-                  backgroundColor: share.copied ? '#FAE8E5' : '#E8462A',
-                  color: share.copied ? '#E8462A' : '#ffffff',
-                  border: share.copied ? '1px solid #E8462A' : 'none',
+                  backgroundColor: share.copied ? 'var(--color-accent)' : 'var(--color-action)',
+                  color: share.copied ? 'var(--color-action-text)' : '#ffffff',
+                  border: share.copied ? '1px solid var(--color-action)' : 'none',
                 }}
                 aria-label="Copy share link to clipboard"
                 disabled={isBusy}
@@ -239,6 +218,10 @@ export function ShareModal({
           </div>
         )}
 
+        {isOpen && !isCollaborating && canRevokeShare && fileId && (
+          <FileRecipientAccess key={fileId} fileId={fileId} />
+        )}
+
         {isCollaborating ? (
           <button
             onClick={() => {
@@ -246,7 +229,7 @@ export function ShareModal({
               onClose();
             }}
             className="w-full flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium rounded-md transition-colors"
-            style={{ backgroundColor: '#C0392B', color: '#ffffff' }}
+            style={{ backgroundColor: 'var(--color-destructive)', color: '#ffffff' }}
           >
             <Users size={16} />
             Stop Collaboration
@@ -257,7 +240,7 @@ export function ShareModal({
               onClick={handleShare}
               disabled={isBusy || confirmRevoke}
               className="flex-1 flex items-center gap-3 px-3 py-2.5 text-[13px] font-medium rounded-md transition-colors disabled:opacity-50"
-              style={{ backgroundColor: '#E8462A', color: '#ffffff' }}
+              style={{ backgroundColor: 'var(--color-action)', color: '#ffffff' }}
             >
               {isBusy ? <Check size={16} className="animate-pulse" /> : <Link2 size={16} />}
               {shareButtonLabel}
@@ -347,17 +330,8 @@ export function ShareModal({
           </div>
         )}
 
-        <button
-          onClick={onClose}
-          disabled={isBusy}
-          className="w-full py-2 text-[13px] font-medium rounded-md transition-colors disabled:opacity-50"
-          style={{
-            border: '1px solid var(--color-panel-border)',
-            backgroundColor: 'var(--color-panel-bg)',
-            color: 'var(--color-panel-text)',
-          }}
-        >
-          {isCollaborating ? 'Close' : 'Cancel'}
+        <button type="button" onClick={onClose} className="canvas-dialog-secondary w-full">
+          {isCollaborating || isBusy ? 'Close' : share.url || revoked ? 'Done' : 'Cancel'}
         </button>
       </div>
 
@@ -365,10 +339,13 @@ export function ShareModal({
         <div className="px-5 pb-5">
           <div
             className="flex items-center gap-2 px-3 py-2 rounded-md"
-            style={{ backgroundColor: '#FAE8E5', border: '1px solid #E8462A' }}
+            style={{
+              backgroundColor: 'var(--color-accent)',
+              border: '1px solid var(--color-action)',
+            }}
           >
-            <Check size={14} style={{ color: '#E8462A' }} />
-            <span className="text-[12px] font-medium" style={{ color: '#E8462A' }}>
+            <Check size={14} style={{ color: 'var(--color-action-text)' }} />
+            <span className="text-[12px] font-medium" style={{ color: 'var(--color-action-text)' }}>
               {feedbackMessage}
             </span>
           </div>
@@ -378,10 +355,13 @@ export function ShareModal({
         <div role="alert" className="px-5 pb-5">
           <div
             className="flex items-center gap-2 px-3 py-2 rounded-md"
-            style={{ backgroundColor: '#FAE8E5', border: '1px solid #E8462A' }}
+            style={{
+              backgroundColor: 'var(--color-accent)',
+              border: '1px solid var(--color-action)',
+            }}
           >
-            <X size={14} style={{ color: '#E8462A' }} />
-            <span className="text-[12px] font-medium" style={{ color: '#E8462A' }}>
+            <X size={14} style={{ color: 'var(--color-action-text)' }} />
+            <span className="text-[12px] font-medium" style={{ color: 'var(--color-action-text)' }}>
               {errorMessage || share.error}
             </span>
           </div>

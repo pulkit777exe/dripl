@@ -20,6 +20,27 @@ function mockShareResponse(url = 'https://dripl.test/share/tok-abc#key=server-ke
 describe('ShareModal', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    vi.spyOn(apiClient, 'listFileRecipients').mockResolvedValue({ recipients: [] });
+  });
+
+  it('lets only the owner grant and remove direct access', async () => {
+    const user = userEvent.setup();
+    const recipient = { id: 'recipient-1', name: 'Recipient', email: 'recipient@example.test' };
+    const grant = vi.spyOn(apiClient, 'grantFileRecipient').mockResolvedValue({ recipient });
+    const revoke = vi.spyOn(apiClient, 'revokeFileRecipient').mockResolvedValue();
+    render(<ShareModal isOpen onClose={() => {}} fileId="file-1" canRevokeShare />);
+    await user.type(screen.getByLabelText('Recipient email'), recipient.email);
+    await user.click(screen.getByRole('button', { name: 'Grant access' }));
+    expect(
+      await screen.findByText(`${recipient.email} can now view this canvas.`)
+    ).toBeInTheDocument();
+    expect(grant).toHaveBeenCalledWith('file-1', recipient.email);
+    await user.click(screen.getByRole('button', { name: `Remove access for ${recipient.email}` }));
+    expect(await screen.findByText(`Access removed for ${recipient.email}.`)).toBeInTheDocument();
+    expect(revoke).toHaveBeenCalledWith('file-1', recipient.id);
+    expect(
+      screen.queryByRole('button', { name: `Remove access for ${recipient.email}` })
+    ).not.toBeInTheDocument();
   });
 
   afterEach(() => {

@@ -194,6 +194,7 @@ function matchesCondition(actual: unknown, condition: unknown): boolean {
 
 export interface MatchContext {
   rowsOf(field: string, row: Row): Row[] | null;
+  rowOf(field: string, row: Row): Row | null | undefined;
 }
 
 const RELATION_QUANTIFIERS = new Set(['some', 'none', 'every']);
@@ -245,6 +246,10 @@ function matches(row: Row, where: Where | undefined, ctx: MatchContext): boolean
         );
       }
       return matchesRelationFilter(related, quantifiers, ctx);
+    }
+    if (condition !== null && typeof condition === 'object' && !Array.isArray(condition)) {
+      const single = ctx.rowOf(field, row);
+      if (single !== undefined) return single !== null && matches(single, condition as Where, ctx);
     }
     return matchesCondition(row[field], condition);
   });
@@ -335,6 +340,12 @@ function createFakeDb(): FakeDb {
     return rows(many.table).filter(candidate => candidate[many.foreignKey] === row.id);
   };
 
+  const relatedRowFor = (field: string, row: Row): Row | null | undefined => {
+    const table = RELATION_TABLE[field];
+    if (!table || !Object.hasOwn(row, `${field}Id`)) return undefined;
+    return rows(table).find(candidate => candidate.id === row[`${field}Id`]) ?? null;
+  };
+
   function resolveRelation(sourceTable: string, row: Row, field: string, spec: SelectMap): unknown {
     if (field === '_count') {
       const wanted = Object.keys((spec.select as SelectMap | undefined) ?? {});
@@ -389,7 +400,7 @@ function createFakeDb(): FakeDb {
     return projected;
   }
 
-  const ctx: MatchContext = { rowsOf: relatedRowsFor };
+  const ctx: MatchContext = { rowsOf: relatedRowsFor, rowOf: relatedRowFor };
 
   function buildModel(table: string): FakeModel {
     return {

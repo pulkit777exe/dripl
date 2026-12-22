@@ -39,8 +39,8 @@ export function SharePermissionToggle({ value, onChange, disabled }: SharePermis
             key={opt.value}
             className="flex items-start gap-2 rounded-md px-3 py-2.5 cursor-pointer transition-colors"
             style={{
-              border: `1px solid ${checked ? '#E8462A' : '#D4D0C9'}`,
-              backgroundColor: checked ? '#FAE8E5' : '#FAFAF7',
+              border: `1px solid ${checked ? 'var(--color-action)' : 'var(--color-border)'}`,
+              backgroundColor: checked ? 'var(--color-accent)' : 'var(--color-card)',
             }}
           >
             <input
@@ -55,14 +55,19 @@ export function SharePermissionToggle({ value, onChange, disabled }: SharePermis
             />
             <opt.Icon
               className="h-4 w-4 mt-0.5 shrink-0"
-              style={{ color: checked ? '#E8462A' : '#6B6860' }}
+              style={{
+                color: checked ? 'var(--color-action-text)' : 'var(--color-muted-foreground)',
+              }}
               aria-hidden="true"
             />
             <div className="flex flex-col">
-              <span className="text-[13px] font-medium" style={{ color: '#1A1917' }}>
+              <span
+                className="text-[13px] font-medium"
+                style={{ color: 'var(--color-foreground)' }}
+              >
                 {opt.label}
               </span>
-              <span className="text-[11px]" style={{ color: '#6B6860' }}>
+              <span className="text-[11px]" style={{ color: 'var(--color-muted-foreground)' }}>
                 {opt.description}
               </span>
             </div>

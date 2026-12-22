@@ -26,16 +26,24 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
   const [isCreatingCanvas, setIsCreatingCanvas] = useState(false);
   const createInFlightRef = useRef(false);
   const seededRef = useRef(false);
+  const requestRef = useRef(0);
 
   const loadData = useCallback(async (searchValue: string, pageNum: number) => {
-    const response = await apiClient.listSharedFiles({
-      search: searchValue || undefined,
-      page: pageNum,
-      limit: PAGE_SIZE,
-    });
-    setFiles(response.files);
-    setTotal(response.total);
-    setPage(response.page);
+    const request = ++requestRef.current;
+    try {
+      const response = await apiClient.listSharedFiles({
+        search: searchValue || undefined,
+        page: pageNum,
+        limit: PAGE_SIZE,
+      });
+      if (request !== requestRef.current) return;
+      setFiles(response.files);
+      setTotal(response.total);
+      setPage(response.page);
+    } catch (error) {
+      if (request === requestRef.current)
+        setActionError(error instanceof Error ? error.message : 'Failed to load shared canvases');
+    }
   }, []);
 
   useEffect(() => {
@@ -44,15 +52,18 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
       return;
     }
     setActionError(null);
+    requestRef.current += 1;
     const timeout = window.setTimeout(() => {
       void loadData(search.trim(), 1);
     }, 250);
-    return () => window.clearTimeout(timeout);
+    return () => {
+      window.clearTimeout(timeout);
+      requestRef.current += 1;
+    };
   }, [loadData, search]);
 
   const handlePageChange = useCallback(
     (newPage: number) => {
-      setPage(newPage);
       void loadData(search.trim(), newPage);
     },
     [loadData, search]
@@ -137,16 +148,18 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
         updatedAt: file.updatedAt,
         createdAt: file.createdAt,
         preview: file.preview,
+        canManage: ownedFileIds.has(file.id),
+        href: ownedFileIds.has(file.id) ? undefined : `/file/${file.id}/shared`,
       })),
-    [files]
+    [files, ownedFileIds]
   );
 
   return (
-    <div className="flex h-dvh w-full bg-[#F0EDE6]">
+    <div className="flex h-full w-full bg-background">
       <div className="flex-1 flex flex-col min-w-0">
-        <header className="flex items-center justify-between border-b border-[#E4E0D9] bg-[#FAFAF7] px-6 py-3">
+        <header className="flex flex-col justify-between gap-4 border-b border-border bg-card px-4 py-5 sm:flex-row sm:items-center sm:px-6">
           <div className="flex items-center gap-3">
-            <h1 className="text-[15px] font-semibold text-[#1A1917]">Shared with You</h1>
+            <h1 className="font-pixel text-2xl sm:text-3xl text-foreground">Shared with You</h1>
           </div>
           <div className="flex items-center gap-3">
             <div className="relative">
@@ -154,10 +167,10 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
                 value={search}
                 onChange={event => setSearch(event.target.value)}
                 placeholder="Search shared files..."
-                className="w-56 h-8 rounded-md border border-[#D4D0C9] bg-white px-3 py-1.5 pl-8 text-[13px] text-[#1A1917] placeholder:text-[#9B9890] focus:outline-none focus:border-[#E8462A] transition-colors"
+                className="h-11 w-full rounded-xl sm:w-64 border border-border bg-card px-3 py-1.5 pl-8 text-[13px] text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-ring transition-colors"
               />
               <svg
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#9B9890]"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
@@ -173,7 +186,7 @@ export function SharedFiles({ initial }: { initial: SharedFilesInitialData }) {
           </div>
         </header>
         {actionError && (
-          <div className="mx-6 mt-4 rounded-md border border-[#F5C2B8] bg-[#FDF2F0] px-3 py-2 text-[13px] text-[#8B2A1A]">
+          <div className="mx-4 mt-4 sm:mx-6 rounded-md border border-error-border bg-error-bg px-3 py-2 text-[13px] text-error">
             {actionError}
           </div>
         )}

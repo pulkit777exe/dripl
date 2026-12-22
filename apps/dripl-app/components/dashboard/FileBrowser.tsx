@@ -1,9 +1,9 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, useRef } from 'react';
 import {
   File,
+  FolderInput,
   MoreHorizontal,
   Plus,
   Grid3X3,
@@ -18,6 +18,13 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { formatDistanceToNow } from 'date-fns';
 import { EmptyFilesState } from '@/components/ui/EmptyState';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 
 type FileItem = {
   id: string;
@@ -25,6 +32,8 @@ type FileItem = {
   updatedAt: string;
   createdAt: string;
   preview?: string | null;
+  href?: string;
+  canManage?: boolean;
 };
 
 interface FileBrowserProps {
@@ -40,15 +49,7 @@ interface FileBrowserProps {
   onOpenLocalCanvas?: () => void;
   onDeleteFile?: (id: string) => void;
   onRenameFile?: (id: string, name: string) => void;
-}
-
-function DropdownMenu({ className, children }: { className?: string; children: React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setOpen(true));
-    return () => cancelAnimationFrame(raf);
-  }, []);
-  return <div className={`t-dropdown ${open ? 'is-open' : ''} ${className ?? ''}`}>{children}</div>;
+  onMoveFile?: (id: string) => void;
 }
 
 export function FileBrowser({
@@ -64,59 +65,20 @@ export function FileBrowser({
   onOpenLocalCanvas,
   onDeleteFile,
   onRenameFile,
+  onMoveFile,
 }: FileBrowserProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [deleteAnimState, setDeleteAnimState] = useState<'closed' | 'opening' | 'open' | 'closing'>(
-    'closed'
-  );
-  const [localDeleteId, setLocalDeleteId] = useState<string | null>(null);
-  const prevDeleteRef = useRef<string | null>(null);
-  const closingRef = useRef(false);
-
-  useEffect(() => {
-    if (deleteConfirmId && !prevDeleteRef.current && !closingRef.current) {
-      prevDeleteRef.current = deleteConfirmId;
-      setLocalDeleteId(deleteConfirmId);
-      setDeleteAnimState('opening');
-    } else if (!deleteConfirmId && prevDeleteRef.current) {
-      prevDeleteRef.current = null;
-      setDeleteAnimState('closing');
-    }
-  }, [deleteConfirmId]);
-
-  useEffect(() => {
-    if (deleteAnimState === 'opening') {
-      const raf = requestAnimationFrame(() => setDeleteAnimState('open'));
-      return () => cancelAnimationFrame(raf);
-    }
-    if (deleteAnimState === 'closing') {
-      const ms =
-        parseFloat(
-          getComputedStyle(document.documentElement).getPropertyValue('--modal-close-dur')
-        ) || 150;
-      const timer = setTimeout(() => {
-        setDeleteAnimState('closed');
-        setLocalDeleteId(null);
-        closingRef.current = false;
-        prevDeleteRef.current = null;
-        setDeleteConfirmId(null);
-      }, ms);
-      return () => clearTimeout(timer);
-    }
-  }, [deleteAnimState]);
-
-  const canRenameFile = onRenameFile !== undefined;
-  const canDeleteFile = onDeleteFile !== undefined;
-  const hasFileActions = canRenameFile || canDeleteFile;
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuFocusTransferRef = useRef<string | null>(null);
+  const newButtonRef = useRef<HTMLButtonElement>(null);
 
   const startRename = (file: FileItem) => {
     setEditingId(file.id);
     setEditName(file.name);
-    setOpenMenuId(null);
   };
 
   const commitRename = () => {
@@ -127,75 +89,156 @@ export function FileBrowser({
     setEditName('');
   };
 
-  const handleDelete = (id: string) => {
-    setDeleteConfirmId(id);
-    setOpenMenuId(null);
-  };
-
   const confirmDelete = () => {
-    if (localDeleteId) {
-      onDeleteFile?.(localDeleteId);
-      setDeleteAnimState('closing');
-      closingRef.current = true;
-    }
+    if (deleteConfirmId) onDeleteFile?.(deleteConfirmId);
+    setDeleteConfirmId(null);
   };
 
-  const handleCloseDelete = () => {
-    if (deleteAnimState === 'open') {
-      setDeleteAnimState('closing');
-      closingRef.current = true;
-    }
+  const restoreActionFocus = () => {
+    const target = menuTriggerRef.current;
+    if (target?.isConnected) target.focus();
+    else newButtonRef.current?.focus();
   };
 
-  const deleteModalState =
-    deleteAnimState === 'open' ? 'is-open' : deleteAnimState === 'closing' ? 'is-closing' : '';
+  const renderFileName = (file: FileItem) =>
+    editingId === file.id ? (
+      <input
+        aria-label={`Rename ${file.name}`}
+        value={editName}
+        onChange={event => setEditName(event.target.value)}
+        onBlur={commitRename}
+        onKeyDown={event => {
+          if (event.key === 'Enter') commitRename();
+          if (event.key === 'Escape') setEditingId(null);
+        }}
+        className="pointer-events-auto relative z-10 w-full min-w-0 rounded-md border border-border bg-card px-2 py-1 text-sm text-foreground"
+        autoFocus
+      />
+    ) : (
+      <span className="block truncate font-medium text-foreground">{file.name}</span>
+    );
+
+  const renderFileActions = (file: FileItem) => {
+    if (file.canManage === false || (!onRenameFile && !onDeleteFile && !onMoveFile)) return null;
+    return (
+      <DropdownMenu
+        modal={false}
+        open={openMenuId === file.id}
+        onOpenChange={open =>
+          setOpenMenuId(previous => (open ? file.id : previous === file.id ? null : previous))
+        }
+      >
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Actions for ${file.name}`}
+            data-file-action-id={file.id}
+            onFocus={event => {
+              menuTriggerRef.current = event.currentTarget;
+            }}
+            className="pointer-events-auto relative z-10 inline-grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-card text-muted-foreground shadow-sm transition-colors hover:bg-secondary hover:text-foreground"
+          >
+            <MoreHorizontal className="size-5" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="end"
+          className="min-w-36 rounded-xl border-border p-1.5 data-[state=closed]:animate-none"
+          onInteractOutside={event => {
+            const target = event.detail.originalEvent.target;
+            if (
+              target instanceof Element &&
+              target.closest('[data-file-action-id]')?.getAttribute('data-file-action-id') ===
+                file.id
+            ) {
+              event.preventDefault();
+            }
+          }}
+          onCloseAutoFocus={event => {
+            if (menuFocusTransferRef.current === file.id) {
+              event.preventDefault();
+              menuFocusTransferRef.current = null;
+            }
+          }}
+        >
+          {onRenameFile && (
+            <DropdownMenuItem
+              onSelect={() => {
+                menuFocusTransferRef.current = file.id;
+                startRename(file);
+              }}
+            >
+              <Pencil aria-hidden="true" />
+              Rename
+            </DropdownMenuItem>
+          )}
+          {onMoveFile && (
+            <DropdownMenuItem
+              onSelect={() => {
+                menuFocusTransferRef.current = file.id;
+                onMoveFile(file.id);
+              }}
+            >
+              <FolderInput aria-hidden="true" />
+              Move to collection
+            </DropdownMenuItem>
+          )}
+          {onDeleteFile && (
+            <DropdownMenuItem
+              className="text-error focus:text-error"
+              onSelect={() => {
+                menuFocusTransferRef.current = file.id;
+                setDeleteConfirmId(file.id);
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+              Delete
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
 
   return (
-    <div className="flex-1 overflow-auto bg-[#F0EDE6] p-4 sm:p-6">
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <h2 className="text-[15px] font-semibold text-[#1A1917]">All Files</h2>
-          <span className="text-[12px] text-[#9B9890]">({files.length})</span>
+    <div className="flex-1 overflow-auto bg-background p-4 sm:p-6 lg:p-8">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <h2 className="font-pixel text-xl">All Files</h2>
+          <span className="text-sm text-muted-foreground">({total || files.length})</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-0.5 rounded-md border border-[#D4D0C9] bg-white p-0.5">
+          <div className="flex items-center gap-0.5 rounded-xl border border-border bg-card p-0.5">
             <button
               type="button"
               aria-label="Grid view"
               aria-pressed={viewMode === 'grid'}
               onClick={() => setViewMode('grid')}
-              className={`p-1.5 rounded t-theme ${
-                viewMode === 'grid'
-                  ? 'bg-[#E8E5DE] text-[#1A1917]'
-                  : 'text-[#9B9890] hover:text-[#1A1917]'
-              }`}
+              className="grid size-10 place-items-center rounded-lg text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground"
             >
-              <Grid3X3 className="h-3.5 w-3.5" />
+              <Grid3X3 className="size-4" aria-hidden="true" />
             </button>
             <button
               type="button"
               aria-label="List view"
               aria-pressed={viewMode === 'list'}
               onClick={() => setViewMode('list')}
-              className={`p-1.5 rounded t-theme ${
-                viewMode === 'list'
-                  ? 'bg-[#E8E5DE] text-[#1A1917]'
-                  : 'text-[#9B9890] hover:text-[#1A1917]'
-              }`}
+              className="grid size-10 place-items-center rounded-lg text-muted-foreground transition-colors hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground"
             >
-              <List className="h-3.5 w-3.5" />
+              <List className="size-4" aria-hidden="true" />
             </button>
           </div>
 
           <button
+            ref={newButtonRef}
             type="button"
             aria-label="New canvas"
             onClick={onStartNewCanvas}
             disabled={isCreatingCanvas}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#E8462A] text-white text-[13px] font-medium hover:bg-[#D93D22] transition-colors disabled:opacity-60 disabled:cursor-wait"
+            className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-action px-4 text-sm font-semibold text-white transition-colors hover:bg-action-hover disabled:cursor-wait disabled:opacity-60"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="size-4" aria-hidden="true" />
             {isCreatingCanvas ? 'Creating…' : 'New Canvas'}
           </button>
 
@@ -203,7 +246,7 @@ export function FileBrowser({
             type="button"
             aria-label="Open local canvas"
             onClick={onOpenLocalCanvas}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#D4D0C9] bg-white text-[#1A1917] text-[13px] font-medium hover:bg-[#E8E5DE] transition-colors"
+            className="inline-flex min-h-11 items-center rounded-xl border border-border bg-card px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary"
           >
             Local Canvas
           </button>
@@ -211,228 +254,116 @@ export function FileBrowser({
       </div>
 
       {isLoading && (
-        <p role="status" className="mb-3 text-sm text-[#6B6860]">
+        <p role="status" className="mb-3 text-sm text-muted-foreground">
           Loading files…
         </p>
       )}
 
       {files.length === 0 && search ? (
-        <p className="py-10 text-center text-sm text-[#6B6860]">
+        <p className="rounded-2xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
           No canvases match “{search}”. Try a different search.
         </p>
       ) : files.length === 0 ? (
         <EmptyFilesState onCreateCanvas={onStartNewCanvas} isCreating={isCreatingCanvas} />
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+        <div className="grid grid-cols-1 gap-4 min-[420px]:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {files.map(file => (
-            <Link
+            <article
               key={file.id}
-              href={`/file/${file.id}`}
-              className="group relative rounded-lg border border-[#E4E0D9] bg-[#FAFAF7] hover:border-[#D4D0C9] hover:shadow-sm t-theme"
+              className="group relative min-w-0 rounded-2xl border border-border bg-card transition-shadow hover:shadow-md"
             >
-              <div className="relative aspect-square bg-[#E8E5DE]/40 flex items-center justify-center rounded-t-lg overflow-hidden">
+              <Link
+                href={file.href ?? `/file/${file.id}`}
+                aria-label={file.name}
+                className="absolute inset-0 rounded-2xl"
+              />
+              <div className="pointer-events-none relative aspect-[1.5] overflow-hidden rounded-t-2xl bg-secondary/60">
                 {file.preview ? (
                   <Image
                     src={file.preview}
-                    alt={file.name}
+                    alt=""
                     fill
-                    sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 20vw"
+                    sizes="(max-width: 640px) 50vw, 33vw"
                     unoptimized
-                    className="w-full h-full object-cover"
+                    className="object-cover"
                   />
                 ) : (
-                  <File className="h-10 w-10 text-[#D4D0C9]" />
+                  <div className="grid h-full place-items-center">
+                    <File className="size-10 text-muted-foreground/60" aria-hidden="true" />
+                  </div>
                 )}
               </div>
-              <div className="p-3">
-                {editingId === file.id ? (
-                  <input
-                    value={editName}
-                    onChange={e => setEditName(e.target.value)}
-                    onBlur={commitRename}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') commitRename();
-                      if (e.key === 'Escape') setEditingId(null);
-                    }}
-                    className="w-full text-[13px] font-medium bg-white border border-[#D4D0C9] rounded-md px-2 py-1 text-[#1A1917] outline-none focus:border-[#E8462A] focus:ring-1 focus:ring-[#E8462A]/20"
-                    autoFocus
-                  />
-                ) : (
-                  <p className="text-[13px] font-medium text-[#1A1917] truncate">{file.name}</p>
-                )}
-                <p className="text-[11px] text-[#9B9890] mt-0.5">
-                  {formatDistanceToNow(new Date(file.updatedAt), {
-                    addSuffix: true,
-                  })}
+              <div className="pointer-events-none relative min-w-0 px-4 pt-3.5 pb-4 text-sm">
+                {renderFileName(file)}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {formatDistanceToNow(new Date(file.updatedAt), { addSuffix: true })}
                 </p>
               </div>
-              {hasFileActions && (
-                <div className="absolute top-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                  <button
-                    onClick={e => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setOpenMenuId(openMenuId === file.id ? null : file.id);
-                    }}
-                    className="p-1.5 rounded-lg bg-[#FAFAF7]/90 hover:bg-[#FAFAF7] shadow-sm border border-[#E4E0D9]/50"
-                  >
-                    <MoreHorizontal className="h-4 w-4" style={{ color: '#6B6860' }} />
-                  </button>
-                  {openMenuId === file.id && (
-                    <DropdownMenu className="absolute right-0 top-9 w-40 rounded-xl shadow-lg py-1.5 z-50 bg-[#FAFAF7] border border-[#E4E0D9]">
-                      {canRenameFile && (
-                        <button
-                          onClick={e => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            startRename(file);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:opacity-80 text-[#1A1917]"
-                        >
-                          <Pencil size={14} className="text-[#6B6860]" />
-                          Rename
-                        </button>
-                      )}
-                      {canDeleteFile && (
-                        <button
-                          onClick={e => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleDelete(file.id);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:opacity-80"
-                          style={{ color: '#e03131' }}
-                        >
-                          <Trash2 size={14} />
-                          Delete
-                        </button>
-                      )}
-                    </DropdownMenu>
-                  )}
-                </div>
-              )}
-            </Link>
+              <div className="absolute top-2 right-2">{renderFileActions(file)}</div>
+            </article>
           ))}
         </div>
       ) : (
-        <div className="rounded-xl border border-[#E4E0D9] bg-[#FAFAF7] overflow-hidden">
-          <div className="grid grid-cols-12 gap-4 px-5 py-3 text-xs font-medium text-[#6B6860] bg-[#F0EDE6] border-b border-[#E4E0D9]">
-            <div className="col-span-6">Name</div>
-            <div className="col-span-2">Created</div>
-            <div className="col-span-2 text-right">Modified</div>
-            <div className="col-span-2"></div>
+        <div className="rounded-2xl border border-border bg-card">
+          <div className="grid grid-cols-[minmax(0,1fr)_7rem_2.5rem] gap-3 rounded-t-2xl border-b border-border bg-secondary/60 px-4 py-3 text-xs font-medium text-muted-foreground lg:grid-cols-[minmax(0,1fr)_8rem_8rem_2.5rem]">
+            <div>Name</div>
+            <div className="hidden lg:block">Created</div>
+            <div className="text-right">Modified</div>
+            <div></div>
           </div>
-          <div className="divide-y divide-[#E4E0D9]">
+          <div className="divide-y divide-border">
             {files.map(file => (
-              <Link
+              <article
                 key={file.id}
-                href={`/file/${file.id}`}
-                className="grid grid-cols-12 gap-4 px-5 py-3 items-center hover:bg-white transition-colors group"
+                className="group relative grid min-w-0 grid-cols-[minmax(0,1fr)_7rem_2.5rem] items-center gap-3 px-4 py-3 transition-colors hover:bg-secondary/40 lg:grid-cols-[minmax(0,1fr)_8rem_8rem_2.5rem]"
               >
-                <div className="col-span-6 flex items-center gap-3">
-                  <div className="relative w-9 h-9 rounded-lg bg-[#E8E5DE] flex items-center justify-center overflow-hidden shrink-0">
+                <Link
+                  href={file.href ?? `/file/${file.id}`}
+                  aria-label={file.name}
+                  className="absolute inset-0 rounded-[inherit]"
+                />
+                <div className="pointer-events-none relative flex min-w-0 items-center gap-3 text-sm">
+                  <div className="relative grid size-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-secondary">
                     {file.preview ? (
                       <Image
                         src={file.preview}
-                        alt={file.name}
+                        alt=""
                         fill
-                        sizes="36px"
+                        sizes="40px"
                         unoptimized
-                        className="w-full h-full object-cover"
+                        className="object-cover"
                       />
                     ) : (
-                      <File className="h-4 w-4 text-[#6B6860]" />
+                      <File className="size-4 text-muted-foreground" aria-hidden="true" />
                     )}
                   </div>
-                  {editingId === file.id ? (
-                    <input
-                      value={editName}
-                      onChange={e => setEditName(e.target.value)}
-                      onBlur={commitRename}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') commitRename();
-                        if (e.key === 'Escape') setEditingId(null);
-                      }}
-                      className="text-sm font-medium bg-white border border-[#D4D0C9] rounded-md px-2 py-1 text-[#1A1917] outline-none focus:border-[#E8462A] focus:ring-1 focus:ring-[#E8462A]/20"
-                      autoFocus
-                    />
-                  ) : (
-                    <span className="text-sm font-medium text-[#1A1917]">{file.name}</span>
-                  )}
+                  <div className="min-w-0 flex-1">{renderFileName(file)}</div>
                 </div>
-                <div className="col-span-2 text-xs text-[#6B6860]">
-                  {formatDistanceToNow(new Date(file.createdAt), {
-                    addSuffix: true,
-                  })}
+                <div className="pointer-events-none relative hidden text-xs text-muted-foreground lg:block">
+                  {formatDistanceToNow(new Date(file.createdAt), { addSuffix: true })}
                 </div>
-                <div className="col-span-2 text-xs text-[#6B6860] text-right">
-                  {formatDistanceToNow(new Date(file.updatedAt), {
-                    addSuffix: true,
-                  })}
+                <div className="pointer-events-none relative text-right text-xs text-muted-foreground">
+                  {formatDistanceToNow(new Date(file.updatedAt), { addSuffix: true })}
                 </div>
-                <div className="col-span-2 flex items-center justify-end gap-1">
-                  {hasFileActions && (
-                    <button
-                      onClick={e => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setOpenMenuId(openMenuId === file.id ? null : file.id);
-                      }}
-                      className="opacity-0 group-hover:opacity-100 p-1.5 hover:bg-[#E8E5DE] rounded-lg t-theme"
-                    >
-                      <MoreHorizontal className="h-4 w-4" style={{ color: '#6B6860' }} />
-                    </button>
-                  )}
-                  {hasFileActions && openMenuId === file.id && (
-                    <DropdownMenu className="absolute right-16 top-12 w-40 rounded-xl shadow-lg py-1.5 z-50 bg-[#FAFAF7] border border-[#E4E0D9]">
-                      {canRenameFile && (
-                        <button
-                          onClick={e => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            startRename(file);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:opacity-80 text-[#1A1917]"
-                        >
-                          <Pencil size={14} className="text-[#6B6860]" />
-                          Rename
-                        </button>
-                      )}
-                      {canDeleteFile && (
-                        <button
-                          onClick={e => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleDelete(file.id);
-                          }}
-                          className="w-full flex items-center gap-2.5 px-3 py-2 text-[13px] transition-colors hover:opacity-80"
-                          style={{ color: '#e03131' }}
-                        >
-                          <Trash2 size={14} />
-                          Delete
-                        </button>
-                      )}
-                    </DropdownMenu>
-                  )}
-                </div>
-              </Link>
+                <div className="flex justify-end">{renderFileActions(file)}</div>
+              </article>
             ))}
           </div>
         </div>
       )}
 
       {total > pageSize && (
-        <div className="flex items-center justify-center gap-2 py-6 border-t border-[#E4E0D9]">
+        <div className="mt-6 flex items-center justify-center gap-2">
           <button
             onClick={() => onPageChange?.(page - 1)}
             type="button"
             aria-label="Previous page"
             disabled={isLoading || page <= 1}
-            className="p-2 rounded-lg border border-[#D4D0C9] hover:bg-[#E8E5DE] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="grid size-11 place-items-center rounded-xl border border-border bg-card transition-colors hover:bg-secondary disabled:opacity-50"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="size-4" aria-hidden="true" />
           </button>
-          <span className="text-sm text-[#6B6860]">
+          <span className="px-2 text-sm text-muted-foreground">
             Page {page} of {Math.ceil(total / pageSize)}
           </span>
           <button
@@ -440,57 +371,53 @@ export function FileBrowser({
             type="button"
             aria-label="Next page"
             disabled={isLoading || page >= Math.ceil(total / pageSize)}
-            className="p-2 rounded-lg border border-[#D4D0C9] hover:bg-[#E8E5DE] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            className="grid size-11 place-items-center rounded-xl border border-border bg-card transition-colors hover:bg-secondary disabled:opacity-50"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="size-4" aria-hidden="true" />
           </button>
         </div>
       )}
 
-      {deleteAnimState !== 'closed' &&
-        typeof document !== 'undefined' &&
-        createPortal(
-          <div
-            className={`fixed inset-0 z-[400] flex items-center justify-center p-4 bg-black/30 backdrop-blur-sm t-modal ${deleteModalState}`}
-            onClick={handleCloseDelete}
-          >
-            <div
-              className="w-full max-w-sm rounded-xl shadow-lg overflow-hidden bg-[#FAFAF7] border border-[#E4E0D9]"
-              onClick={e => e.stopPropagation()}
+      <Dialog
+        open={deleteConfirmId !== null}
+        onOpenChange={open => {
+          if (!open) setDeleteConfirmId(null);
+        }}
+      >
+        <DialogContent
+          className="w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-card"
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            restoreActionFocus();
+          }}
+        >
+          <div className="grid size-11 place-items-center rounded-xl bg-error-bg text-error">
+            <AlertTriangle className="size-5" aria-hidden="true" />
+          </div>
+          <DialogTitle>Delete Canvas</DialogTitle>
+          <DialogDescription>
+            Are you sure you want to delete this canvas? This will permanently remove the file and
+            all its content.
+          </DialogDescription>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              autoFocus
+              onClick={() => setDeleteConfirmId(null)}
+              className="min-h-11 rounded-xl border border-border bg-card px-4 text-sm font-medium hover:bg-secondary"
             >
-              <div className="p-5">
-                <div className="flex items-center gap-3 mb-4">
-                  <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#FAE8E5]">
-                    <AlertTriangle size={20} className="text-[#e03131]" />
-                  </div>
-                  <div>
-                    <h3 className="text-[15px] font-semibold text-[#1A1917]">Delete Canvas</h3>
-                    <p className="text-[12px] text-[#6B6860]">This action cannot be undone</p>
-                  </div>
-                </div>
-                <p className="text-[13px] text-[#6B6860] mb-5">
-                  Are you sure you want to delete this canvas? This will permanently remove the file
-                  and all its content.
-                </p>
-                <div className="flex gap-2 justify-end">
-                  <button
-                    onClick={handleCloseDelete}
-                    className="px-3 py-1.5 text-[13px] text-[#6B6860] hover:text-[#1A1917] transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={confirmDelete}
-                    className="px-3 py-1.5 bg-[#e03131] text-white text-[13px] font-medium rounded-md hover:bg-[#c2252d] transition-colors"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={confirmDelete}
+              className="min-h-11 rounded-xl bg-action px-4 text-sm font-semibold text-white hover:bg-action-hover"
+            >
+              Delete
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

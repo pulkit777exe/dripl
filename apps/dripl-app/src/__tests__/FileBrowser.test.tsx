@@ -31,7 +31,9 @@ function rowLink(name: string): HTMLElement {
 }
 
 function rowActionButtons(name: string): HTMLElement[] {
-  return within(rowLink(name)).queryAllByRole('button');
+  const row = rowLink(name).closest('article');
+  if (!(row instanceof HTMLElement)) throw new Error(`row "${name}" not found`);
+  return within(row).queryAllByRole('button');
 }
 
 function rowActionButton(name: string): HTMLElement {
@@ -58,16 +60,13 @@ async function openRowMenu(user: UserEvent, name: string): Promise<void> {
 }
 
 function deleteConfirmation(): HTMLElement {
-  const heading = screen.getByRole('heading', { name: /^delete canvas$/i });
-  const root = heading.closest('.t-modal');
-  if (!(root instanceof HTMLElement)) throw new Error('delete confirmation not rendered');
-  return root;
+  return screen.getByRole('dialog', { name: /^delete canvas$/i });
 }
 
 async function openDeleteConfirmation(user: UserEvent, name: string): Promise<HTMLElement> {
   await openRowMenu(user, name);
-  await user.click(screen.getByRole('button', { name: /^delete$/i }));
-  await waitFor(() => expect(deleteConfirmation()).toHaveClass('is-open'));
+  await user.click(screen.getByRole('menuitem', { name: /^delete$/i }));
+  await waitFor(() => expect(deleteConfirmation()).toBeVisible());
   return deleteConfirmation();
 }
 
@@ -112,6 +111,15 @@ describe('FileBrowser', () => {
     { name: 'grid', toggle: /grid view/i },
     { name: 'list', toggle: /list view/i },
   ])('$name view', ({ toggle }) => {
+    it('keeps the actions outside the navigation link', async () => {
+      const user = userEvent.setup();
+      renderBrowser({ onRenameFile: vi.fn(), onDeleteFile: vi.fn() });
+      await switchView(user, toggle);
+
+      expect(within(rowLink('Alpha canvas')).queryByRole('button')).toBeNull();
+      expect(rowActionButton('Alpha canvas')).toHaveAccessibleName('Actions for Alpha canvas');
+    });
+
     it('renders no row menu at all when neither mutation handler is supplied', async () => {
       const user = userEvent.setup();
       renderBrowser();
@@ -120,8 +128,8 @@ describe('FileBrowser', () => {
       for (const file of FILES) {
         expect(rowActionButtons(file.name)).toHaveLength(0);
       }
-      expect(screen.queryByRole('button', { name: /^rename$/i })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /^rename$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /^delete$/i })).not.toBeInTheDocument();
 
       expect(rowLink('Alpha canvas')).toHaveAttribute('href', '/file/file-1');
     });
@@ -132,8 +140,8 @@ describe('FileBrowser', () => {
       await switchView(user, toggle);
       await openRowMenu(user, 'Alpha canvas');
 
-      expect(screen.getByRole('button', { name: /^rename$/i })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /^rename$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /^delete$/i })).not.toBeInTheDocument();
 
       expect(rowActionButtons('Beta canvas')).toHaveLength(1);
     });
@@ -144,8 +152,8 @@ describe('FileBrowser', () => {
       await switchView(user, toggle);
       await openRowMenu(user, 'Alpha canvas');
 
-      expect(screen.getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^rename$/i })).not.toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /^delete$/i })).toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /^rename$/i })).not.toBeInTheDocument();
     });
 
     it('offers both actions when both handlers are supplied', async () => {
@@ -154,8 +162,8 @@ describe('FileBrowser', () => {
       await switchView(user, toggle);
       await openRowMenu(user, 'Alpha canvas');
 
-      expect(screen.getByRole('button', { name: /^rename$/i })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^delete$/i })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /^rename$/i })).toBeInTheDocument();
+      expect(screen.getByRole('menuitem', { name: /^delete$/i })).toBeInTheDocument();
     });
 
     it('keeps one menu open at a time and toggles it closed on re-click', async () => {
@@ -164,13 +172,13 @@ describe('FileBrowser', () => {
       await switchView(user, toggle);
 
       await openRowMenu(user, 'Alpha canvas');
-      expect(screen.getAllByRole('button', { name: /^rename$/i })).toHaveLength(1);
+      expect(screen.getAllByRole('menuitem', { name: /^rename$/i })).toHaveLength(1);
 
       await openRowMenu(user, 'Beta canvas');
-      expect(screen.getAllByRole('button', { name: /^rename$/i })).toHaveLength(1);
+      expect(screen.getAllByRole('menuitem', { name: /^rename$/i })).toHaveLength(1);
 
       await openRowMenu(user, 'Beta canvas');
-      expect(screen.queryByRole('button', { name: /^rename$/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('menuitem', { name: /^rename$/i })).not.toBeInTheDocument();
     });
 
     it('renames through onRenameFile with the row id and the committed name', async () => {
@@ -179,7 +187,7 @@ describe('FileBrowser', () => {
       renderBrowser({ onRenameFile });
       await switchView(user, toggle);
       await openRowMenu(user, 'Alpha canvas');
-      await user.click(screen.getByRole('button', { name: /^rename$/i }));
+      await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
 
       const input = screen.getByDisplayValue('Alpha canvas');
       await user.clear(input);
@@ -215,7 +223,7 @@ describe('FileBrowser', () => {
       renderBrowser({ onRenameFile });
 
       await openRowMenu(user, 'Alpha canvas');
-      await user.click(screen.getByRole('button', { name: /^rename$/i }));
+      await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
       await user.clear(screen.getByDisplayValue('Alpha canvas'));
       await user.type(screen.getByRole('textbox'), '  Padded canvas  ');
       await user.keyboard('{Enter}');
@@ -229,7 +237,7 @@ describe('FileBrowser', () => {
       renderBrowser({ onRenameFile });
 
       await openRowMenu(user, 'Alpha canvas');
-      await user.click(screen.getByRole('button', { name: /^rename$/i }));
+      await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
       await user.clear(screen.getByDisplayValue('Alpha canvas'));
       await user.type(screen.getByRole('textbox'), '   ');
       await user.keyboard('{Enter}');
@@ -244,7 +252,7 @@ describe('FileBrowser', () => {
       renderBrowser({ onRenameFile });
 
       await openRowMenu(user, 'Alpha canvas');
-      await user.click(screen.getByRole('button', { name: /^rename$/i }));
+      await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
       await user.clear(screen.getByDisplayValue('Alpha canvas'));
       await user.type(screen.getByRole('textbox'), 'Abandoned canvas');
       await user.keyboard('{Escape}');
@@ -258,9 +266,9 @@ describe('FileBrowser', () => {
       renderBrowser({ onRenameFile: vi.fn() });
 
       await openRowMenu(user, 'Alpha canvas');
-      await user.click(screen.getByRole('button', { name: /^rename$/i }));
+      await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
       await openRowMenu(user, 'Beta canvas');
-      await user.click(screen.getByRole('button', { name: /^rename$/i }));
+      await user.click(screen.getByRole('menuitem', { name: /^rename$/i }));
 
       expect(screen.getAllByRole('textbox')).toHaveLength(1);
       expect(screen.getByDisplayValue('Beta canvas')).toBeInTheDocument();

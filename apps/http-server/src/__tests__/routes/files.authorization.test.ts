@@ -1,4 +1,3 @@
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@dripl/db', async () => {
@@ -100,11 +99,52 @@ describe('files authorisation — outsider against owner resources', () => {
     expect(JSON.stringify(response.body)).not.toContain('Owner canvas');
   });
 
+  it('opens a shared file only for its recipient and leaves owner-only mutations protected', async () => {
+    const path = `/api/files/${OWNER_FILE}/shared`;
+    expect((await get(app, path, OUTSIDER_ID)).status).toBe(404);
+    fakeDb().seed('sharedFile', { id: 'grant-1', userId: OUTSIDER_ID, fileId: OWNER_FILE });
+    const response = await get(app, path, OUTSIDER_ID);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: { file: { id: OWNER_FILE, name: 'Owner canvas' } } });
+    expect(
+      (await patch(app, `/api/files/${OWNER_FILE}`, OUTSIDER_ID, { name: 'Changed' })).status
+    ).toBe(404);
+  });
+
+  it('only allows the owner to list and remove named recipients', async () => {
+    const path = `/api/files/${OWNER_FILE}/recipients`;
+    fakeDb().seed('sharedFile', { id: 'grant-1', userId: OUTSIDER_ID, fileId: OWNER_FILE });
+    expect((await get(app, path, OUTSIDER_ID)).status).toBe(404);
+    expect((await post(app, path, OUTSIDER_ID, { email: `${OWNER_ID}@example.com` })).status).toBe(
+      404
+    );
+    expect((await del(app, `${path}/${OUTSIDER_ID}`, OUTSIDER_ID)).status).toBe(404);
+    const listing = await get(app, path, OWNER_ID);
+    expect(listing.status).toBe(200);
+    expect(listing.body).toEqual({
+      data: {
+        recipients: [{ id: OUTSIDER_ID, name: OUTSIDER_ID, email: `${OUTSIDER_ID}@example.com` }],
+      },
+    });
+    expect((await del(app, `${path}/${OUTSIDER_ID}`, OWNER_ID)).status).toBe(200);
+    expect((await del(app, `${path}/${OUTSIDER_ID}`, OWNER_ID)).status).toBe(200);
+    expect((await get(app, `/api/files/${OWNER_FILE}/shared`, OUTSIDER_ID)).status).toBe(404);
+  });
+
+  it('rejects self-sharing and unavailable or invalid account emails', async () => {
+    const path = `/api/files/${OWNER_FILE}/recipients`;
+    for (const email of [`${OWNER_ID}@example.com`, 'missing@example.com', 'invalid']) {
+      expect((await post(app, path, OWNER_ID, { email })).status).toBe(400);
+    }
+  });
+
   it('GET /api/files — a list request never reaches another principal rows', async () => {
     const response = await get(app, '/api/files', OUTSIDER_ID);
 
     expect(response.status).toBe(200);
-    expect(response.body.data.files.map((file: { id: string }) => file.id)).toEqual([OUTSIDER_FILE]);
+    expect(response.body.data.files.map((file: { id: string }) => file.id)).toEqual([
+      OUTSIDER_FILE,
+    ]);
     expect(response.body.data.total).toBe(1);
   });
 

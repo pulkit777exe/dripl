@@ -287,6 +287,54 @@ export class FileService {
     };
   }
 
+  static async getSharedFileMetadata(userId: string, fileId: string) {
+    const grant = await db.sharedFile.findFirst({
+      where: { userId, fileId },
+      select: { file: { select: { id: true, name: true } } },
+    });
+    return grant?.file ?? null;
+  }
+
+  static async listRecipients(userId: string, fileId: string) {
+    const file = await db.file.findFirst({ where: { id: fileId, userId }, select: { id: true } });
+    if (!file) return null;
+    const grants = await db.sharedFile.findMany({
+      where: { fileId, file: { userId } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { user: { select: { id: true, email: true, name: true } } },
+    });
+    return grants.map(grant => grant.user);
+  }
+
+  static async grantRecipient(userId: string, fileId: string, email: string) {
+    const file = await db.file.findFirst({ where: { id: fileId, userId }, select: { id: true } });
+    if (!file) return { kind: 'not_found' } as const;
+    const recipient = await db.user.findUnique({
+      where: { email },
+      select: { id: true, name: true, email: true, emailVerified: true },
+    });
+    if (!recipient || !recipient.emailVerified || recipient.id === userId) {
+      return { kind: 'recipient_unavailable' } as const;
+    }
+    await db.sharedFile.createMany({
+      data: [{ fileId, userId: recipient.id }],
+      skipDuplicates: true,
+    });
+    return {
+      kind: 'ok',
+      recipient: { id: recipient.id, name: recipient.name, email: recipient.email },
+    } as const;
+  }
+
+  static async revokeRecipient(userId: string, fileId: string, recipientId: string) {
+    const file = await db.file.findFirst({ where: { id: fileId, userId }, select: { id: true } });
+    if (!file) return false;
+    await db.sharedFile.deleteMany({
+      where: { fileId, userId: recipientId, file: { userId } },
+    });
+    return true;
+  }
+
   static async updateFile(options: UpdateFileOptions): Promise<UpdateFileResult> {
     const {
       userId,

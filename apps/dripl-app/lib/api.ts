@@ -1,5 +1,6 @@
 import type {
   FileListPage,
+  FileRecipient,
   FileSummary,
   FolderSummary,
   Page,
@@ -8,7 +9,7 @@ import type {
   SharedFileSummary,
 } from '@dripl/common';
 
-export type { FileSummary, FolderSummary, Page, RoomSummary, SharedFileSummary };
+export type { FileRecipient, FileSummary, FolderSummary, Page, RoomSummary, SharedFileSummary };
 
 export const BROWSER_API_BASE = '/api/backend';
 
@@ -316,6 +317,24 @@ class ApiClient {
 
   async getFile(fileId: string): Promise<{ file: FileDetails }> {
     return this.request(`/files/${fileId}`);
+  }
+
+  async listFileRecipients(fileId: string): Promise<{ recipients: FileRecipient[] }> {
+    return this.request(`/files/${encodeURIComponent(fileId)}/recipients`);
+  }
+
+  async grantFileRecipient(fileId: string, email: string): Promise<{ recipient: FileRecipient }> {
+    return this.request(`/files/${encodeURIComponent(fileId)}/recipients`, {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    });
+  }
+
+  async revokeFileRecipient(fileId: string, recipientId: string): Promise<void> {
+    await this.request(
+      `/files/${encodeURIComponent(fileId)}/recipients/${encodeURIComponent(recipientId)}`,
+      { method: 'DELETE' }
+    );
   }
 
   async updateFile(

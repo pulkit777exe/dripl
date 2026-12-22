@@ -77,4 +77,35 @@ describeIntegration('FileService with PostgreSQL', () => {
       })
     ).resolves.toEqual({ kind: 'conflict' });
   });
+
+  it('grants access idempotently, revokes it, and cascades grants when the file is deleted', async () => {
+    const recipientId = randomUUID();
+    const recipientEmail = `${recipientId}@example.test`;
+    const sharedId = randomUUID();
+    await db.user.create({ data: { id: recipientId, email: recipientEmail, emailVerified: true } });
+    await db.file.create({ data: { id: sharedId, userId, name: 'Shared test', content: '[]' } });
+    try {
+      const grants = await Promise.all([
+        FileService.grantRecipient(userId, sharedId, recipientEmail),
+        FileService.grantRecipient(userId, sharedId, recipientEmail),
+      ]);
+      expect(grants.every(result => result.kind === 'ok')).toBe(true);
+      expect(await FileService.listRecipients(userId, sharedId)).toEqual([
+        { id: recipientId, name: null, email: recipientEmail },
+      ]);
+      expect(await FileService.getSharedFileMetadata(recipientId, sharedId)).toEqual({
+        id: sharedId,
+        name: 'Shared test',
+      });
+      expect(await FileService.revokeRecipient(recipientId, sharedId, recipientId)).toBe(false);
+      expect(await FileService.revokeRecipient(userId, sharedId, recipientId)).toBe(true);
+      expect(await FileService.getSharedFileMetadata(recipientId, sharedId)).toBeNull();
+      await FileService.grantRecipient(userId, sharedId, recipientEmail);
+      expect(await FileService.deleteFile(userId, sharedId)).toBe(true);
+      expect(await db.sharedFile.count({ where: { fileId: sharedId } })).toBe(0);
+    } finally {
+      await db.file.deleteMany({ where: { id: sharedId } });
+      await db.user.deleteMany({ where: { id: recipientId } });
+    }
+  });
 });

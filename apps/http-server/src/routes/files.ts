@@ -204,6 +204,84 @@ filesRouter.get(
   })
 );
 
+filesRouter.get(
+  '/:id/shared',
+  defineRoute({
+    auth: 'required',
+    event: 'get_shared_file_error',
+    internalError: 'Failed to load shared file',
+    handler: async ({ userId, req, res }) => {
+      const id = typeof req.params.id === 'string' ? req.params.id : null;
+      const file = id ? await FileService.getSharedFileMetadata(userId, id) : null;
+      if (!file) {
+        sendError(res, 404, 'NOT_FOUND', 'File not found');
+        return;
+      }
+      res.json({ file });
+    },
+  })
+);
+
+filesRouter.get(
+  '/:id/recipients',
+  defineRoute({
+    auth: 'required',
+    event: 'list_file_recipients_error',
+    internalError: 'Failed to list recipients',
+    handler: async ({ userId, req, res }) => {
+      const id = typeof req.params.id === 'string' ? req.params.id : '';
+      const recipients = await FileService.listRecipients(userId, id);
+      if (!recipients) {
+        sendError(res, 404, 'NOT_FOUND', 'File not found');
+        return;
+      }
+      res.json({ recipients });
+    },
+  })
+);
+
+filesRouter.post(
+  '/:id/recipients',
+  defineRoute({
+    auth: 'required',
+    body: z.object({ email: z.string().trim().email().max(254) }),
+    invalidBody: { message: 'Enter a valid email address' },
+    event: 'grant_file_recipient_error',
+    internalError: 'Failed to grant access',
+    handler: async ({ userId, body, req, res }) => {
+      const id = typeof req.params.id === 'string' ? req.params.id : '';
+      const result = await FileService.grantRecipient(userId, id, body.email);
+      if (result.kind === 'not_found') {
+        sendError(res, 404, 'NOT_FOUND', 'File not found');
+        return;
+      }
+      if (result.kind === 'recipient_unavailable') {
+        sendError(res, 400, 'RECIPIENT_UNAVAILABLE', 'Choose another verified Dripl account');
+        return;
+      }
+      res.json({ recipient: result.recipient });
+    },
+  })
+);
+
+filesRouter.delete(
+  '/:id/recipients/:recipientId',
+  defineRoute({
+    auth: 'required',
+    event: 'revoke_file_recipient_error',
+    internalError: 'Failed to revoke access',
+    handler: async ({ userId, req, res }) => {
+      const id = typeof req.params.id === 'string' ? req.params.id : '';
+      const recipientId = typeof req.params.recipientId === 'string' ? req.params.recipientId : '';
+      if (!(await FileService.revokeRecipient(userId, id, recipientId))) {
+        sendError(res, 404, 'NOT_FOUND', 'Recipient access not found');
+        return;
+      }
+      res.json({ success: true });
+    },
+  })
+);
+
 filesRouter.patch(
   '/:id',
   defineRoute({

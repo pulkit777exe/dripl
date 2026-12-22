@@ -15,6 +15,8 @@ const auth = vi.hoisted(() => ({
   logout: vi.fn(async () => {}),
 }));
 const api = vi.hoisted(() => ({ listFiles: vi.fn() }));
+const theme = vi.hoisted(() => ({ resolvedTheme: 'light', setTheme: vi.fn() }));
+vi.mock('next-themes', () => ({ useTheme: () => theme }));
 
 vi.mock('next/navigation', () => ({ useRouter: () => router, usePathname: () => nav.pathname }));
 vi.mock('@/app/context/AuthContext', () => ({ useAuth: () => auth }));
@@ -232,8 +234,9 @@ describe('DashboardSidebar — navigation', () => {
     nav.pathname = '/dashboard/folders';
     render(<DashboardSidebar />);
 
-    expect(navLink('Collections')).toHaveClass('bg-[#E4E0D9]');
-    expect(navLink('All Files')).not.toHaveClass('bg-[#E4E0D9]');
+    expect(navLink('Shared with me')).toHaveClass('bg-accent');
+    expect(navLink('Collections')).toHaveAttribute('href', '/dashboard/collections');
+    expect(navLink('All Files')).not.toHaveClass('bg-accent');
   });
 
   it('routes the new-canvas action to the local editor', () => {
@@ -272,10 +275,12 @@ describe('DashboardSidebar — account card', () => {
     fireEvent.click(accountToggle());
     await settle();
     expect(accountMenu()).toHaveClass('is-closing');
-    expect(within(accountMenu()).getByRole('link', { name: /^billing$/i })).toBeInTheDocument();
+    expect(accountMenu().querySelector('a[href="/settings/billing"]')).toBeInTheDocument();
+    expect(accountMenu()).toHaveAttribute('inert');
 
     await advance(149);
-    expect(within(accountMenu()).getByRole('link', { name: /^billing$/i })).toBeInTheDocument();
+    expect(accountMenu().querySelector('a[href="/settings/billing"]')).toBeInTheDocument();
+    expect(accountMenu()).toHaveAttribute('inert');
 
     await advance(1);
     expect(queryAccountMenu()).toBeNull();
@@ -291,7 +296,8 @@ describe('DashboardSidebar — account card', () => {
     await settle();
 
     await advance(399);
-    expect(within(accountMenu()).getByRole('link', { name: /^billing$/i })).toBeInTheDocument();
+    expect(accountMenu().querySelector('a[href="/settings/billing"]')).toBeInTheDocument();
+    expect(accountMenu()).toHaveAttribute('inert');
 
     await advance(1);
     expect(queryAccountMenu()).toBeNull();
@@ -371,4 +377,16 @@ describe('DashboardSidebar — account card', () => {
     expect(screen.getByText('U')).toBeInTheDocument();
     expect(screen.getByText('User')).toBeInTheDocument();
   });
+});
+
+it('lets a workspace user switch between light and dark themes', async () => {
+  theme.resolvedTheme = 'light';
+  const { rerender } = render(<DashboardSidebar />);
+  await settle();
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to dark mode' }));
+  expect(theme.setTheme).toHaveBeenCalledWith('dark');
+  theme.resolvedTheme = 'dark';
+  rerender(<DashboardSidebar />);
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to light mode' }));
+  expect(theme.setTheme).toHaveBeenCalledWith('light');
 });

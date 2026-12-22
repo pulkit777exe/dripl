@@ -114,6 +114,12 @@ export interface SharedFileSummary {
   } | null;
 }
 
+export interface FileRecipient {
+  id: string;
+  name: string | null;
+  email: string;
+}
+
 export const FolderSummarySchema = z.object({
   id: z.string(),
   name: z.string(),

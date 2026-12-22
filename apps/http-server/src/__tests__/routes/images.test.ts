@@ -316,6 +316,8 @@ describe('image routes — filesystem driver (the default)', () => {
   });
 
   it('returns the same response shape, including the URL form, as before', async () => {
+    vi.stubEnv('NEXT_PUBLIC_API_URL', undefined);
+    vi.stubEnv('RENDER_EXTERNAL_URL', undefined);
     const uploaded = await request(app)
       .post('/api/images')
       .set('Authorization', auth())

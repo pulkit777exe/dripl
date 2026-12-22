@@ -72,9 +72,7 @@ const newCanvasButton = () => screen.getByRole('button', { name: /new canvas/i }
 const row = (name: string) => screen.getByRole('link', { name: new RegExp(name, 'i') });
 
 function rowMenuButton(name: string): HTMLElement {
-  const [button] = within(row(name)).queryAllByRole('button');
-  if (!button) throw new Error(`row "${name}" rendered no action button`);
-  return button;
+  return screen.getByRole('button', { name: `Actions for ${name}` });
 }
 
 function pagerButton(index: 0 | 1): HTMLElement {
@@ -87,15 +85,12 @@ function pagerButton(index: 0 | 1): HTMLElement {
 }
 
 async function openDeleteConfirmation(name: string): Promise<HTMLElement> {
-  fireEvent.click(rowMenuButton(name));
-  fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+  fireEvent.keyDown(rowMenuButton(name), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: /^delete$/i }));
   await act(async () => {
     vi.advanceTimersToNextFrame();
   });
-  const heading = screen.getByRole('heading', { name: /^delete canvas$/i });
-  const modal = heading.closest('.t-modal');
-  if (!(modal instanceof HTMLElement)) throw new Error('confirmation not rendered');
-  return modal;
+  return screen.getByRole('dialog', { name: /^delete canvas$/i });
 }
 
 async function deleteRow(name: string): Promise<void> {
@@ -106,8 +101,8 @@ async function deleteRow(name: string): Promise<void> {
 }
 
 function renameRow(name: string, nextName: string): void {
-  fireEvent.click(rowMenuButton(name));
-  fireEvent.click(screen.getByRole('button', { name: /^rename$/i }));
+  fireEvent.keyDown(rowMenuButton(name), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: /^rename$/i }));
   fireEvent.change(screen.getByDisplayValue(name), { target: { value: nextName } });
   fireEvent.keyDown(screen.getByDisplayValue(nextName), { key: 'Enter' });
 }
@@ -131,34 +126,33 @@ describe('SharedFiles — seeding', () => {
   it('renders the seeded rows straight away', () => {
     renderShared();
 
-    expect(row('Their canvas')).toHaveAttribute('href', `/file/${THEIRS}`);
+    expect(row('Their canvas')).toHaveAttribute('href', `/file/${THEIRS}/shared`);
     expect(row('My canvas')).toHaveAttribute('href', `/file/${MINE}`);
     expect(screen.getByText('(2)')).toBeInTheDocument();
   });
 });
 
 describe('SharedFiles — ownership gate', () => {
-  it('refuses to delete somebody else’s canvas and keeps the row', async () => {
+  it('hides actions for somebody else’s canvas and keeps the row', () => {
     api.deleteFile.mockResolvedValue(undefined);
     renderShared();
 
-    await deleteRow('Their canvas');
-
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Their canvas' })
+    ).not.toBeInTheDocument();
     expect(api.deleteFile).not.toHaveBeenCalled();
-    expect(screen.getByText('Only the owner can delete a shared canvas.')).toBeInTheDocument();
     expect(row('Their canvas')).toBeInTheDocument();
     expect(screen.getByText('(2)')).toBeInTheDocument();
   });
 
-  it('refuses to rename somebody else’s canvas', async () => {
+  it('offers no rename action for a recipient', () => {
     api.updateFile.mockResolvedValue({ file: fileOf(THEIRS) });
     renderShared();
 
-    renameRow('Their canvas', 'Hijacked');
-    await settle();
-
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Their canvas' })
+    ).not.toBeInTheDocument();
     expect(api.updateFile).not.toHaveBeenCalled();
-    expect(screen.getByText('Only the owner can rename a shared canvas.')).toBeInTheDocument();
     expect(row('Their canvas')).toBeInTheDocument();
   });
 
@@ -173,25 +167,24 @@ describe('SharedFiles — ownership gate', () => {
     expect(screen.getByText('(1)')).toBeInTheDocument();
   });
 
-  it('treats a canvas with no owner as unowned', async () => {
+  it('treats a canvas with no owner as unowned', () => {
     api.deleteFile.mockResolvedValue(undefined);
     renderShared({ files: [sharedFile('orphan', 'Orphan canvas', null)], total: 1 });
 
-    await deleteRow('Orphan canvas');
-
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Orphan canvas' })
+    ).not.toBeInTheDocument();
     expect(api.deleteFile).not.toHaveBeenCalled();
     expect(row('Orphan canvas')).toBeInTheDocument();
   });
 
-  it('offers no mutations at all while signed out', async () => {
+  it('offers no row mutations while signed out', () => {
     auth.user = null;
     api.deleteFile.mockResolvedValue(undefined);
     renderShared();
 
-    await deleteRow('My canvas');
-
+    expect(screen.queryByRole('button', { name: 'Actions for My canvas' })).not.toBeInTheDocument();
     expect(api.deleteFile).not.toHaveBeenCalled();
-    expect(screen.getByText('Only the owner can delete a shared canvas.')).toBeInTheDocument();
   });
 });
 
@@ -240,14 +233,12 @@ describe('SharedFiles — search', () => {
     api.deleteFile.mockRejectedValue(new Error('Forbidden'));
     renderShared();
 
-    await deleteRow('Their canvas');
-    expect(screen.getByText('Only the owner can delete a shared canvas.')).toBeInTheDocument();
+    await deleteRow('My canvas');
+    expect(screen.getByText('Forbidden')).toBeInTheDocument();
 
     fireEvent.change(searchBox(), { target: { value: 'their' } });
 
-    expect(
-      screen.queryByText('Only the owner can delete a shared canvas.')
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
   });
 
   it('carries the active query into the next page request', async () => {
@@ -312,9 +303,10 @@ describe('SharedFiles — search', () => {
     await deleteRow('Mine on page two');
     expect(api.deleteFile).toHaveBeenCalledWith('mine-2');
 
-    await deleteRow('Theirs on page two');
+    expect(
+      screen.queryByRole('button', { name: 'Actions for Theirs on page two' })
+    ).not.toBeInTheDocument();
     expect(api.deleteFile).toHaveBeenCalledTimes(1);
-    expect(screen.getByText('Only the owner can delete a shared canvas.')).toBeInTheDocument();
     expect(row('Theirs on page two')).toBeInTheDocument();
   });
 });

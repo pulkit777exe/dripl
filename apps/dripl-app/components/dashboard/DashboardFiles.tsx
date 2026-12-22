@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Search } from 'lucide-react';
 import { FileBrowser } from '@/components/dashboard/FileBrowser';
+import { MoveCanvasDialog } from './MoveCanvasDialog';
 import { apiClient, type FileSummary } from '@/lib/api';
 
 const PAGE_SIZE = 20;
@@ -17,9 +18,10 @@ export type DashboardInitialFiles = {
 
 type DashboardFilesProps = {
   initial: DashboardInitialFiles;
+  folderId?: string;
 };
 
-export function DashboardFiles({ initial }: DashboardFilesProps) {
+export function DashboardFiles({ initial, folderId }: DashboardFilesProps) {
   const router = useRouter();
   const [files, setFiles] = useState<FileSummary[]>(initial.files);
   const [search, setSearch] = useState('');
@@ -30,33 +32,38 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
   const [isLoadingFiles, setIsLoadingFiles] = useState(false);
   const [appliedSearch, setAppliedSearch] = useState('');
   const [isCreatingCanvas, setIsCreatingCanvas] = useState(false);
+  const [moveFile, setMoveFile] = useState<FileSummary | null>(null);
   const createInFlightRef = useRef(false);
   const requestVersion = useRef(0);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const loadData = useCallback(async (searchValue: string, pageNum: number) => {
-    const version = ++requestVersion.current;
-    setIsLoadingFiles(true);
-    setFailedQuery(null);
-    try {
-      const filesResponse = await apiClient.listFiles({
-        search: searchValue || undefined,
-        page: pageNum,
-        limit: PAGE_SIZE,
-      });
-      if (version !== requestVersion.current) return;
-      setFiles(filesResponse.files);
-      setTotal(filesResponse.total);
-      setPage(filesResponse.page);
-      setAppliedSearch(searchValue);
-    } catch {
-      if (version === requestVersion.current) {
-        setFailedQuery({ search: searchValue, page: pageNum });
+  const loadData = useCallback(
+    async (searchValue: string, pageNum: number) => {
+      const version = ++requestVersion.current;
+      setIsLoadingFiles(true);
+      setFailedQuery(null);
+      try {
+        const filesResponse = await apiClient.listFiles({
+          search: searchValue || undefined,
+          page: pageNum,
+          limit: PAGE_SIZE,
+          ...(folderId ? { folderId } : {}),
+        });
+        if (version !== requestVersion.current) return;
+        setFiles(filesResponse.files);
+        setTotal(filesResponse.total);
+        setPage(filesResponse.page);
+        setAppliedSearch(searchValue);
+      } catch {
+        if (version === requestVersion.current) {
+          setFailedQuery({ search: searchValue, page: pageNum });
+        }
+      } finally {
+        if (version === requestVersion.current) setIsLoadingFiles(false);
       }
-    } finally {
-      if (version === requestVersion.current) setIsLoadingFiles(false);
-    }
-  }, []);
+    },
+    [folderId]
+  );
 
   useEffect(() => {
     return () => {
@@ -89,6 +96,7 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
     try {
       const file = await apiClient.createFile({
         name: 'Untitled canvas',
+        ...(folderId ? { folderId } : {}),
         content: [],
       });
       window.dispatchEvent(new CustomEvent('dripl:files-changed'));
@@ -100,7 +108,7 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
       createInFlightRef.current = false;
       setIsCreatingCanvas(false);
     }
-  }, [router]);
+  }, [router, folderId]);
 
   const handleOpenLocalCanvas = useCallback(() => {
     router.push('/canvas');
@@ -144,9 +152,7 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
     <div className="flex h-full w-full bg-(--color-background)">
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex flex-col justify-between gap-4 border-b border-(--color-border) bg-(--color-card) px-4 py-5 sm:flex-row sm:items-center sm:px-6">
-          <h1 className="text-2xl font-semibold tracking-tight text-(--color-foreground)">
-            Your Files
-          </h1>
+          <h1 className="font-pixel text-2xl sm:text-3xl text-(--color-foreground)">Your Files</h1>
           <div className="relative w-full sm:max-w-64">
             <Search
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-(--color-muted-foreground)"
@@ -165,7 +171,7 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
         {(actionError || failedQuery) && (
           <div
             role="alert"
-            className="mx-4 mt-4 rounded-md border border-[#F5C2B8] bg-[#FDF2F0] px-3 py-2 text-[13px] text-[#8B2A1A] sm:mx-6"
+            className="mx-4 mt-4 rounded-md border border-error-border bg-error-bg px-3 py-2 text-[13px] text-error sm:mx-6"
           >
             {actionError && <p>{actionError}</p>}
             {failedQuery && (
@@ -195,7 +201,28 @@ export function DashboardFiles({ initial }: DashboardFilesProps) {
           onOpenLocalCanvas={handleOpenLocalCanvas}
           onDeleteFile={handleDeleteFile}
           onRenameFile={handleRenameFile}
+          onMoveFile={id => setMoveFile(files.find(file => file.id === id) ?? null)}
         />
+        {moveFile && (
+          <MoveCanvasDialog
+            file={moveFile}
+            onClose={() => setMoveFile(null)}
+            onMoved={nextFolder => {
+              setMoveFile(null);
+              if (folderId && nextFolder !== folderId) {
+                setFiles(previous => previous.filter(file => file.id !== moveFile.id));
+                setTotal(previous => Math.max(0, previous - 1));
+              } else {
+                setFiles(previous =>
+                  previous.map(file =>
+                    file.id === moveFile.id ? { ...file, folderId: nextFolder } : file
+                  )
+                );
+              }
+              window.dispatchEvent(new CustomEvent('dripl:files-changed'));
+            }}
+          />
+        )}
       </div>
     </div>
   );

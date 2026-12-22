@@ -265,19 +265,22 @@ jobs:
           # Separate cookie hosts reproduce the frontend/API boundary.
           E2E_ROOM_API_BASE_URL: http://127.0.0.1:3002/api
         run: |
-          # Seed one verified account in this job's disposable Postgres. Login
+          # Seed verified accounts in this job's disposable Postgres. Login
           # and room access still use the production session and ticket flows.
           export E2E_ROOM_ACCOUNT_EMAIL="room-e2e-$(openssl rand -hex 8)@example.test"
           export E2E_ROOM_ACCOUNT_PASSWORD="$(openssl rand -hex 24)"
+          export E2E_RECIPIENT_EMAIL="recipient-e2e-$(openssl rand -hex 8)@example.test"
+          export E2E_RECIPIENT_PASSWORD="$E2E_ROOM_ACCOUNT_PASSWORD"
           echo "::add-mask::$E2E_ROOM_ACCOUNT_PASSWORD"
           password_hash=$(pnpm --filter http-server exec node -p \
             'require("bcryptjs").hashSync(process.env.E2E_ROOM_ACCOUNT_PASSWORD, 10)')
           docker compose exec -T postgres psql -U dripl -d dripl -v ON_ERROR_STOP=1 \
-            -v fixture_email="$E2E_ROOM_ACCOUNT_EMAIL" -v fixture_password="$password_hash" <<'SQL'
+            -v fixture_email="$E2E_ROOM_ACCOUNT_EMAIL" -v recipient_email="$E2E_RECIPIENT_EMAIL" -v fixture_password="$password_hash" <<'SQL'
           INSERT INTO "User" ("id", "email", "name", "password", "emailVerified", "updatedAt")
-          VALUES (gen_random_uuid()::text, :'fixture_email', 'Room release check', :'fixture_password', TRUE, NOW());
+          VALUES (gen_random_uuid()::text, :'fixture_email', 'Room release check', :'fixture_password', TRUE, NOW()),
+                 (gen_random_uuid()::text, :'recipient_email', 'Recipient release check', :'fixture_password', TRUE, NOW());
           SQL
-          pnpm --filter dripl-app test:e2e e2e/authenticated-room.spec.ts
+          pnpm --filter dripl-app test:e2e e2e/authenticated-room.spec.ts e2e/authenticated-workspace.spec.ts
       - name: Tear down
         if: always()
         run: docker compose down -v

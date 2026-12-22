@@ -5,7 +5,6 @@ import { apiClient } from '@/lib/api';
 import type { SharePermission } from '@/hooks/useShareLink';
 import type { ComponentProps } from 'react';
 
-
 type ShareModalProps = ComponentProps<typeof ShareModal>;
 
 const SHARE_URL = 'https://dripl.test/share/tok-abc#key=server-key';
@@ -190,7 +189,9 @@ describe('ShareModal collaborate action', () => {
   });
 
   it('creates a local snapshot without calling the file share API', async () => {
-    const createSnapshotLink = vi.fn().mockResolvedValue('https://dripl.test/canvas?snapshot=local');
+    const createSnapshotLink = vi
+      .fn()
+      .mockResolvedValue('https://dripl.test/canvas?snapshot=local');
     const fileShare = mockShare();
     renderModal({ fileId: '', createSnapshotLink });
 
@@ -228,7 +229,7 @@ describe('ShareModal collaborate action', () => {
 });
 
 describe('ShareModal busy state', () => {
-  it('disables every action button while a share request is in flight', () => {
+  it('disables mutations while allowing dismissal during a share request', () => {
     stallShare();
     renderModal({ onCollaborate: vi.fn(), onStopCollaboration: vi.fn() });
 
@@ -236,7 +237,7 @@ describe('ShareModal busy state', () => {
 
     expect(screen.getByRole('button', { name: /creating link/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /^collaborate$/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Close' })).toBeEnabled();
     expect(screen.getByRole('radio', { name: /view only/i })).toBeDisabled();
     expect(screen.getByRole('radio', { name: /can edit/i })).toBeDisabled();
   });
@@ -256,7 +257,8 @@ describe('ShareModal busy state', () => {
 
   it('relabels the share button while busy and after a link exists', async () => {
     mockShare();
-    renderModal();
+    const onClose = vi.fn();
+    renderModal({ onClose });
 
     expect(screen.getByRole('button', { name: /^share$/i })).toBeInTheDocument();
 
@@ -264,6 +266,8 @@ describe('ShareModal busy state', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /regenerate link/i })).toBeInTheDocument()
     );
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it('shows the pending label between the click and the response', () => {
@@ -414,10 +418,8 @@ describe('ShareModal dismissal surfaces', () => {
     const onClose = vi.fn();
     const { container } = renderModal({ onClose });
 
-    const backdrop = screen.getByRole('dialog');
-    expect(backdrop).toBeInTheDocument();
-
-    const inner = backdrop.firstElementChild as HTMLElement;
+    const inner = screen.getByRole('dialog');
+    const backdrop = inner.parentElement!;
     fireEvent.click(inner);
     expect(onClose).not.toHaveBeenCalled();
 
@@ -438,20 +440,10 @@ describe('ShareModal dismissal surfaces', () => {
     );
   });
 
-  it('restyles the header close button on hover and restores it on leave', () => {
+  it('styles the close control using the theme palette', () => {
     renderModal();
-
     const close = screen.getByRole('button', { name: /close share dialog/i });
-    expect(close.style.color).toBe('var(--color-panel-text)');
-    expect(close.style.backgroundColor).toBe('');
-
-    fireEvent.mouseEnter(close);
-    expect(close.style.color).toBe('var(--color-panel-text)');
-    expect(close.style.backgroundColor).toBe('rgb(232, 229, 222)');
-
-    fireEvent.mouseLeave(close);
-    expect(close.style.color).toBe('var(--color-panel-text)');
-    expect(close.style.backgroundColor).toBe('transparent');
+    expect(close).toHaveClass('canvas-dialog-close');
   });
 
   it('portals into the document body', () => {

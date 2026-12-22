@@ -5,12 +5,12 @@ import { hasAllowedOrigin } from '@/lib/server/origin';
 import { SESSION_COOKIE, requestIsSecure } from '@/lib/server/session-cookie';
 
 const readablePaths =
-  /^(?:auth\/me|files(?:\/shared|\/[\w-]+)?|folders|rooms(?:\/[\w-]+|\/share\/[\w-]+)?|share\/[\w-]+(?:\/ws-ticket)?)$/;
+  /^(?:auth\/me|files(?:\/shared|\/[\w-]+(?:\/recipients)?)?|folders|rooms(?:\/[\w-]+|\/share\/[\w-]+)?|share\/[\w-]+(?:\/ws-ticket)?)$/;
 const writablePaths = {
-  POST: /^(?:auth\/(?:register|forgot-password|reset-password|verify-email|resend-verification|change-password|ws-ticket)|files(?:\/[\w-]+\/share)?|folders|rooms|images\/upload-grant)$/,
+  POST: /^(?:auth\/(?:register|forgot-password|reset-password|verify-email|resend-verification|change-password|ws-ticket)|files(?:\/[\w-]+\/(?:share|recipients))?|folders|rooms|images\/upload-grant)$/,
   PUT: /^(?:auth\/profile|rooms\/[\w-]+)$/,
   PATCH: /^(?:files|folders)\/[\w-]+$/,
-  DELETE: /^(?:files\/[\w-]+(?:\/share)?|folders\/[\w-]+|rooms\/[\w-]+)$/,
+  DELETE: /^(?:files\/[\w-]+(?:\/share|\/recipients\/[\w-]+)?|folders\/[\w-]+|rooms\/[\w-]+)$/,
 };
 
 type Context = { params: Promise<{ path: string[] }> };

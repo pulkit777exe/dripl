@@ -61,9 +61,7 @@ const newCanvasButton = () => screen.getByRole('button', { name: /new canvas/i }
 const row = (name: string) => screen.getByRole('link', { name: new RegExp(name, 'i') });
 
 function rowMenuButton(name: string): HTMLElement {
-  const [button] = within(row(name)).queryAllByRole('button');
-  if (!button) throw new Error(`row "${name}" rendered no action button`);
-  return button;
+  return screen.getByRole('button', { name: `Actions for ${name}` });
 }
 
 function pagerButton(index: 0 | 1): HTMLElement {
@@ -76,15 +74,12 @@ function pagerButton(index: 0 | 1): HTMLElement {
 }
 
 async function openDeleteConfirmation(name: string): Promise<HTMLElement> {
-  fireEvent.click(rowMenuButton(name));
-  fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+  fireEvent.keyDown(rowMenuButton(name), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: /^delete$/i }));
   await act(async () => {
     vi.advanceTimersToNextFrame();
   });
-  const heading = screen.getByRole('heading', { name: /^delete canvas$/i });
-  const modal = heading.closest('.t-modal');
-  if (!(modal instanceof HTMLElement)) throw new Error('confirmation not rendered');
-  return modal;
+  return screen.getByRole('dialog', { name: /^delete canvas$/i });
 }
 
 async function deleteRow(name: string): Promise<void> {
@@ -95,8 +90,8 @@ async function deleteRow(name: string): Promise<void> {
 }
 
 function renameRow(name: string, nextName: string): void {
-  fireEvent.click(rowMenuButton(name));
-  fireEvent.click(screen.getByRole('button', { name: /^rename$/i }));
+  fireEvent.keyDown(rowMenuButton(name), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: /^rename$/i }));
   fireEvent.change(screen.getByDisplayValue(name), { target: { value: nextName } });
   fireEvent.keyDown(screen.getByDisplayValue(nextName), { key: 'Enter' });
 }
