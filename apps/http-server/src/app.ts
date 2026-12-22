@@ -123,10 +123,12 @@ export function createApp(): Application {
   const app = express();
 
   app.get('/live', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ status: 'ok', uptime: process.uptime(), ts: Date.now() });
   });
 
   app.get('/health', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     try {
       const { db } = await import('@dripl/db');
       await db.$queryRaw`SELECT 1`;
@@ -167,10 +169,12 @@ export function createApp(): Application {
   app.use(cookieParser());
 
   app.get('/', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ service: 'dripl-http', status: 'ok' });
   });
 
   app.get('/metrics', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({
       uptime: process.uptime(),
       memoryUsageMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
@@ -178,6 +182,7 @@ export function createApp(): Application {
   });
 
   app.get('/csrf-token', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const token = generateCsrfToken(res);
     res.json({ token });
   });

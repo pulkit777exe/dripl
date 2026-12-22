@@ -139,13 +139,14 @@ const PERIODIC_SAVE_INTERVAL_MS = Number(process.env.PERIODIC_SAVE_INTERVAL_MS) 
 let shuttingDown = false;
 
 export const server = createServer(async (req, res) => {
+  const noStore = { 'Cache-Control': 'no-store' };
   if (req.url === '/live') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
     res.end(JSON.stringify({ status: 'ok', uptime: process.uptime(), ts: Date.now() }));
   } else if (req.url === '/health') {
     try {
       await db.$queryRaw`SELECT 1`;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
       res.end(
         JSON.stringify({
           status: 'ok',
@@ -155,7 +156,7 @@ export const server = createServer(async (req, res) => {
         })
       );
     } catch {
-      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.writeHead(503, { 'Content-Type': 'application/json', ...noStore });
       res.end(JSON.stringify({ status: 'error', message: 'Database unreachable', ts: Date.now() }));
     }
   } else if (req.url === '/metrics') {
@@ -163,7 +164,7 @@ export const server = createServer(async (req, res) => {
     for (const room of rooms.values()) {
       totalUsers += room.users.size;
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
     res.end(
       JSON.stringify({
         uptime: process.uptime(),
@@ -174,7 +175,7 @@ export const server = createServer(async (req, res) => {
       })
     );
   } else {
-    res.writeHead(404);
+    res.writeHead(404, noStore);
     res.end();
   }
 });

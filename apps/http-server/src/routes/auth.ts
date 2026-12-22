@@ -162,6 +162,7 @@ authRouter.post('/logout', async (req: Request, res: Response) => {
 });
 
 authRouter.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
   if (!req.userId) {
     sendError(res, 401, 'UNAUTHORIZED', 'Authentication required');
     return;
@@ -183,7 +184,9 @@ authRouter.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => 
 });
 
 authRouter.get('/google-config', (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+  // The OAuth client id is public; a short shared cache avoids a cold start
+  // just to render the sign-in link.
+  res.setHeader('Cache-Control', 'public, max-age=300');
   try {
     const { clientId } = getGoogleAuth();
     res.json({ clientId });
