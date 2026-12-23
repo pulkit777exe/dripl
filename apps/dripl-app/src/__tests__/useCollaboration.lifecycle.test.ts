@@ -629,6 +629,18 @@ describe('useCollaboration — idle socket', () => {
     expect(ws.closeCalls).toBe(1);
   });
 
+  it('does not schedule reconnects while the tab is hidden', async () => {
+    const { ws } = await connectAndSync();
+
+    act(() => setVisibility('hidden'));
+    act(() => ws.close(1006));
+    act(() => {
+      vi.advanceTimersByTime(2 * 60_000);
+    });
+
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
   it('closes a hidden tab after a minute and reconnects when visible again', async () => {
     const { ws } = await connectAndSync();
 

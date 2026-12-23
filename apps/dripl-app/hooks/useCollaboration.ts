@@ -331,6 +331,9 @@ export function useCollaboration(
     if (savedColor) colorRef.current = safeColor(savedColor, colorRef.current);
 
     const scheduleReconnect = (delay: number) => {
+      // A hidden tab must not keep waking the service. resume() reconnects
+      // when the tab becomes visible or the user interacts again.
+      if (document.visibilityState === 'hidden') return;
       if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = window.setTimeout(() => {
         reconnectTimerRef.current = null;
@@ -666,6 +669,7 @@ export function useCollaboration(
 
     const handleOnline = () => {
       if (!shouldReconnectRef.current) return;
+      if (document.visibilityState === 'hidden') return;
       if (wsRef.current?.readyState === WebSocket.OPEN) return;
       reconnectAttemptRef.current = 0;
       if (reconnectTimerRef.current) {
