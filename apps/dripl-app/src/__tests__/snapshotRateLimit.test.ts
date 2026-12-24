@@ -119,7 +119,7 @@ describe('snapshot rate limiter', () => {
     );
   });
 
-  it('resolves the first forwarded hop, then x-real-ip, then a single anonymous bucket', async () => {
+  it('resolves the trusted last forwarded hop, then x-real-ip, then a single anonymous bucket', async () => {
     vi.stubEnv('TRUST_PROXY', 'true');
 
     for (let i = 0; i < LOCAL_BUDGET; i += 1) {
@@ -129,13 +129,56 @@ describe('snapshot rate limiter', () => {
       await limiter.allowSnapshotRequest(snapshotRequest({ 'x-real-ip': '198.51.100.5' }))
     ).toBe(false);
 
+    // A spoofed first hop cannot change the trusted client identity.
     expect(
       await limiter.allowSnapshotRequest(
-        snapshotRequest({ 'x-forwarded-for': ' , 203.0.113.1', 'x-real-ip': '198.51.100.5' })
+        snapshotRequest({
+          'x-forwarded-for': '203.0.113.9, 198.51.100.5',
+          'x-real-ip': '198.51.100.5',
+        })
       )
     ).toBe(false);
 
     expect(await limiter.allowSnapshotRequest(snapshotRequest())).toBe(true);
+  });
+
+  it('uses the same trusted IP as the BFF signer for the shared limiter', async () => {
+    vi.stubEnv('TRUST_PROXY', 'true');
+    vi.stubEnv('UPSTASH_REDIS_REST_URL', UPSTASH_URL);
+    vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', UPSTASH_TOKEN);
+
+    await limiter.allowSnapshotRequest(
+      snapshotRequest({ 'x-forwarded-for': '203.0.113.9, 198.51.100.5' })
+    );
+
+    expect(limitMock).toHaveBeenCalledWith('snapshot:198.51.100.5');
+  });
+
+  it('ignores a spoofed X-Forwarded-For prefix when TRUST_PROXY is enabled', async () => {
+    vi.stubEnv('TRUST_PROXY', 'true');
+
+    for (let i = 0; i < LOCAL_BUDGET; i += 1) {
+      expect(
+        await limiter.allowSnapshotRequest(
+          snapshotRequest({ 'x-forwarded-for': `203.0.113.${i}, 198.51.100.77` })
+        )
+      ).toBe(true);
+    }
+
+    // The spoofed leftmost hop changes on every request, but the trusted
+    // client IP (rightmost hop) is the same, so the 31st request is limited.
+    expect(
+      await limiter.allowSnapshotRequest(
+        snapshotRequest({ 'x-forwarded-for': '203.0.113.250, 198.51.100.77' })
+      )
+    ).toBe(false);
+
+    // A different real client IP still has its own budget.
+    expect(
+      await limiter.allowSnapshotRequest(
+        snapshotRequest({ 'x-forwarded-for': '203.0.113.250, 198.51.100.78' })
+      )
+    ).toBe(true);
   });
 
   it('lets the shared limiter answer without consulting the local window', async () => {
@@ -202,9 +245,11 @@ describe('snapshot rate limiter', () => {
     expect(await limiter.allowSnapshotRequest(snapshotRequest(forwarded(NEWER)))).toBe(false);
 
     for (let i = 0; i < 9_998; i += 1) {
-      expect(await limiter.allowSnapshotRequest(snapshotRequest(forwarded(`10.0.1.${i}`)))).toBe(
-        true
-      );
+      const a = Math.floor(i / (254 * 254)) + 1;
+      const b = Math.floor(i / 254) % 254;
+      const c = (i % 254) + 1;
+      const ip = `10.${a}.${b}.${c}`;
+      expect(await limiter.allowSnapshotRequest(snapshotRequest(forwarded(ip)))).toBe(true);
     }
 
     expect(await limiter.allowSnapshotRequest(snapshotRequest(forwarded('10.0.2.1')))).toBe(true);
