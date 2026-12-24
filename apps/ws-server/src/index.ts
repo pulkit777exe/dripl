@@ -47,6 +47,7 @@ import { applyRemoteSceneMessage } from './sceneCommit';
 
 const MAX_EARLY_BUFFER_BYTES = 1_000_000;
 const MAX_SERIALIZED_QUEUE_BYTES = 2_000_000;
+const MAX_CONNECTIONS = Number(process.env.WS_MAX_CONNECTIONS) || 500;
 
 export async function start() {
   try {
@@ -124,7 +125,7 @@ function handleRoomOwnershipLost(roomId: string): void {
   if (pendingSave) clearTimeout(pendingSave);
   saveTimeouts.delete(roomId);
   if (isRedisAvailable()) {
-    unsubscribeFromRoom(roomId);
+    void Promise.resolve(unsubscribeFromRoom(roomId)).catch(() => undefined);
   }
   logger.warn({ event: 'ws_room_quiesced', roomId });
 }
@@ -243,6 +244,10 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
 async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
   if (shuttingDown) {
     ws.close(1012, 'Server restarting');
+    return;
+  }
+  if (wss.clients.size > MAX_CONNECTIONS) {
+    ws.close(1013, 'Server busy');
     return;
   }
   const earlyMessages: { raw: Buffer; isBinary: boolean }[] = [];
