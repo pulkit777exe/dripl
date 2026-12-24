@@ -72,10 +72,12 @@ export function createS3ImageStore(options: S3ImageStoreOptions): ImageStore {
       extraHeaders['x-amz-security-token'] = credentials.sessionToken;
     }
 
+    const url = objectUrl(key);
+    const target = new URL(url);
     const signed = signRequest({
       method,
-      host: endpoint.host,
-      path: key,
+      host: target.host,
+      path: target.pathname,
       headers: extraHeaders,
       payloadHash,
       credentials,
@@ -84,7 +86,6 @@ export function createS3ImageStore(options: S3ImageStoreOptions): ImageStore {
       date: now(),
     });
 
-    const url = objectUrl(key);
     const init: S3FetchInit = { method, headers: signed.headers };
     if (body) init.body = body;
     init.signal = AbortSignal.timeout(timeoutMs);
