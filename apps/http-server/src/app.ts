@@ -79,7 +79,14 @@ export async function rateLimitMiddleware(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  if (req.path === '/live' || req.path === '/health' || req.path === '/metrics') {
+  // /internal/* is fail-closed behind INTERNAL_SECRET and is called by ws-server
+  // for every socket join; it must never consume the public per-client budget.
+  if (
+    req.path === '/live' ||
+    req.path === '/health' ||
+    req.path === '/metrics' ||
+    req.path.startsWith('/internal/')
+  ) {
     next();
     return;
   }

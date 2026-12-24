@@ -238,6 +238,16 @@ describe('the general rate limiter refuses an over-budget caller', () => {
     }
   });
 
+  it('does not charge internal ticket validation against the public rate limit', async () => {
+    const budget = await appWithItsOwnBudget();
+    expect((await exhaust(budget)).status).toBe(429);
+
+    const res = await request(budget)
+      .post('/internal/validate-ticket')
+      .send({ ticket: 'anything' });
+    expect(res.status).toBe(403);
+  });
+
   it('answers a rate-limited request with Retry-After of at least one second', async () => {
     const refusal = await exhaust(await appWithItsOwnBudget());
 
