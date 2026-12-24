@@ -19,6 +19,7 @@
     "db:generate": "prisma generate",
     "db:preflight": "tsx scripts/preflight-legacy-password.ts",
     "db:push": "prisma db push",
+    "db:migrate:deploy": "prisma migrate deploy",
     "db:studio": "prisma studio",
     "check-types": "tsc --noEmit -p tsconfig.check.json"
   },
