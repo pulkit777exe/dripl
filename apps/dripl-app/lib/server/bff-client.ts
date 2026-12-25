@@ -8,11 +8,12 @@ export function trustedBffClientIp(headers: Pick<Headers, 'get'>): string | null
   return trustedClientIp(headers);
 }
 
+const BFF_SERVER_SUBJECT = 'bff';
+
 export function bffClientHeaders(headers: Pick<Headers, 'get'>): Record<string, string> {
   const secret = process.env.BFF_CLIENT_SECRET;
   if (!secret) return {};
 
-  const ip = trustedBffClientIp(headers);
-  const signed = ip && signBffClient(ip, secret);
-  return signed ? { [BFF_CLIENT_HEADER]: signed } : {};
+  const ip = trustedBffClientIp(headers) ?? BFF_SERVER_SUBJECT;
+  return { [BFF_CLIENT_HEADER]: signBffClient(ip, secret) };
 }

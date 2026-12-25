@@ -10,6 +10,7 @@ import { getAllowedOrigins } from '../lib/allowedOrigins';
 import { sendError } from '../lib/response';
 import { logger } from '../logger';
 import { assertImageKey, getImageStore, ImageStoreError, InvalidImageKeyError } from '../storage';
+import { createRateLimiter } from '../lib/rateLimiter';
 
 const router: ReturnType<typeof Router> = Router();
 export const imageUploadRouter: ReturnType<typeof Router> = Router();
@@ -23,6 +24,11 @@ const EARLY_SIGNATURE_BYTES = 12;
 const ALLOWED_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 const UPLOAD_GRANT_AUDIENCE = 'dripl:image-upload:v1';
 const UPLOAD_GRANT_DURATION_SECONDS = 60;
+const uploadRateLimit = createRateLimiter({
+  limit: 30,
+  windowMs: 15 * 60 * 1000,
+  prefix: 'dripl:http:image-upload',
+});
 
 type UploadGrant = { userId: string; size: number; contentType: string };
 
@@ -63,9 +69,19 @@ imageUploadRouter.post(
   '/upload-grant',
   validateCsrfToken,
   authMiddleware,
-  (req: AuthRequest, res) => {
+  async (req: AuthRequest, res) => {
     if (!req.userId) {
       sendError(res, 401, 'UNAUTHORIZED', 'Authentication required');
+      return;
+    }
+
+    const rl = await uploadRateLimit.limit(req.userId);
+    if (!rl.success) {
+      res.setHeader(
+        'Retry-After',
+        String(Math.max(1, Math.ceil((rl.resetAt - Date.now()) / 1000)))
+      );
+      sendError(res, 429, 'RATE_LIMITED', 'Too many image uploads. Try again later.');
       return;
     }
 
@@ -95,7 +111,7 @@ imageUploadRouter.post(
   }
 );
 
-imageUploadRouter.post('/upload', (req, res) => {
+imageUploadRouter.post('/upload', async (req, res) => {
   const origin = req.headers.origin;
   if (!origin || !getAllowedOrigins().includes(origin)) {
     sendError(res, 403, 'FORBIDDEN_ORIGIN', 'Image uploads require an allowed app origin.');
@@ -111,12 +127,24 @@ imageUploadRouter.post('/upload', (req, res) => {
     );
     return;
   }
+  const rl = await uploadRateLimit.limit(grant.userId);
+  if (!rl.success) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((rl.resetAt - Date.now()) / 1000))));
+    sendError(res, 429, 'RATE_LIMITED', 'Too many image uploads. Try again later.');
+    return;
+  }
   return uploadImage(req, res, grant.userId, grant);
 });
 
-router.post('/', authMiddleware, (req: AuthRequest, res) => {
+router.post('/', authMiddleware, async (req: AuthRequest, res) => {
   if (!req.userId) {
     sendError(res, 401, 'UNAUTHORIZED', 'Authentication required');
+    return;
+  }
+  const rl = await uploadRateLimit.limit(req.userId);
+  if (!rl.success) {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil((rl.resetAt - Date.now()) / 1000))));
+    sendError(res, 429, 'RATE_LIMITED', 'Too many image uploads. Try again later.');
     return;
   }
   return uploadImage(req, res, req.userId);
