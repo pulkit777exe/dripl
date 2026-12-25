@@ -14,5 +14,6 @@ export function bffClientHeaders(headers: Pick<Headers, 'get'>): Record<string, 
 
   const ip = trustedBffClientIp(headers) ?? BFF_SERVER_SUBJECT;
   const signed = signBffClient(ip, secret);
-  return signed ? { [BFF_CLIENT_HEADER]: signed } : {};
+  if (!signed) return {};
+  return { [BFF_CLIENT_HEADER]: signed };
 }
