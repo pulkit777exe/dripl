@@ -465,6 +465,9 @@ importers:
       '@dripl/utils':
         specifier: workspace:*
         version: link:../../packages/utils
+      '@prisma/adapter-pg':
+        specifier: ^7.10.1
+        version: 7.10.1
       '@prisma/client':
         specifier: ^7.10.1
         version: 7.10.1(prisma@7.10.1(@types/node@26.6.12)(@types/react-dom@19.2.2(@types/react@19.3.4))(@types/react@19.3.4)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(typescript@5.9.3)
@@ -510,6 +513,12 @@ importers:
       nodemailer:
         specifier: ^10.6.11
         version: 10.6.11
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      pino:
+        specifier: ^10.4.0
+        version: 10.4.0
       ws:
         specifier: ^8.23.4
         version: 8.23.4
@@ -574,6 +583,9 @@ importers:
       '@dripl/utils':
         specifier: workspace:*
         version: link:../../packages/utils
+      '@prisma/adapter-pg':
+        specifier: ^7.10.1
+        version: 7.10.1
       '@prisma/client':
         specifier: ^7.10.1
         version: 7.10.1(prisma@7.10.1(@types/node@25.9.13)(@types/react-dom@19.2.2(@types/react@19.3.4))(@types/react@19.3.4)(magicast@0.5.5)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(typescript@5.9.3))(typescript@5.9.3)
@@ -589,6 +601,12 @@ importers:
       dotenv:
         specifier: ^17.4.2
         version: 17.4.2
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      pino:
+        specifier: ^10.4.0
+        version: 10.4.0
       uuid:
         specifier: ^14.0.3
         version: 14.0.3
