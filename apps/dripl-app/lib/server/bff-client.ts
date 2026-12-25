@@ -1,4 +1,4 @@
-import { BFF_CLIENT_HEADER, signBffClient } from '@dripl/utils/bff-client';
+import { BFF_CLIENT_HEADER, BFF_SERVER_SUBJECT, signBffClient } from '@dripl/utils/bff-client';
 import { trustedClientIp } from '@dripl/utils/trusted-client-ip';
 
 export function trustedBffClientIp(headers: Pick<Headers, 'get'>): string | null {
@@ -8,12 +8,11 @@ export function trustedBffClientIp(headers: Pick<Headers, 'get'>): string | null
   return trustedClientIp(headers);
 }
 
-const BFF_SERVER_SUBJECT = 'bff';
-
 export function bffClientHeaders(headers: Pick<Headers, 'get'>): Record<string, string> {
   const secret = process.env.BFF_CLIENT_SECRET;
   if (!secret) return {};
 
   const ip = trustedBffClientIp(headers) ?? BFF_SERVER_SUBJECT;
-  return { [BFF_CLIENT_HEADER]: signBffClient(ip, secret) };
+  const signed = signBffClient(ip, secret);
+  return signed ? { [BFF_CLIENT_HEADER]: signed } : {};
 }
