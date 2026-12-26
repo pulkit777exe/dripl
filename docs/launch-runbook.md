@@ -1,7 +1,19 @@
 # Launch Runbook (small, one-instance)
 
-Scope: showcase/early launch (<100 users), one instance per service, no HA,
+Scope: showcase/early launch (<100 users), **one instance per service**, no HA,
 near-free budget. This is an operator checklist, not a full SRE program.
+
+## One-instance assumption
+
+Do not scale HTTP/WS above 1 replica without redesign:
+
+- HTTP auth/general rate limits are in-memory per process unless Upstash Redis is
+  configured; multiple replicas make limits per-replica.
+- WS collaboration state is in-memory per room owner. Redis room leases prevent
+  two owners, but deploy overlap is not transparent migration: old-instance
+  clients are closed and unsaved edits are only as durable as the last
+  successful save (debounce/periodic/shutdown drain).
+- Keep one trusted proxy hop and consistent `TRUST_PROXY`/BFF secrets.
 
 ## Migrations in deploy (L6)
 

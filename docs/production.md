@@ -3,6 +3,24 @@
 Use this runbook to configure a release and record which checks passed on
 the release candidate. The October results below are historical.
 
+## Deployment assumption (current)
+
+Run **one instance per service** (one HTTP, one WS). This release is not
+validated for horizontal scaling:
+
+- HTTP rate limits are process-local unless Upstash Redis is configured; with
+  multiple instances limits are per-instance, not global.
+- WS room state is authoritative in-memory on the owning instance. Room
+  ownership uses a Redis lease so only one instance serves a room at a time,
+  but deploy overlap is not zero-downtime for that room (clients on the old
+  instance are drained/closed; unsaved edits are bounded by the normal save
+  window).
+- Ticket/image/other flows assume a single trusted proxy hop and matching
+  shared secrets across services.
+
+Scale out only after adding shared rate-limit/ticket state and a room-routing
+strategy.
+
 ## Release candidate, 2026-12-12
 
 Docker Compose applies migrations in `db-migrate` before starting either
