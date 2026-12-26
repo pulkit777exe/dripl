@@ -118,6 +118,36 @@ describe('handleSocketClose', () => {
     expect(ctx.scheduled).toHaveLength(0);
   });
 
+  it('reconnects with backoff on server shutdown (1001)', () => {
+    const ws = fakeSocket();
+    const ctx = stubContext();
+    ctx.wsRef.current = ws;
+    handleSocketClose(ws, 1001, ctx);
+    expect(ctx.shouldReconnectRef.current).toBe(true);
+    expect(ctx.setConnectionMessage).toHaveBeenCalledWith('Reconnecting...');
+    expect(ctx.scheduled).toHaveLength(1);
+  });
+
+  it('reconnects with backoff on server restarting (1012)', () => {
+    const ws = fakeSocket();
+    const ctx = stubContext();
+    ctx.wsRef.current = ws;
+    handleSocketClose(ws, 1012, ctx);
+    expect(ctx.shouldReconnectRef.current).toBe(true);
+    expect(ctx.setConnectionMessage).toHaveBeenCalledWith('Reconnecting...');
+    expect(ctx.scheduled).toHaveLength(1);
+  });
+
+  it('reconnects with backoff on room ownership handover (4010)', () => {
+    const ws = fakeSocket();
+    const ctx = stubContext();
+    ctx.wsRef.current = ws;
+    handleSocketClose(ws, 4010, ctx);
+    expect(ctx.shouldReconnectRef.current).toBe(true);
+    expect(ctx.setConnectionMessage).toHaveBeenCalledWith('Reconnecting...');
+    expect(ctx.scheduled).toHaveLength(1);
+  });
+
   it('clears presence and schedules a backoff reconnect', () => {
     const ws = fakeSocket();
     const ctx = stubContext();
