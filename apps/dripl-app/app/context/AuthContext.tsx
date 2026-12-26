@@ -6,13 +6,37 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import { apiClient } from '@/lib/api';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useCanvasStore } from '@/lib/store';
 import { clearBrowserCache } from '@/lib/clearBrowserCache';
+
+// Routes whose UI needs the signed-in user. Everywhere else the provider is
+// mounted (the root layout wraps public pages too) it must not call the API:
+// an anonymous visit to `/`, a bot crawl, or a share link would otherwise wake
+// the backend for `GET /auth/me` on every page load.
+const USER_ROUTE_PREFIXES = [
+  '/dashboard',
+  '/settings',
+  '/canvas',
+  '/file',
+  '/room',
+  '/library',
+  '/teams',
+  '/board',
+  '/share',
+] as const;
+
+export function routeNeedsUser(pathname: string | null | undefined): boolean {
+  if (!pathname) return true;
+  return USER_ROUTE_PREFIXES.some(
+    prefix => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
 
 type User = {
   id: string;
@@ -47,9 +71,12 @@ type AuthContextType = {
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const needsUser = routeNeedsUser(pathname);
   const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(needsUser);
   const router = useRouter();
+  const sessionCheckedRef = useRef(false);
 
   const refreshUser = useCallback(async () => {
     setLoading(true);
@@ -64,8 +91,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    if (!needsUser) {
+      if (!sessionCheckedRef.current) setLoading(false);
+      return;
+    }
+    if (sessionCheckedRef.current) return;
+    sessionCheckedRef.current = true;
     void refreshUser();
-  }, [refreshUser]);
+  }, [needsUser, refreshUser]);
 
   const login = useCallback(async (email: string, password: string) => {
     const response = await apiClient.login({ email, password });

@@ -2,7 +2,12 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { isIP } from 'node:net';
 
 export const BFF_CLIENT_HEADER = 'x-dripl-bff-client';
+export const BFF_SERVER_SUBJECT = 'bff';
 const MAX_CLOCK_DIFFERENCE_MS = 60_000;
+
+function isSubject(value: string): boolean {
+  return isIP(value) !== 0 || value === BFF_SERVER_SUBJECT;
+}
 
 function signature(value: string, secret: string): Buffer {
   return createHmac('sha256', secret).update(`dripl:bff-client:v1:${value}`).digest();
@@ -13,7 +18,7 @@ export function signBffClient(
   secret: string | undefined,
   now = Date.now()
 ): string | undefined {
-  if (!secret || !isIP(ip)) return undefined;
+  if (!secret || !isSubject(ip)) return undefined;
   const value = `${now}|${ip}`;
   return `${value}|${signature(value, secret).toString('hex')}`;
 }
@@ -31,7 +36,7 @@ export function verifyBffClient(
     !/^\d{13}$/.test(timestamp) ||
     Math.abs(now - Number(timestamp)) > MAX_CLOCK_DIFFERENCE_MS ||
     !ip ||
-    !isIP(ip) ||
+    !isSubject(ip) ||
     !digest ||
     !/^[a-f0-9]{64}$/.test(digest)
   ) {

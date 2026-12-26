@@ -43,7 +43,11 @@ const MAX_LOCAL_BUCKETS = 10_000;
 
 function pruneBuckets(now: number): void {
   for (const [identity, bucket] of buckets) {
-    if (now - bucket.lastRefill >= RATE_LIMIT_WINDOW_MS) buckets.delete(identity);
+    if (now - bucket.lastRefill >= RATE_LIMIT_WINDOW_MS) {
+      buckets.delete(identity);
+    } else {
+      break; // buckets are in insertion order; remaining are newer
+    }
   }
   while (buckets.size >= MAX_LOCAL_BUCKETS) {
     const oldest = buckets.keys().next().value;
@@ -80,11 +84,22 @@ export async function checkRateLimit(ws: WebSocket): Promise<boolean> {
   const identity = wsToUserMap.get(ws) ?? 'anonymous';
 
   if (redisAvailable && ratelimit) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const { success } = await ratelimit.limit(identity);
-      return success;
+      const result = await Promise.race([
+        ratelimit.limit(identity),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('rate_limit_timeout')), 100);
+        }),
+      ]);
+      if ((result as { reason?: unknown }).reason === 'timeout') {
+        return checkInMemoryRateLimit(identity);
+      }
+      return result.success;
     } catch {
       return checkInMemoryRateLimit(identity);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

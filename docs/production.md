@@ -3,6 +3,24 @@
 Use this runbook to configure a release and record which checks passed on
 the release candidate. The October results below are historical.
 
+## Deployment assumption (current)
+
+Run **one instance per service** (one HTTP, one WS). This release is not
+validated for horizontal scaling:
+
+- HTTP rate limits are process-local unless Upstash Redis is configured; with
+  multiple instances limits are per-instance, not global.
+- WS room state is authoritative in-memory on the owning instance. Room
+  ownership uses a Redis lease so only one instance serves a room at a time,
+  but deploy overlap is not zero-downtime for that room (clients on the old
+  instance are drained/closed; unsaved edits are bounded by the normal save
+  window).
+- Ticket/image/other flows assume a single trusted proxy hop and matching
+  shared secrets across services.
+
+Scale out only after adding shared rate-limit/ticket state and a room-routing
+strategy.
+
 ## Release candidate, 2026-12-12
 
 Docker Compose applies migrations in `db-migrate` before starting either
@@ -17,11 +35,13 @@ database before rolling out the application.
 | HTTP      | Set `DATABASE_URL`, `JWT_SECRET`, `INTERNAL_SECRET`, `FRONTEND_URL`, and the public `NEXT_PUBLIC_API_URL`. Render's service URL is the default on Render. Configure SMTP for registration and password reset. Use durable image storage for replaceable containers. |
 | WebSocket | Set `DATABASE_URL`, `INTERNAL_SECRET`, `FRONTEND_URL`, and `HTTP_SERVER_URL`. `INTERNAL_SECRET` must match HTTP. Use one instance until room routing and distributed tickets are verified in the target topology.                                                   |
 
-Use a separate random `BFF_CLIENT_SECRET` shared by Next.js and HTTP. On
-Vercel, the application forwards the platform-provided client address with a
-short-lived signature for HTTP rate limiting. On a self-hosted frontend, set
-`TRUST_PROXY=true` only when a trusted last proxy normalizes the forwarded
-client address and the Next.js server is reachable solely through that proxy.
+Use a separate random `BFF_CLIENT_SECRET` shared by Next.js and HTTP. In
+production the HTTP server refuses to start if it is missing or empty (dev may
+leave it unset). On Vercel, the application forwards the platform-provided
+client address with a short-lived signature for HTTP rate limiting. On a
+self-hosted frontend, set `TRUST_PROXY=true` only when a trusted last proxy
+normalizes the forwarded client address and the Next.js server is reachable
+solely through that proxy.
 
 Render and Cloud Run use S3-compatible image inputs. On an existing Render
 Blueprint, fill the newly added `sync: false` inputs in the service dashboard.
@@ -63,6 +83,35 @@ interpolation only) and run against disposable PostgreSQL 16
 | `PORT` env (Render convention)                                     | Honored by both servers (`PORT` first, then `HTTP_PORT`/`WS_PORT`)                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `render.yaml` health checks                                        | Point at `/live` (no I/O), not `/health` (DB-backed 503) — a DB blip must not restart processes                                                                                                                                                                                                                                                                                                                                                                           |
 | Root `pnpm db:migrate`                                             | Now runs via `@dripl/db` so Prisma finds its config (previously failed config discovery from root). CI deploys with `migrate deploy`; `migrate dev` remains dev-only                                                                                                                                                                                                                                                                                                      |
+
+## Image storage: durability and recovery
+
+In production the HTTP server now refuses to start with local filesystem
+image storage unless `ALLOW_FILESYSTEM_IMAGE_STORAGE=true`. Set
+`IMAGE_S3_*` (or `IMAGE_FIREBASE_*`) on Render instead, or the deploy fails
+loudly at boot rather than losing uploads on the next spin-down.
+
+Recovering images that predate object storage:
+
+1. Do not let the instance restart or spin down. On Render Free there is no
+   shell, but a running instance still serves every stored image at
+   `GET /api/images/<id>`, and the ids are the `Image.id` rows in Postgres and
+   the image URLs saved in canvas content. Download them while it is up.
+2. If the files exist somewhere you can reach (a local Docker `image_data`
+   volume, a self-hosted disk), migrate them directly:
+   `pnpm exec tsx scripts/migrate-images-to-object-store.ts --source <dir>`
+   is a dry run; add `--apply` to copy. Each copy is verified by reading it
+   back, and the script never deletes the source.
+3. Configure the object store first, then deploy. If the new production
+   instance fails the storage check, Render keeps the old instance serving;
+   images on that old instance survive only until it is replaced.
+
+An image whose instance has already restarted, redeployed or spun down is
+gone; no code in this repository can recover it.
+
+After deploying, `GET /metrics` on the HTTP server reports `imageStorage` as
+`s3`, `firebase`, `filesystem` or `misconfigured`, which is the quickest way to
+confirm the production store without exposing bucket details.
 
 ## Provider requirements
 

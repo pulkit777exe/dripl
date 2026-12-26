@@ -1,4 +1,6 @@
-export const MAX_RECONNECT_ATTEMPTS = 5;
+// Twelve attempts span about four minutes with the 30 s cap below, which covers
+// a Render Free cold start (~1 min) and short deploy overlaps without retrying forever.
+export const MAX_RECONNECT_ATTEMPTS = 12;
 export const RECONNECT_BASE_MS = 1_000;
 export const RECONNECT_MAX_MS = 30_000;
 

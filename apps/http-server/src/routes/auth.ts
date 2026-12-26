@@ -11,6 +11,7 @@ import {
 } from '../middlewares/authMiddleware';
 import { OAuth2Client } from 'google-auth-library';
 import { normalizeOrigin } from '@dripl/utils/origin';
+import { BFF_CLIENT_HEADER, verifyBffClient } from '@dripl/utils/bff-client';
 import { AuthService } from '../services/authService';
 import { getAllowedOrigins } from '../lib/allowedOrigins';
 import { logger } from '../logger';
@@ -162,6 +163,7 @@ authRouter.post('/logout', async (req: Request, res: Response) => {
 });
 
 authRouter.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
   if (!req.userId) {
     sendError(res, 401, 'UNAUTHORIZED', 'Authentication required');
     return;
@@ -183,7 +185,9 @@ authRouter.get('/me', authMiddleware, async (req: AuthenticatedRequest, res) => 
 });
 
 authRouter.get('/google-config', (_req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
+  // The OAuth client id is public; a short shared cache avoids a cold start
+  // just to render the sign-in link.
+  res.setHeader('Cache-Control', 'public, max-age=300');
   try {
     const { clientId } = getGoogleAuth();
     res.json({ clientId });
@@ -193,12 +197,21 @@ authRouter.get('/google-config', (_req, res) => {
 });
 
 authRouter.post('/google', async (req, res) => {
-  const rawOrigin = req.headers.origin;
-  if (rawOrigin !== undefined) {
-    const origin = normalizeOrigin(rawOrigin);
-    if (origin === null || !getAllowedOrigins().includes(origin)) {
+  const bffSecret = process.env.BFF_CLIENT_SECRET;
+  if (bffSecret) {
+    const signed = req.get(BFF_CLIENT_HEADER);
+    if (!verifyBffClient(signed, bffSecret)) {
       sendError(res, 403, 'FORBIDDEN_ORIGIN', 'Request origin is not allowed');
       return;
+    }
+  } else {
+    const rawOrigin = req.headers.origin;
+    if (rawOrigin !== undefined) {
+      const origin = normalizeOrigin(rawOrigin);
+      if (origin === null || !getAllowedOrigins().includes(origin)) {
+        sendError(res, 403, 'FORBIDDEN_ORIGIN', 'Request origin is not allowed');
+        return;
+      }
     }
   }
 

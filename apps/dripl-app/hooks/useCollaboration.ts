@@ -29,6 +29,12 @@ import {
   type RoomDraftScope,
 } from '@/lib/collab/roomDraft';
 import { computeReconnectDelay, shouldGiveUpReconnecting } from '@/lib/collab/reconnect';
+import {
+  HIDDEN_DISCONNECT_MS,
+  IDLE_CHECK_INTERVAL_MS,
+  messageCountsAsActivity,
+  shouldDisconnectForIdle,
+} from '@/lib/collab/idle';
 
 export type {
   CollabUser,
@@ -325,6 +331,9 @@ export function useCollaboration(
     if (savedColor) colorRef.current = safeColor(savedColor, colorRef.current);
 
     const scheduleReconnect = (delay: number) => {
+      // A hidden tab must not keep waking the service. resume() reconnects
+      // when the tab becomes visible or the user interacts again.
+      if (document.visibilityState === 'hidden') return;
       if (reconnectTimerRef.current !== null) window.clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = window.setTimeout(() => {
         reconnectTimerRef.current = null;
@@ -408,6 +417,11 @@ export function useCollaboration(
         }
         const message = parsed;
         if (!message) return;
+        // A collaborator's edits, cursors or presence keep the session active;
+        // a pong is only the heartbeat answering itself.
+        if (messageCountsAsActivity(message.type) && document.visibilityState === 'visible') {
+          lastActivityAt = Date.now();
+        }
         if (message.type === 'scene-ack') {
           const inFlight = inFlightSceneRef.current;
           if (inFlight?.clientMsgId !== message.clientMsgId) return;
@@ -442,6 +456,7 @@ export function useCollaboration(
             ('roomId' in message && message.roomId !== roomId)
           )
             return;
+          reconnectAttemptRef.current = 0;
           const verifiedUser =
             typeof message.yourUserId === 'string' && message.yourUserId
               ? message.yourUserId
@@ -521,6 +536,121 @@ export function useCollaboration(
       };
     };
 
+    // --- Idle socket policy ----------------------------------------------
+    // The socket is closed after a period with no local or collaborator
+    // activity (or one minute in a hidden tab) so the Render service can
+    // sleep. Pending scene changes go to the wire or the IndexedDB draft
+    // first, and the next sync reconciles them without overwriting newer
+    // server state (rebasePendingScene in messageRouter).
+    let lastActivityAt = Date.now();
+    let hiddenSince: number | null = document.visibilityState === 'hidden' ? Date.now() : null;
+    let idleDisconnected = false;
+    let reconnectRequested = false;
+    let idleCheckTimer: number | null = null;
+    let hiddenCloseTimer: number | null = null;
+
+    const stopIdleCheck = () => {
+      if (idleCheckTimer !== null) {
+        window.clearInterval(idleCheckTimer);
+        idleCheckTimer = null;
+      }
+    };
+
+    const ensureIdleCheck = () => {
+      if (idleCheckTimer !== null) return;
+      idleCheckTimer = window.setInterval(() => {
+        if (
+          document.visibilityState !== 'hidden' &&
+          shouldDisconnectForIdle({ now: Date.now(), lastActivityAt, hiddenSince })
+        ) {
+          disconnectForIdle();
+        }
+      }, IDLE_CHECK_INTERVAL_MS);
+    };
+
+    const disconnectForIdle = () => {
+      if (idleDisconnected) return;
+      const socket = wsRef.current;
+      if (!socket || socket.readyState > WebSocket.OPEN) return;
+      idleDisconnected = true;
+      shouldReconnectRef.current = false;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (hiddenCloseTimer !== null) {
+        window.clearTimeout(hiddenCloseTimer);
+        hiddenCloseTimer = null;
+      }
+      stopIdleCheck();
+      // Flush before closing: this sends the pending delta, or (when an ack
+      // is still in flight) persists it to the room draft for recovery.
+      flushElementBroadcast();
+      persistRoomDraft();
+      send({ type: 'leave' });
+      setConnectionMessage('Paused while idle');
+      if (heartbeatTimerRef.current !== null) {
+        window.clearInterval(heartbeatTimerRef.current);
+        heartbeatTimerRef.current = null;
+      }
+      socket.close(1000, 'Idle');
+    };
+
+    const resume = () => {
+      lastActivityAt = Date.now();
+      const state = wsRef.current?.readyState;
+      if (state === WebSocket.OPEN || state === WebSocket.CONNECTING) {
+        ensureIdleCheck();
+        return;
+      }
+      if (document.visibilityState === 'hidden' || reconnectRequested) return;
+      if (reconnectTimerRef.current !== null) return;
+      reconnectRequested = true;
+      idleDisconnected = false;
+      shouldReconnectRef.current = true;
+      reconnectAttemptRef.current = 0;
+      setConnectionMessage('Reconnecting...');
+      ensureIdleCheck();
+      void connect().finally(() => {
+        reconnectRequested = false;
+      });
+    };
+
+    const onLocalActivity = () => {
+      if (document.visibilityState === 'hidden') return;
+      resume();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenSince = Date.now();
+        if (hiddenCloseTimer !== null) window.clearTimeout(hiddenCloseTimer);
+        hiddenCloseTimer = window.setTimeout(() => {
+          hiddenCloseTimer = null;
+          if (document.visibilityState === 'hidden') disconnectForIdle();
+        }, HIDDEN_DISCONNECT_MS);
+        return;
+      }
+      hiddenSince = null;
+      if (hiddenCloseTimer !== null) {
+        window.clearTimeout(hiddenCloseTimer);
+        hiddenCloseTimer = null;
+      }
+      resume();
+    };
+
+    const activityEvents: Array<[string, AddEventListenerOptions]> = [
+      ['pointerdown', { capture: true, passive: true }],
+      ['keydown', { capture: true }],
+      ['wheel', { capture: true, passive: true }],
+      ['touchstart', { capture: true, passive: true }],
+    ];
+    for (const [name, listenerOptions] of activityEvents) {
+      window.addEventListener(name, onLocalActivity, listenerOptions);
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    ensureIdleCheck();
+
     const cursorCleanupTimer = window.setInterval(() => {
       const state = useCanvasStore.getState();
       const now = Date.now();
@@ -540,6 +670,7 @@ export function useCollaboration(
 
     const handleOnline = () => {
       if (!shouldReconnectRef.current) return;
+      if (document.visibilityState === 'hidden') return;
       if (wsRef.current?.readyState === WebSocket.OPEN) return;
       reconnectAttemptRef.current = 0;
       if (reconnectTimerRef.current) {
@@ -561,6 +692,15 @@ export function useCollaboration(
       ticketAbortController = null;
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('pagehide', persistRoomDraft);
+      for (const [name, listenerOptions] of activityEvents) {
+        window.removeEventListener(name, onLocalActivity, listenerOptions);
+      }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      stopIdleCheck();
+      if (hiddenCloseTimer !== null) {
+        window.clearTimeout(hiddenCloseTimer);
+        hiddenCloseTimer = null;
+      }
       window.clearInterval(cursorCleanupTimer);
       if (reconnectTimerRef.current) {
         window.clearTimeout(reconnectTimerRef.current);

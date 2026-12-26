@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
+import { trustedBffClientIp } from '@/lib/server/bff-client';
 
 const MAX_REQUESTS_PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
@@ -15,11 +16,7 @@ const localWindows = new Map<string, LocalWindow>();
 let distributedLimiter: Ratelimit | null | undefined;
 
 function requestKey(request: NextRequest): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  const realIp = request.headers.get('x-real-ip');
-  return process.env.TRUST_PROXY === 'true'
-    ? forwarded?.split(',')[0]?.trim() || realIp || 'anonymous'
-    : 'anonymous';
+  return trustedBffClientIp(request.headers) ?? 'anonymous';
 }
 
 function getDistributedLimiter(): Ratelimit | null {

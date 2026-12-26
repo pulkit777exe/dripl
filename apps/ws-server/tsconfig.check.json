@@ -48,6 +48,7 @@
       "@dripl/utils/auth": ["../../packages/utils/src/auth.ts"],
       "@dripl/utils/origin": ["../../packages/utils/src/origin.ts"],
       "@dripl/utils/bff-client": ["../../packages/utils/src/bff-client.ts"],
+      "@dripl/utils/trusted-client-ip": ["../../packages/utils/src/trustedClientIp.ts"],
       "@dripl/utils/env": ["../../packages/utils/src/env.ts"],
       "@dripl/utils/logger": ["../../packages/utils/src/logger.ts"],
       "@dripl/utils/encryption": ["../../packages/utils/src/encryption/index.ts"]

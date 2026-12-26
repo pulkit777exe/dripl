@@ -155,6 +155,40 @@ describe('routeCollabMessage — self-presence in a sync snapshot', () => {
   });
 });
 
+describe('routeCollabMessage — reconnect resend', () => {
+  beforeEach(() => {
+    useCanvasStore.setState({
+      isConnected: false,
+      remoteUsers: new Map(),
+      remoteCursors: new Map(),
+      readOnly: false,
+      elements: [],
+    });
+  });
+
+  it('rebases and flushes pending local edits after a reconnect sync snapshot', () => {
+    const ctx = stubContext();
+    ctx.isFirstSyncRef.current = false;
+    ctx.prevElementsRef.current = [el('base', 1)];
+    ctx.pendingElementsRef.current = [el('base', 1), el('local', 1)];
+
+    routeCollabMessage(
+      {
+        type: 'sync_room_state',
+        elements: [el('base', 1), el('remote', 1)],
+        users: [],
+        yourUserId: 'me',
+      },
+      ctx
+    );
+
+    expect(ctx.flushElementBroadcast).toHaveBeenCalledTimes(1);
+    // pending was rebased over server snapshot and kept for flush; prev is server baseline
+    expect(ctx.prevElementsRef.current.map(e => e.id).sort()).toEqual(['base', 'remote']);
+    expect(ctx.pendingElementsRef.current?.some(e => e.id === 'local')).toBe(true);
+  });
+});
+
 describe('routeCollabMessage — read-only flag', () => {
   beforeEach(() => {
     useCanvasStore.setState({

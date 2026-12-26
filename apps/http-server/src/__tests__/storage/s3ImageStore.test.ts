@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createS3ImageStore } from '../../storage/s3ImageStore';
 import { ImageStoreError, InvalidImageKeyError } from '../../storage/imageStore';
-import { sha256Hex, SHA256_OF_EMPTY_PAYLOAD } from '../../storage/sigv4';
+import { sha256Hex, SHA256_OF_EMPTY_PAYLOAD, signRequest } from '../../storage/sigv4';
 import type { S3Fetch, S3FetchInit } from '../../storage/s3ImageStore';
 
 const SECRET = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY';
@@ -118,6 +118,32 @@ describe('s3 image store — the signed request it actually sends', () => {
     expect(parseAuthorization(init.headers.authorization!).signedHeaders).toBe(
       'host;x-amz-content-sha256;x-amz-date'
     );
+  });
+
+  it('signs the exact host and path of the request it sends, in both addressing styles', async () => {
+    for (const forcePathStyle of [true, false]) {
+      const { fetch, calls } = scriptedFetch([{ status: 200 }]);
+      await makeStore(fetch, { forcePathStyle }).put(KEY, PNG, 'image/png');
+      const { url, init } = calls[0]!;
+      const target = new URL(url);
+      const expected = signRequest({
+        method: 'PUT',
+        host: target.host,
+        path: target.pathname,
+        headers: {
+          'content-type': 'image/png',
+          'x-amz-content-sha256': sha256Hex(PNG),
+        },
+        payloadHash: sha256Hex(PNG),
+        credentials: { accessKeyId: ACCESS_KEY, secretAccessKey: SECRET },
+        region: 'eu-west-1',
+        service: 's3',
+        date: FIXED_NOW,
+      });
+
+      expect(init.headers.authorization).toBe(expected.authorization);
+      expect(expected.canonicalRequest.split('\n')[1]).toBe(target.pathname);
+    }
   });
 
   it('changes the signature when the region, the body or the key changes', async () => {

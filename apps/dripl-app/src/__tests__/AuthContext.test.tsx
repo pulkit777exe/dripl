@@ -37,8 +37,10 @@ vi.mock('@/lib/api', () => ({
 }));
 
 const router = { push: (...args: unknown[]) => push(...args) };
+const nav = { pathname: '/dashboard' };
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
+  usePathname: () => nav.pathname,
 }));
 
 import { AuthProvider, useAuth } from '@/app/context/AuthContext';
@@ -62,6 +64,7 @@ async function mount() {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  nav.pathname = '/dashboard';
   api.me.mockResolvedValue({ user: USER });
   api.logout.mockResolvedValue(undefined);
 });
@@ -132,6 +135,29 @@ describe('AuthProvider session check', () => {
     rerender();
 
     expect(api.me).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not call the API on a public page', async () => {
+    nav.pathname = '/';
+
+    const { result } = renderHook(() => useAuth(), { wrapper });
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(api.me).not.toHaveBeenCalled();
+    expect(result.current.user).toBeNull();
+  });
+
+  it('checks the session when navigating from a public page to a protected one', async () => {
+    nav.pathname = '/';
+    const view = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(view.result.current.loading).toBe(false));
+    expect(api.me).not.toHaveBeenCalled();
+
+    nav.pathname = '/dashboard';
+    view.rerender();
+
+    await waitFor(() => expect(api.me).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(view.result.current.user).toEqual(USER));
   });
 });
 

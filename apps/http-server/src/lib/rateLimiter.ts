@@ -69,8 +69,17 @@ export function createRateLimiter(options: {
   return {
     async limit(identifier: string): Promise<RateLimitResult> {
       if (distributed) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
-          const result = await distributed.limit(identifier);
+          const result = await Promise.race([
+            distributed.limit(identifier),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error('rate_limit_timeout')), 100);
+            }),
+          ]);
+          if ((result as { reason?: unknown }).reason === 'timeout') {
+            throw new Error('rate_limit_timeout');
+          }
           return {
             success: result.success,
             remaining: result.remaining,
@@ -78,12 +87,18 @@ export function createRateLimiter(options: {
           };
         } catch {
           /* fall through to local limiter */
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       }
 
       if (memory.size > 10_000) {
         for (const [key, window] of memory) {
-          if (window.resetAt <= now()) memory.delete(key);
+          if (window.resetAt <= now()) {
+            memory.delete(key);
+          } else {
+            break; // insertion order; remaining windows are newer
+          }
         }
         while (memory.size >= 10_000) {
           const oldest = memory.keys().next().value;

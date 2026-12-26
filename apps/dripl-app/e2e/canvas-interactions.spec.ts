@@ -604,10 +604,12 @@ test('labels, duplicates and edits a rectangle without leaving orphan labels', a
   await editor.fill('Original');
   await editor.press('Enter');
   await expectElementCount(page, 2);
-  await page.mouse.move(x, y);
+  // Start inside the shape: the left edge is the selected rectangle's resize handle,
+  // and Alt-drag on a handle resizes from center instead of duplicating.
+  await page.mouse.move(x + 40, y);
   await page.keyboard.down('Alt');
   await page.mouse.down();
-  await page.mouse.move(x + 220, y, { steps: 10 });
+  await page.mouse.move(x + 260, y, { steps: 10 });
   await page.mouse.up();
   await page.keyboard.up('Alt');
   await expectElementCount(page, 4);

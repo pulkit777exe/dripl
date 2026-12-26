@@ -90,6 +90,11 @@ methods — `put` and `get` — and two drivers behind it:
 
 Three rules that matter when changing this:
 
+0. **Production refuses ephemeral storage.** `assertDurableImageStorage()`
+   exits the process at boot when `NODE_ENV=production` and neither
+   `IMAGE_S3_BUCKET` nor `IMAGE_FIREBASE_BUCKET` is set, unless
+   `ALLOW_FILESYSTEM_IMAGE_STORAGE=true` is explicitly set for a persistent
+   volume (docker-compose does this). Render's filesystem is ephemeral.
 1. **Never add a fallback.** A configured store that cannot be reached fails the
    request (500) rather than writing to local disk. Two sources of truth would
    be silent and undebuggable.

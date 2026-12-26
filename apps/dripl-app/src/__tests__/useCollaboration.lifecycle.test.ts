@@ -525,3 +525,222 @@ describe('useCollaboration — teardown', () => {
     expect(result.current.connectionMessage).toBe('Disconnected');
   });
 });
+
+describe('useCollaboration — idle socket', () => {
+  let visibility: DocumentVisibilityState = 'visible';
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    MockWebSocket.instances = [];
+    getWsTicket.mockResolvedValue('ticket-user');
+    getShareWsTicket.mockResolvedValue('ticket-share');
+    vi.stubGlobal('WebSocket', MockWebSocket);
+    localStorage.clear();
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => visibility,
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.clearAllMocks();
+    localStorage.clear();
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => 'visible',
+    });
+  });
+
+  function setVisibility(next: DocumentVisibilityState) {
+    visibility = next;
+    document.dispatchEvent(new Event('visibilitychange'));
+  }
+
+  async function connectAndSync(options: CollabOptions = {}) {
+    const view = await mount('room-1', options);
+    const ws = MockWebSocket.instances[0]!;
+    act(() => ws.open());
+    act(() => ws.receive(syncMessage()));
+    ws.sent.length = 0;
+    return { view, ws };
+  }
+
+  it('closes the socket after the idle window and does not reconnect', async () => {
+    const { ws } = await connectAndSync();
+
+    act(() => {
+      vi.advanceTimersByTime(4 * 60_000);
+    });
+    expect(ws.closeCalls).toBe(0);
+
+    act(() => {
+      vi.advanceTimersByTime(70_000);
+    });
+    expect(ws.closeCalls).toBe(1);
+    expect(sentTypes(ws)).toContain('leave');
+
+    act(() => {
+      vi.advanceTimersByTime(10 * 60_000);
+    });
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it('treats collaborator activity as activity', async () => {
+    const { ws } = await connectAndSync();
+
+    act(() => {
+      vi.advanceTimersByTime(4 * 60_000);
+    });
+    act(() =>
+      ws.receive({
+        type: 'cursor_move',
+        userId: 'other',
+        x: 1,
+        y: 2,
+        userName: 'B',
+        color: '#000',
+      })
+    );
+    act(() => {
+      vi.advanceTimersByTime(4 * 60_000);
+    });
+    expect(ws.closeCalls).toBe(0);
+
+    act(() => {
+      vi.advanceTimersByTime(2 * 60_000);
+    });
+    expect(ws.closeCalls).toBe(1);
+  });
+
+  it('does not count heartbeat pongs as activity', async () => {
+    const { ws } = await connectAndSync();
+
+    for (let i = 0; i < 12; i++) {
+      act(() => {
+        vi.advanceTimersByTime(30_000);
+      });
+      act(() => ws.receive({ type: 'pong', timestamp: Date.now() }));
+    }
+
+    expect(ws.closeCalls).toBe(1);
+  });
+
+  it('does not schedule reconnects while the tab is hidden', async () => {
+    const { ws } = await connectAndSync();
+
+    act(() => setVisibility('hidden'));
+    act(() => ws.close(1006));
+    act(() => {
+      vi.advanceTimersByTime(2 * 60_000);
+    });
+
+    expect(MockWebSocket.instances).toHaveLength(1);
+  });
+
+  it('closes a hidden tab after a minute and reconnects when visible again', async () => {
+    const { ws } = await connectAndSync();
+
+    act(() => setVisibility('hidden'));
+    act(() => {
+      vi.advanceTimersByTime(61_000);
+    });
+    expect(ws.closeCalls).toBe(1);
+
+    act(() => setVisibility('visible'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(MockWebSocket.instances).toHaveLength(2);
+
+    const next = MockWebSocket.instances[1]!;
+    act(() => next.open());
+    act(() => next.receive(syncMessage()));
+    expect(sentTypes(next)).toContain('join');
+  });
+
+  it('reconnects on user activity after an idle close', async () => {
+    const { ws } = await connectAndSync();
+    act(() => {
+      vi.advanceTimersByTime(5 * 60_000 + 10_000);
+    });
+    expect(ws.closeCalls).toBe(1);
+
+    act(() => {
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(MockWebSocket.instances).toHaveLength(2);
+  });
+
+  it('keeps newer server changes on reconnect and still sends offline additions', async () => {
+    const onFullSync = vi.fn();
+    const { view, ws } = await connectAndSync({ onFullSync });
+
+    act(() => {
+      vi.advanceTimersByTime(5 * 60_000 + 10_000);
+    });
+    expect(ws.closeCalls).toBe(1);
+
+    // Offline edits: a stale change to shape-1 and a brand-new element.
+    act(() => view.result.current.broadcastElements([element(2, 'shape-1'), element(1, 'new-1')]));
+    act(() => {
+      vi.advanceTimersByTime(100);
+    });
+
+    act(() => {
+      window.dispatchEvent(new Event('pointerdown'));
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const next = MockWebSocket.instances[1]!;
+    act(() => next.open());
+    onFullSync.mockClear();
+    next.sent.length = 0;
+
+    // The server has moved shape-1 to version 3 while we were away.
+    act(() =>
+      next.receive({
+        type: 'sync_room_state',
+        elements: [element(3, 'shape-1')],
+        users: [],
+        cursors: [],
+        readOnly: false,
+      })
+    );
+
+    const synced = onFullSync.mock.calls[0]![0] as Array<{ id: string; version: number }>;
+    expect(synced.find(el => el.id === 'shape-1')?.version).toBe(3);
+    expect(synced.some(el => el.id === 'new-1')).toBe(true);
+
+    const deltas = next.sent
+      .map(
+        raw =>
+          JSON.parse(raw) as {
+            type: string;
+            added?: Array<{ id: string }>;
+            updated?: Array<{ id: string }>;
+          }
+      )
+      .filter(message => message.type === 'scene-delta');
+    const sentIds = deltas.flatMap(delta => [
+      ...(delta.added ?? []).map(el => el.id),
+      ...(delta.updated ?? []).map(el => el.id),
+    ]);
+    expect(sentIds).toContain('new-1');
+    expect(sentIds).not.toContain('shape-1');
+  });
+});

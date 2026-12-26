@@ -1,6 +1,7 @@
 import { headers as requestHeaders } from 'next/headers';
 import { apiBaseUrl } from './api-base-url';
 import { bffClientHeaders } from './bff-client';
+import { fetchWithColdStartRetry } from '../cold-start';
 import type { SessionBearer } from './session';
 
 export type ServerFetchCache = 'no-store';
@@ -50,7 +51,7 @@ async function upstreamHeaders(token: SessionBearer): Promise<Headers> {
 }
 
 export async function serverApiGet<T>(path: string, options: ServerFetchOptions): Promise<T> {
-  const response = await fetch(`${apiBaseUrl()}${path}`, {
+  const response = await fetchWithColdStartRetry(`${apiBaseUrl()}${path}`, {
     headers: await upstreamHeaders(options.token),
     cache: options.cache,
     redirect: 'error',
@@ -84,7 +85,7 @@ export async function serverApiCall<T>(path: string, options: ServerApiCallOptio
     init.body = JSON.stringify(options.body);
   }
 
-  const response = await fetch(`${apiBaseUrl()}${path}`, init);
+  const response = await fetchWithColdStartRetry(`${apiBaseUrl()}${path}`, init);
 
   if (!response.ok) {
     throw new ServerApiError(response.status, await errorMessage(response));

@@ -274,12 +274,13 @@ export function FileCanvasRoute({
         expectedUpdatedAt: fileUpdatedAtRef.current ?? undefined,
       });
 
+    const content = {
+      elements: elementsToSave,
+      appState: { ...lastSavedFileRef.current?.appState, ...viewport },
+    };
+
     void (async () => {
       try {
-        const content = {
-          elements: elementsToSave,
-          appState: { ...lastSavedFileRef.current?.appState, ...viewport },
-        };
         const saved = await saveContent(content);
         if (!isCurrentSave()) return;
         succeeded = true;
@@ -300,6 +301,22 @@ export function FileCanvasRoute({
               latest.file.updatedAt
             );
             const { elements, appState } = readFileScene(latest.file.content, latest.file.appState);
+            // A retried write can land twice: the first attempt succeeded but
+            // its response was lost (cold start or a dropped connection). If
+            // the server already holds exactly what we tried to save, that is
+            // success, not a conflict with someone else.
+            if (
+              elements &&
+              storedFileSnapshot({ elements, appState }) === storedFileSnapshot(content)
+            ) {
+              succeeded = true;
+              appliedGenerationRef.current = generation;
+              lastSavedFileRef.current = content;
+              lastSavedSnapshotRef.current = snapshot;
+              pendingSaveRef.current = false;
+              setSaveError(null);
+              return;
+            }
             const savedFile = lastSavedFileRef.current;
             if (
               elements &&
@@ -448,10 +465,6 @@ export function FileCanvasRoute({
         }
       })
       .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    void apiClient.getCsrfToken().catch(() => {});
   }, []);
 
   useEffect(() => {

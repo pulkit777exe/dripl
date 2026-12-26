@@ -128,8 +128,8 @@ describe('serverApiGet', () => {
 
   it('reports a generic message when the error body is not JSON', async () => {
     fetchMock.mockResolvedValue(
-      new Response('<html>502 Bad Gateway</html>', {
-        status: 502,
+      new Response('<html>500 Internal Server Error</html>', {
+        status: 500,
         headers: { 'Content-Type': 'text/html' },
       })
     );
@@ -139,7 +139,7 @@ describe('serverApiGet', () => {
       (e: unknown) => e
     )) as ServerApiError;
 
-    expect(error.status).toBe(502);
+    expect(error.status).toBe(500);
     expect(error.message).toBe('Request failed');
   });
 

@@ -36,6 +36,7 @@ function res(body: unknown, init: { status?: number; text?: string } = {}): Resp
       if (text === '') throw new SyntaxError('Unexpected end of JSON input');
       return JSON.parse(text) as unknown;
     },
+    text: async () => text,
     clone: () => res(body, init),
   } as unknown as Response;
 }
@@ -483,11 +484,18 @@ describe('error mapping', () => {
   });
 
   it('falls back to a generic message when the error body is not JSON', async () => {
-    const client = await loadClient();
-    stubFetch(res('', { status: 502, text: '<html>bad gateway</html>' }));
-    const error = await rejection(client.me());
-    expect(error.message).toBe('Request failed');
-    expect(error.status).toBe(502);
+    vi.useFakeTimers();
+    try {
+      const client = await loadClient();
+      stubFetch(res('', { status: 502, text: '<html>bad gateway</html>' }));
+      const pending = rejection(client.me());
+      await vi.advanceTimersByTimeAsync(120_000);
+      const error = await pending;
+      expect(error.message).toBe('Request failed');
+      expect(error.status).toBe(502);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('handles a JSON array body without crashing', async () => {
@@ -510,11 +518,23 @@ describe('error mapping', () => {
   });
 
   it('attaches the numeric status for every failing status class', async () => {
-    for (const status of [400, 401, 403, 404, 409, 429, 500, 502, 503]) {
+    for (const status of [400, 401, 403, 404, 409, 429, 500, 503]) {
       const client = await loadClient();
       stubFetch(res({ message: 'nope' }, { status }));
       const error = await rejection(client.me());
       expect(error.status).toBe(status);
+    }
+
+    // 502 is treated as a cold start, so it is retried before it surfaces.
+    vi.useFakeTimers();
+    try {
+      const client = await loadClient();
+      stubFetch(res({ message: 'nope' }, { status: 502 }));
+      const pending = rejection(client.me());
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect((await pending).status).toBe(502);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
@@ -1017,5 +1037,56 @@ describe('warm-client smoke path', () => {
       '/api/backend/auth/register',
     ]);
     vi.unstubAllEnvs();
+  });
+});
+
+describe('cold-start retries', () => {
+  it('retries a safe request while the API wakes up', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = await loadClient();
+      const { mock } = stubFetch(
+        res({ error: 'API service unavailable' }, { status: 503 }),
+        res({ user: null })
+      );
+
+      const pending = client.me();
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(pending).resolves.toEqual({ user: null });
+      expect(mock).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never retries a write', async () => {
+    const client = await loadClient();
+    stubFetch(csrf('tok'));
+    await client.getCsrfToken();
+
+    const { mock } = stubFetch(res({ error: 'API service unavailable' }, { status: 503 }));
+    const error = await rejection(client.updateFile('file-1', { content: [] }));
+
+    expect(error.status).toBe(503);
+    expect(mock).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops retrying when the caller aborts', async () => {
+    vi.useFakeTimers();
+    try {
+      const client = await loadClient();
+      stubFetch(res({ error: 'API service unavailable' }, { status: 503 }));
+      const controller = new AbortController();
+
+      const pending = rejection(client.getShareWsTicket('token-1', controller.signal));
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      await expect(pending).resolves.toMatchObject({ name: 'AbortError' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

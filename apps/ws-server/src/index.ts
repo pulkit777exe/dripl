@@ -47,6 +47,7 @@ import { applyRemoteSceneMessage } from './sceneCommit';
 
 const MAX_EARLY_BUFFER_BYTES = 1_000_000;
 const MAX_SERIALIZED_QUEUE_BYTES = 2_000_000;
+const MAX_CONNECTIONS = Number(process.env.WS_MAX_CONNECTIONS) || 500;
 
 export async function start() {
   try {
@@ -124,7 +125,7 @@ function handleRoomOwnershipLost(roomId: string): void {
   if (pendingSave) clearTimeout(pendingSave);
   saveTimeouts.delete(roomId);
   if (isRedisAvailable()) {
-    unsubscribeFromRoom(roomId);
+    void Promise.resolve(unsubscribeFromRoom(roomId)).catch(() => undefined);
   }
   logger.warn({ event: 'ws_room_quiesced', roomId });
 }
@@ -139,13 +140,14 @@ const PERIODIC_SAVE_INTERVAL_MS = Number(process.env.PERIODIC_SAVE_INTERVAL_MS) 
 let shuttingDown = false;
 
 export const server = createServer(async (req, res) => {
+  const noStore = { 'Cache-Control': 'no-store' };
   if (req.url === '/live') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
     res.end(JSON.stringify({ status: 'ok', uptime: process.uptime(), ts: Date.now() }));
   } else if (req.url === '/health') {
     try {
       await db.$queryRaw`SELECT 1`;
-      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
       res.end(
         JSON.stringify({
           status: 'ok',
@@ -155,15 +157,31 @@ export const server = createServer(async (req, res) => {
         })
       );
     } catch {
-      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.writeHead(503, { 'Content-Type': 'application/json', ...noStore });
       res.end(JSON.stringify({ status: 'error', message: 'Database unreachable', ts: Date.now() }));
     }
   } else if (req.url === '/metrics') {
+    const metricsToken = process.env.METRICS_TOKEN;
+    if (!metricsToken) {
+      if (process.env.NODE_ENV === 'production') {
+        res.writeHead(404, noStore);
+        res.end();
+        return;
+      }
+    } else {
+      const auth = req.headers.authorization;
+      if (auth !== `Bearer ${metricsToken}`) {
+        res.writeHead(401, { 'Content-Type': 'application/json', ...noStore });
+        res.end(JSON.stringify({ error: 'Unauthorized' }));
+        return;
+      }
+    }
+
     let totalUsers = 0;
     for (const room of rooms.values()) {
       totalUsers += room.users.size;
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...noStore });
     res.end(
       JSON.stringify({
         uptime: process.uptime(),
@@ -174,7 +192,7 @@ export const server = createServer(async (req, res) => {
       })
     );
   } else {
-    res.writeHead(404);
+    res.writeHead(404, noStore);
     res.end();
   }
 });
@@ -242,6 +260,10 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage): Promise<vo
 async function onConnection(ws: WebSocket, req: IncomingMessage): Promise<void> {
   if (shuttingDown) {
     ws.close(1012, 'Server restarting');
+    return;
+  }
+  if (wss.clients.size > MAX_CONNECTIONS) {
+    ws.close(1013, 'Server busy');
     return;
   }
   const earlyMessages: { raw: Buffer; isBinary: boolean }[] = [];

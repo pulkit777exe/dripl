@@ -3,11 +3,25 @@ import { logger } from './logger';
 
 import { initializeDb } from '@dripl/db';
 import { createApp } from './app';
+import { assertDurableImageStorage, getImageStore } from './storage';
 
 const app = createApp();
 const port = Number(process.env.PORT || env.HTTP_PORT) || 3002;
 
 async function start() {
+  try {
+    assertDurableImageStorage();
+    // Validates the full configuration at boot and logs the resolved store, so
+    // a misconfigured bucket fails the deploy instead of the first upload.
+    getImageStore();
+  } catch (err: unknown) {
+    logger.error({
+      event: 'image_storage_unusable',
+      error: err instanceof Error ? err.message : String(err),
+    });
+    process.exit(1);
+  }
+
   try {
     await initializeDb();
     logger.info({ event: 'db_connected' });

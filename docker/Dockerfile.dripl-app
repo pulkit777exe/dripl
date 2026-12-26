@@ -16,7 +16,7 @@ COPY tooling/eslint-config/package.json  ./tooling/eslint-config/
 
 ENV PRISMA_SKIP_POSTINSTALL_GENERATE=true
 ENV CI=true
-RUN pnpm install --frozen-lockfile --network-concurrency 8 --fetch-retries 5
+RUN pnpm install --frozen-lockfile
 
 COPY packages/ ./packages/
 COPY tooling/  ./tooling/

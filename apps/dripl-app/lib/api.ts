@@ -8,6 +8,7 @@ import type {
   RoomSummary,
   SharedFileSummary,
 } from '@dripl/common';
+import { fetchWithColdStartRetry } from './cold-start';
 
 export type { FileRecipient, FileSummary, FolderSummary, Page, RoomSummary, SharedFileSummary };
 
@@ -90,7 +91,7 @@ class ApiClient {
   }
 
   private async fetchCsrfToken(): Promise<string> {
-    const response = await fetch(`${this.baseUrl}/csrf-token`, {
+    const response = await fetchWithColdStartRetry(`${this.baseUrl}/csrf-token`, {
       method: 'GET',
       credentials: 'include',
     });
@@ -143,7 +144,7 @@ class ApiClient {
       headers.set('x-csrf-token', csrfToken);
     }
 
-    const response = await fetch(targetUrl ?? `${this.baseUrl}${path}`, {
+    const response = await fetchWithColdStartRetry(targetUrl ?? `${this.baseUrl}${path}`, {
       ...init,
       credentials: 'include',
       headers,

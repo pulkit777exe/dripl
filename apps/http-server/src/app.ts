@@ -11,6 +11,7 @@ import { requestClientIp } from './lib/requestClientIp';
 import { sendError } from './lib/response';
 import { logger } from './logger';
 import { createRateLimiter } from './lib/rateLimiter';
+import { resolveImageStoreConfig } from './storage';
 import { authRouter } from './routes/auth';
 import { createInternalRouter, wsTicketRouter } from './routes/wsTickets';
 import { filesRouter } from './routes/files';
@@ -78,7 +79,14 @@ export async function rateLimitMiddleware(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  if (req.path === '/live' || req.path === '/health' || req.path === '/metrics') {
+  // /internal/* is fail-closed behind INTERNAL_SECRET and is called by ws-server
+  // for every socket join; it must never consume the public per-client budget.
+  if (
+    req.path === '/live' ||
+    req.path === '/health' ||
+    req.path === '/metrics' ||
+    req.path.startsWith('/internal/')
+  ) {
     next();
     return;
   }
@@ -123,10 +131,12 @@ export function createApp(): Application {
   const app = express();
 
   app.get('/live', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({ status: 'ok', uptime: process.uptime(), ts: Date.now() });
   });
 
   app.get('/health', async (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     try {
       const { db } = await import('@dripl/db');
       await db.$queryRaw`SELECT 1`;
@@ -167,17 +177,41 @@ export function createApp(): Application {
   app.use(cookieParser());
 
   app.get('/', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ service: 'dripl-http', status: 'ok' });
   });
 
-  app.get('/metrics', (_req, res) => {
+  app.get('/metrics', (req, res) => {
+    const metricsToken = process.env.METRICS_TOKEN;
+    if (!metricsToken) {
+      if (process.env.NODE_ENV === 'production') {
+        res.status(404).end();
+        return;
+      }
+    } else {
+      const auth = req.headers.authorization;
+      if (auth !== `Bearer ${metricsToken}`) {
+        res.status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    let imageStorage = 'misconfigured';
+    try {
+      imageStorage = resolveImageStoreConfig().kind;
+    } catch {
+      /* reported as misconfigured; /health keeps the process-level signal */
+    }
     res.json({
       uptime: process.uptime(),
       memoryUsageMB: Math.round(process.memoryUsage().heapUsed / 1024 / 1024),
+      imageStorage,
     });
   });
 
   app.get('/csrf-token', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     const token = generateCsrfToken(res);
     res.json({ token });
   });

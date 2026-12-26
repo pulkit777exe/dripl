@@ -18,6 +18,8 @@
     "@dripl/common": "workspace:*",
     "@dripl/db": "workspace:*",
     "@dripl/utils": "workspace:*",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "@sentry/node": "^10.78.2",
     "@upstash/ratelimit": "^2.2.4",
     "@upstash/redis": "^1.41.1",
@@ -32,6 +34,8 @@
     "helmet": "^8.3.1",
     "jsonwebtoken": "^9.0.3",
     "nodemailer": "^10.6.11",
+    "pg": "^8.23.1",
+    "pino": "^10.4.0",
     "ws": "^8.23.4",
     "zod": "^4.6.7"
   },
