@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DriplElement } from '@dripl/common';
 import {
   ACCESS_DENIED_CLOSE_CODE,
   handleSocketClose,
@@ -178,5 +179,57 @@ describe('handleSocketClose', () => {
     ctx.wsRef.current = ws;
     handleSocketClose(ws, 1006, ctx);
     expect(ctx.scheduled).toHaveLength(0);
+  });
+
+  it('backs off but does not give up over 90s of repeated 4010 open/close, then succeeds', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0); // min jitter (worst case)
+    try {
+      const ctx = stubContext();
+      ctx.pendingElementsRef.current = [{ id: 'local-edit' } as unknown as DriplElement];
+      let now = 0;
+      const connect = () => {
+        const ws = fakeSocket();
+        ctx.wsRef.current = ws;
+        // open does not reset backoff until room admission
+        handleSocketOpen(ws, ctx);
+        return ws;
+      };
+
+      let ws = connect();
+      // Repeatedly: server refuses after open with 4010 before admission.
+      for (let i = 0; i < 20; i++) {
+        handleSocketClose(ws, 4010, ctx);
+        // must keep reconnecting (not give up) and keep pending edits
+        expect(ctx.shouldReconnectRef.current).toBe(true);
+        expect(ctx.pendingElementsRef.current?.[0]?.id).toBe('local-edit');
+        const last = ctx.scheduled[ctx.scheduled.length - 1];
+        if (last == null) throw new Error('gave up before 90s');
+        const delay = last;
+        expect(ctx.setConnectionMessage).toHaveBeenLastCalledWith('Reconnecting...');
+
+        now += delay;
+        if (now >= 90_000) break;
+        vi.advanceTimersByTime(delay);
+        ws = connect(); // reconnect attempt opens, then will be closed again
+        // open must not reset attempt counter
+        expect(ctx.reconnectAttemptRef.current).toBeGreaterThan(0);
+      }
+
+      expect(now).toBeGreaterThanOrEqual(90_000);
+      expect(ctx.shouldReconnectRef.current).toBe(true);
+      expect(ctx.pendingElementsRef.current?.[0]?.id).toBe('local-edit');
+
+      // Then succeeds: admission resets counter (as hook does on sync_room_state).
+      const finalWs = connect();
+      expect(ctx.reconnectAttemptRef.current).toBeGreaterThan(0);
+      ctx.reconnectAttemptRef.current = 0; // admission reset
+      expect(finalWs.close).not.toHaveBeenCalled();
+      expect(ctx.pendingElementsRef.current?.[0]?.id).toBe('local-edit');
+    } finally {
+      random.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
