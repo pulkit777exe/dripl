@@ -81,8 +81,16 @@ export async function checkRateLimit(ws: WebSocket): Promise<boolean> {
 
   if (redisAvailable && ratelimit) {
     try {
-      const { success } = await ratelimit.limit(identity);
-      return success;
+      const result = await Promise.race([
+        ratelimit.limit(identity),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('rate_limit_timeout')), 100)
+        ),
+      ]);
+      if ((result as { reason?: unknown }).reason === 'timeout') {
+        return checkInMemoryRateLimit(identity);
+      }
+      return result.success;
     } catch {
       return checkInMemoryRateLimit(identity);
     }

@@ -227,6 +227,29 @@ describe('Upstash-backed limiter', () => {
     await expect(limiter.checkRateLimit(socket)).resolves.toBe(false);
   });
 
+  it('falls back to the local limiter when Upstash returns timeout reason', async () => {
+    upstashRate.limitImpl = async () =>
+      ({ success: true, reason: 'timeout' }) as { success: boolean; reason: string };
+    const limiter = await loadLimiter();
+    await settle();
+    const socket = ws();
+    limiter.setRateLimitIdentity(socket, 'user-timeout');
+    for (let i = 0; i < limiter.RATE_LIMIT_MAX_MESSAGES; i++) {
+      await expect(limiter.checkRateLimit(socket)).resolves.toBe(true);
+    }
+    await expect(limiter.checkRateLimit(socket)).resolves.toBe(false);
+  });
+
+  it('falls back to the local limiter when Redis hangs', async () => {
+    upstashRate.limitImpl = () => new Promise(() => {});
+    const limiter = await loadLimiter();
+    await settle();
+    const socket = ws();
+    limiter.setRateLimitIdentity(socket, 'user-hang');
+    // Must not hang; should fall back to local limiter.
+    await expect(limiter.checkRateLimit(socket)).resolves.toBe(true);
+  }, 2000);
+
   it('stays on the local bucket when the Redis configuration is half set', async () => {
     vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', '');
     const limiter = await loadLimiter();

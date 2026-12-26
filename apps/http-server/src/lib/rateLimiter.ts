@@ -70,7 +70,15 @@ export function createRateLimiter(options: {
     async limit(identifier: string): Promise<RateLimitResult> {
       if (distributed) {
         try {
-          const result = await distributed.limit(identifier);
+          const result = await Promise.race([
+            distributed.limit(identifier),
+            new Promise<never>((_, reject) =>
+              setTimeout(() => reject(new Error('rate_limit_timeout')), 100)
+            ),
+          ]);
+          if ((result as { reason?: unknown }).reason === 'timeout') {
+            throw new Error('rate_limit_timeout');
+          }
           return {
             success: result.success,
             remaining: result.remaining,
