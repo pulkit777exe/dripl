@@ -17,11 +17,13 @@ database before rolling out the application.
 | HTTP      | Set `DATABASE_URL`, `JWT_SECRET`, `INTERNAL_SECRET`, `FRONTEND_URL`, and the public `NEXT_PUBLIC_API_URL`. Render's service URL is the default on Render. Configure SMTP for registration and password reset. Use durable image storage for replaceable containers. |
 | WebSocket | Set `DATABASE_URL`, `INTERNAL_SECRET`, `FRONTEND_URL`, and `HTTP_SERVER_URL`. `INTERNAL_SECRET` must match HTTP. Use one instance until room routing and distributed tickets are verified in the target topology.                                                   |
 
-Use a separate random `BFF_CLIENT_SECRET` shared by Next.js and HTTP. On
-Vercel, the application forwards the platform-provided client address with a
-short-lived signature for HTTP rate limiting. On a self-hosted frontend, set
-`TRUST_PROXY=true` only when a trusted last proxy normalizes the forwarded
-client address and the Next.js server is reachable solely through that proxy.
+Use a separate random `BFF_CLIENT_SECRET` shared by Next.js and HTTP. In
+production the HTTP server refuses to start if it is missing or empty (dev may
+leave it unset). On Vercel, the application forwards the platform-provided
+client address with a short-lived signature for HTTP rate limiting. On a
+self-hosted frontend, set `TRUST_PROXY=true` only when a trusted last proxy
+normalizes the forwarded client address and the Next.js server is reachable
+solely through that proxy.
 
 Render and Cloud Run use S3-compatible image inputs. On an existing Render
 Blueprint, fill the newly added `sync: false` inputs in the service dashboard.

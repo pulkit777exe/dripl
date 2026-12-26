@@ -38,7 +38,7 @@ services:
       HTTP_PORT: 3002
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the environment}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in the environment}
-      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-}
+      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-local-dev-bff-client-secret-0123456789}
       TRUST_PROXY: ${TRUST_PROXY:-false}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:3000}
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3000}
@@ -122,7 +122,7 @@ services:
       DATABASE_URL: postgresql://dripl:dripl@postgres:5432/dripl
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the environment}
       INTERNAL_SECRET: ${INTERNAL_SECRET:?Set INTERNAL_SECRET in the environment}
-      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-}
+      BFF_CLIENT_SECRET: ${BFF_CLIENT_SECRET:-local-dev-bff-client-secret-0123456789}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       # Server-side BFF calls use the internal address; browser-facing values
       # remain localhost URLs so they work from the host.

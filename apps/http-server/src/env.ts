@@ -24,6 +24,9 @@ const envSchema = z
     INTERNAL_SECRET: isProd
       ? z.string().min(32, 'INTERNAL_SECRET must be at least 32 characters in production')
       : z.string().optional(),
+    BFF_CLIENT_SECRET: isProd
+      ? z.string().min(32, 'BFF_CLIENT_SECRET must be at least 32 characters in production')
+      : z.string().optional(),
     FRONTEND_URL: z.string().optional(),
     NEXT_PUBLIC_APP_URL: z.string().optional(),
     SENTRY_DSN: z.string().optional(),
