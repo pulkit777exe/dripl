@@ -26,8 +26,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.0
       - uses: actions/setup-node@v7
         with:
           node-version: 20
@@ -79,8 +77,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.0
       - uses: actions/setup-node@v7
         with:
           node-version: 20
@@ -129,8 +125,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.0
       - uses: actions/setup-node@v7
         with:
           node-version: 20
@@ -163,8 +157,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.0
       - uses: actions/setup-node@v7
         with:
           node-version: 20
@@ -205,8 +197,6 @@ jobs:
         with:
           fetch-depth: 0
       - uses: pnpm/action-setup@v6
-        with:
-          version: 10.33.0
       - uses: actions/setup-node@v7
         with:
           node-version: 20
