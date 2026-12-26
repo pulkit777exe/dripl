@@ -157,7 +157,7 @@ describe('AuthProvider session check', () => {
     view.rerender();
 
     await waitFor(() => expect(api.me).toHaveBeenCalledTimes(1));
-    expect(view.result.current.user).toEqual(USER);
+    await waitFor(() => expect(view.result.current.user).toEqual(USER));
   });
 });
 

@@ -98,7 +98,8 @@ describe('first-party browser API', () => {
       return verifyBffClient(header ?? undefined, secret);
     };
 
-    expect(await getClientIp()).toBeUndefined();
+    // No trusted ingress: sign a stable BFF sentinel (proves BFF identity, not client IP).
+    expect(await getClientIp()).toBe('bff');
     vi.stubEnv('TRUST_PROXY', 'true');
     expect(await getClientIp()).toBe('203.0.113.2');
     vi.stubEnv('VERCEL', '1');
