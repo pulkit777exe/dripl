@@ -181,7 +181,21 @@ export function createApp(): Application {
     res.json({ service: 'dripl-http', status: 'ok' });
   });
 
-  app.get('/metrics', (_req, res) => {
+  app.get('/metrics', (req, res) => {
+    const metricsToken = process.env.METRICS_TOKEN;
+    if (!metricsToken) {
+      if (process.env.NODE_ENV === 'production') {
+        res.status(404).end();
+        return;
+      }
+    } else {
+      const auth = req.headers.authorization;
+      if (auth !== `Bearer ${metricsToken}`) {
+        res.status(401).json({ error: 'Unauthorized' });
+        return;
+      }
+    }
+
     res.setHeader('Cache-Control', 'no-store');
     let imageStorage = 'misconfigured';
     try {

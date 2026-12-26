@@ -161,6 +161,22 @@ export const server = createServer(async (req, res) => {
       res.end(JSON.stringify({ status: 'error', message: 'Database unreachable', ts: Date.now() }));
     }
   } else if (req.url === '/metrics') {
+    const metricsToken = process.env.METRICS_TOKEN;
+    if (!metricsToken) {
+      if (process.env.NODE_ENV === 'production') {
+        res.writeHead(404, noStore);
+        res.end();
+        return;
+      }
+    } else {
+      const auth = req.headers.authorization;
+      if (auth !== `Bearer ${metricsToken}`) {
+        res.writeHead(401, { 'Content-Type': 'application/json', ...noStore });
+        res.end(JSON.stringify({ error: 'Unauthorized' }));
+        return;
+      }
+    }
+
     let totalUsers = 0;
     for (const room of rooms.values()) {
       totalUsers += room.users.size;
