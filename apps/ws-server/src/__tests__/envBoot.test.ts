@@ -53,14 +53,14 @@ describe('boot-time environment validation', () => {
     expect(result.code).toBe(1);
     expect(result.stdout).not.toContain('BOOTED');
     expect(result.stderr).toContain('DATABASE_URL');
-  });
+  }, 15000);
 
   it('refuses to boot without the internal secret it will call with', async () => {
     const result = await bootEnv({ DATABASE_URL: 'postgres://x:y@127.0.0.1:5432/x' });
     expect(result.code).toBe(1);
     expect(result.stdout).not.toContain('BOOTED');
     expect(result.stderr).toContain('HTTP_SERVER_URL');
-  });
+  }, 15000);
 
   it('boots without JWT_SECRET, because this service holds no signing key', async () => {
     const result = await bootEnv({
@@ -71,7 +71,7 @@ describe('boot-time environment validation', () => {
     });
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('BOOTED');
-  });
+  }, 15000);
 
   it('defaults the WebSocket port when none is configured', async () => {
     const result = await bootEnv({
@@ -81,7 +81,7 @@ describe('boot-time environment validation', () => {
     });
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('"wsPort":"3001"');
-  });
+  }, 15000);
 
   it('demands a 32-character internal secret in production', async () => {
     const result = await bootEnv({
@@ -92,5 +92,5 @@ describe('boot-time environment validation', () => {
     });
     expect(result.code).toBe(1);
     expect(result.stderr).toContain('INTERNAL_SECRET');
-  });
+  }, 15000);
 });

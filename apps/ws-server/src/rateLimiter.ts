@@ -43,7 +43,11 @@ const MAX_LOCAL_BUCKETS = 10_000;
 
 function pruneBuckets(now: number): void {
   for (const [identity, bucket] of buckets) {
-    if (now - bucket.lastRefill >= RATE_LIMIT_WINDOW_MS) buckets.delete(identity);
+    if (now - bucket.lastRefill >= RATE_LIMIT_WINDOW_MS) {
+      buckets.delete(identity);
+    } else {
+      break; // buckets are in insertion order; remaining are newer
+    }
   }
   while (buckets.size >= MAX_LOCAL_BUCKETS) {
     const oldest = buckets.keys().next().value;

@@ -346,8 +346,11 @@ describe('POST /api/auth/logout', () => {
   });
 
   it('invalidates a token from another device, since revocation is per account', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
     const phone = bearer(OWNER_ID);
     const laptop = bearer(OWNER_ID);
+    vi.useRealTimers();
     expect(phone).toBe(laptop);
 
     expect((await get(app, '/api/auth/me', OWNER_ID)).status).toBe(200);

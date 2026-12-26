@@ -94,7 +94,11 @@ export function createRateLimiter(options: {
 
       if (memory.size > 10_000) {
         for (const [key, window] of memory) {
-          if (window.resetAt <= now()) memory.delete(key);
+          if (window.resetAt <= now()) {
+            memory.delete(key);
+          } else {
+            break; // insertion order; remaining windows are newer
+          }
         }
         while (memory.size >= 10_000) {
           const oldest = memory.keys().next().value;

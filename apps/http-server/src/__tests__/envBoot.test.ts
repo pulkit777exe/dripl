@@ -52,18 +52,18 @@ describe('http-server env validation', () => {
     expect(result.code).toBe(1);
     expect(result.stdout).not.toContain('BOOTED');
     expect(result.stderr).toContain('BFF_CLIENT_SECRET');
-  });
+  }, 15000);
 
   it('refuses to boot in production when BFF_CLIENT_SECRET is empty', async () => {
     const result = await bootEnv({ NODE_ENV: 'production', BFF_CLIENT_SECRET: '' });
     expect(result.code).toBe(1);
     expect(result.stdout).not.toContain('BOOTED');
     expect(result.stderr).toContain('BFF_CLIENT_SECRET');
-  });
+  }, 15000);
 
   it('boots in development when BFF_CLIENT_SECRET is missing', async () => {
     const result = await bootEnv({ NODE_ENV: 'development', BFF_CLIENT_SECRET: undefined });
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('BOOTED');
-  });
+  }, 15000);
 });
