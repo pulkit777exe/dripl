@@ -80,12 +80,13 @@ export async function checkRateLimit(ws: WebSocket): Promise<boolean> {
   const identity = wsToUserMap.get(ws) ?? 'anonymous';
 
   if (redisAvailable && ratelimit) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
         ratelimit.limit(identity),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new Error('rate_limit_timeout')), 100)
-        ),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('rate_limit_timeout')), 100);
+        }),
       ]);
       if ((result as { reason?: unknown }).reason === 'timeout') {
         return checkInMemoryRateLimit(identity);
@@ -93,6 +94,8 @@ export async function checkRateLimit(ws: WebSocket): Promise<boolean> {
       return result.success;
     } catch {
       return checkInMemoryRateLimit(identity);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 

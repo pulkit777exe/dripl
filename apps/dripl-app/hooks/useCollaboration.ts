@@ -456,6 +456,7 @@ export function useCollaboration(
             ('roomId' in message && message.roomId !== roomId)
           )
             return;
+          reconnectAttemptRef.current = 0;
           const verifiedUser =
             typeof message.yourUserId === 'string' && message.yourUserId
               ? message.yourUserId

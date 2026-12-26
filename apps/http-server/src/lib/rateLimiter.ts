@@ -69,12 +69,13 @@ export function createRateLimiter(options: {
   return {
     async limit(identifier: string): Promise<RateLimitResult> {
       if (distributed) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
         try {
           const result = await Promise.race([
             distributed.limit(identifier),
-            new Promise<never>((_, reject) =>
-              setTimeout(() => reject(new Error('rate_limit_timeout')), 100)
-            ),
+            new Promise<never>((_, reject) => {
+              timer = setTimeout(() => reject(new Error('rate_limit_timeout')), 100);
+            }),
           ]);
           if ((result as { reason?: unknown }).reason === 'timeout') {
             throw new Error('rate_limit_timeout');
@@ -86,6 +87,8 @@ export function createRateLimiter(options: {
           };
         } catch {
           /* fall through to local limiter */
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       }
 
